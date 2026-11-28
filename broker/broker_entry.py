@@ -587,7 +587,9 @@ class Handler(BrokerHandler):
             if show_form:
                 button = "Confirm pairing" if pairing else "Approve this route"
                 # One wrapper for the request and the form: on a wide screen they sit side by side.
-                card = ('<div class="approve">' + card
+                intro = ("" if pairing else '<p class="intro">An agent machine asks to use one of your keys. Check '
+                         'where its calls would go, then approve with your authenticator code.</p>')
+                card = (intro + '<div class="approve">' + card
                         + f'<form method="post" action="{html.escape(ctx["prefix"])}/{kind}/{rid}">'
                          f'<input type="hidden" name="token" value="{token}">'
                          + (f'<p class="deadline">{timer(expires - ctx["clock"](), "This link expires in ", "This link has expired")}</p>'
