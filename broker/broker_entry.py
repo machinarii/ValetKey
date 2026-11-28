@@ -1027,8 +1027,8 @@ def render_lists(ctx, result="", rid=""):
     hidden = f'<input type="hidden" name="token" value="{token}">'
     expiry = default_expiry(now)
     tomorrow = (datetime.date.fromtimestamp(now) + datetime.timedelta(days=1)).isoformat()
-    out = ['<p class="intro">Keys your agents asked for. A value you store goes straight into the vault; '
-           'agents never see it.</p><h2>Waiting for a value</h2>']
+    out = ['<p class="intro">Keys your agents asked for. This goes straight into your vault. '
+           'Your agents never see it.</p><h2>Waiting for a value</h2>']
     pending = ctx["store"].pending()
     note = f'<p class="result" role="status">{e(result)}</p>' if result else ""
     placed = False
