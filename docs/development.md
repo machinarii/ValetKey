@@ -105,7 +105,8 @@ The fills were then set to the exact colours and the corners cut round.
 
 The wordmark in the page header is the README banner's lettering: "ValetKey" in Cormorant Garamond
 SemiBold (SIL Open Font License) with 0.02em between letters, turned into outlines so the pages load
-no font. The outlines are inline in `broker/entry-page.html` and take the page's text colour. To
+no font. The outlines are inline in `broker/entry-page.html`: "Valet" takes the page's text colour and "Key" is
+gold (`--logo-key`). To
 remake them, lay the word out with a font library such as fontkit at 100 units per em and join the
 glyph paths. `valetkey-wordmark-light.svg` and `-dark.svg` are the earlier wordmark, drawn by hand
 as strokes with "key" in gold; no page uses them now.
