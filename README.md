@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/valetkey-banner.png" width="100%" alt="Valetkey: a sealed stone keep on a still lake at sunrise, its one doorway glowing amber, a figure waiting outside. The key never leaves the keep.">
+  <img src="docs/images/valetkey-banner.png" width="100%" alt="ValetKey: a sealed stone keep on a still lake at sunrise, its one doorway glowing amber, a figure waiting outside. The key never leaves the keep.">
 </p>
 
 <p align="center"><b>Your agents use the key, but they never see it.</b></p>
