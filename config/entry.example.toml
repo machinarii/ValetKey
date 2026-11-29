@@ -1,4 +1,4 @@
-# valetkey entry service settings. Installed to /etc/valetkey-broker/entry.toml by `install.sh broker`
+# ValetKey entry service settings. Installed to /etc/valetkey-broker/entry.toml by `install.sh broker`
 # (only if absent). After editing: sudo valetkey-broker routes check && sudo systemctl restart valetkey-broker-entry
 #
 # owner_nodes  Tailscale machine names of the owner's own devices; only these may submit values

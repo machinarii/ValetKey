@@ -1,15 +1,15 @@
-# Using valetkey with T3 Code
+# Using ValetKey with T3 Code
 
 [T3 Code](https://github.com/pingdotgg/t3code) is an app that runs Claude Code and Codex sessions
 for you, in a desktop window or a browser. It has two parts: a **server** that starts the agents,
-and a **client** you look at. valetkey treats the machine where the T3 server runs as an **agent
+and a **client** you look at. ValetKey treats the machine where the T3 server runs as an **agent
 machine**: it holds no keys, and agents reach services through the broker and the bellhop.
 
 ## Where each part runs
 
 | Part | Where | Notes |
 |---|---|---|
-| T3 server | An agent machine | Install valetkey's agent role there, as for any agent machine. |
+| T3 server | An agent machine | Install ValetKey's agent role there, as for any agent machine. |
 | T3 client | Any of your devices | It only shows the sessions; the agents run on the server. |
 | Key entry | Your approver device, outside T3 | Never in T3's built-in browser, preview pane or terminal, and never in chat. |
 
@@ -50,7 +50,7 @@ Start a new T3 session afterwards and run `/mcp` in it: `t3-code` should be conn
 MCP server is still blocked unless it is on the broker or the bellhop.
 
 The policy covers Claude Code only. Codex reads its own settings, and T3's tools work there
-without a change. valetkey's macOS agent package writes no policy.
+without a change. ValetKey's macOS agent package writes no policy.
 
 ## Signing in to Claude in T3
 

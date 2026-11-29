@@ -1,6 +1,6 @@
 # Pair an authenticator and approve an API route
 
-valetkey 0.1.2 adds two separate links. A broker administrator issues a **pairing link** for one approver device. An agent requests an **approval link** for one proposed route. The ordinary credential entry page still handles key storage.
+ValetKey 0.1.2 adds two separate links. A broker administrator issues a **pairing link** for one approver device. An agent requests an **approval link** for one proposed route. The ordinary credential entry page still handles key storage.
 
 ## Pair once
 

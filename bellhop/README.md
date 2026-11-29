@@ -58,7 +58,7 @@ from the example, and run it as a user that owns the logins and has no other job
 python3 -I server.py --config /etc/bellhop/bellhop.toml
 ```
 
-It listens on plain HTTP on loopback. For TLS on the tailnet, run valetkey's `broker_front.py`
+It listens on plain HTTP on loopback. For TLS on the tailnet, run ValetKey's `broker_front.py`
 in front with `--backend bellhop=127.0.0.1:8460`; callers then use `https://<bellhop>/bellhop/...`.
 
 Agent machine, one command from the repository root:
@@ -111,7 +111,7 @@ each agent machine to `tag:bellhop` on `tcp:443`. Nothing else should reach the 
 
 Step by step, for either the broker or the bellhop: [the recipe](../docs/recipe-new-tool-with-credential.md).
 
-**An MCP server with a fixed key belongs on valetkey's broker, not on the bellhop.** A broker `[api.*]`
+**An MCP server with a fixed key belongs on ValetKey's broker, not on the bellhop.** A broker `[api.*]`
 route does the same forwarding, keeps the key in the vault, takes the key through the entry page
 and is changed only at the broker console. The agent files `valetkey-broker request NAME-api-key`, the
 owner enters the value and adds the route, and the MCP client uses

@@ -3,7 +3,7 @@
 #        sudo valetkey-broker setup git@github.com:<owner>/<repo>.git [branch]       (private repository)
 #        sudo valetkey-broker update
 #        sudo valetkey-broker rollback
-# Updates the broker's valetkey code from its repository, from the broker's own console only.
+# Updates the broker's ValetKey code from its repository, from the broker's own console only.
 # Nothing on the network can start an install: anyone who can push to the repository would
 # otherwise run code as root here.
 #
@@ -195,7 +195,7 @@ cmd_install() {
   epoch_cur=$(cat "$libexec/CONFIG_EPOCH" 2>/dev/null || true)
   if [ -n "$cur" ] && [ "$epoch_new" != "$epoch_cur" ]; then
     echo "WARNING: this update needs manual steps first (broker/CONFIG_EPOCH changed)."
-    echo "         Read \"Updating valetkey\" in the new README and do them before typing y."
+    echo "         Read \"Updating ValetKey\" in the new README and do them before typing y."
   fi
   echo
   while :; do

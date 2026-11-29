@@ -1,4 +1,4 @@
-# valetkey developer tasks. Nothing here touches a secret.
+# ValetKey developer tasks. Nothing here touches a secret.
 VERSION := $(shell cat VERSION)
 PREFIX  ?= $(HOME)/.local/bin
 SHELL_SCRIPTS := install.sh client/install-version-tools broker/run-tests broker/run-security-tests $(filter-out broker/bin/valetkey-broker-approval,$(wildcard broker/*.sh broker/bin/valetkey-broker-* broker/bin/with-bw-session deploy/*/*.sh \

@@ -1,4 +1,4 @@
-# Working on valetkey
+# Working on ValetKey
 
 Read [agents/credential-rules.md](agents/credential-rules.md) before credential-related work.
 The agent default is broker-only API access. Never run agents on the broker, the bellhop, the vault

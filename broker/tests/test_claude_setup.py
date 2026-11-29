@@ -1,4 +1,4 @@
-"""install.sh claude: merges valetkey's rules into Claude Code's CLAUDE.md and settings.json."""
+"""install.sh claude: merges ValetKey's rules into Claude Code's CLAUDE.md and settings.json."""
 import json
 import subprocess
 import sys
@@ -128,7 +128,7 @@ class ClaudeSetup(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         s = json.loads(self.settings.read_text())
         self.assertEqual(s["permissions"]["deny"], ["Read(~/.ssh/**)", "Read(~/mine/**)"])  # the owner's own stay
-        self.assertNotIn("enabled", s["sandbox"])                  # valetkey turned it on, so it goes
+        self.assertNotIn("enabled", s["sandbox"])                  # ValetKey turned it on, so it goes
         self.assertNotIn("disableClaudeAiConnectors", s)
         self.assertEqual(s["sandbox"]["filesystem"]["denyRead"], [])
         self.assertEqual(self.rules.read_text(), "# Mine\n")

@@ -6,7 +6,7 @@ Please report vulnerabilities privately through GitHub's *Report a vulnerability
 
 ## Threat model
 
-valetkey is not a bulletproof solution for protecting keys from agents. It is a practical way to
+ValetKey is not a bulletproof solution for protecting keys from agents. It is a practical way to
 reduce risk in a home agentic setup, and it has had no independent security audit.
 
 See [secure setup](docs/secure-setup.md) for required machine separation, policy, migration and
@@ -26,7 +26,7 @@ See [Claude Code subscription sign-in](docs/secure-setup.md#claude-code-subscrip
 | Threat | Control |
 |---|---|
 | An agent client's disk, backups or dotfiles leak | broker API use does not deliver provider keys. This cannot clean up credentials from an older installation. |
-| A stolen broker client token | Valet issues no client bearer token. Tailscale machine identity remains security-sensitive. |
+| A stolen broker client token | ValetKey issues no client bearer token. Tailscale machine identity remains security-sensitive. |
 | A machine reads beyond its scope | Every route lists `nodes`; projects list `items`. Unlisted gets `not-allowed`, unknown gets 403, and there is no list endpoint. |
 | One org read through the other | Separate Linux users, `bw` data dirs, accounts and unlocks per org. A read account is a member of one org only. |
 | An agent directly fetches a key | Raw reads require explicit trusted server policy plus route authorization. API-only nodes can check presence without receiving values. |
@@ -45,12 +45,12 @@ See [Claude Code subscription sign-in](docs/secure-setup.md#claude-code-subscrip
 - **Pulled values are in process memory.** A `[project]` or `[value]` consumer can leak what it holds. Prefer `[api]` routes.
 - **Approver devices hold entry values.** An agent there could submit requests, capture input or read process/browser memory. Hidden prompts prevent echo, not a local compromise.
 - **Names are not stable identity pins.** Short DNS labels are used for policy, with a five-minute cache. Restrict node enrollment/renaming and shared-in access; remove stale grants before reusing names. Stable node-ID pinning is not implemented.
-- **What a release is made of.** valetkey's own code uses the Python standard library only. Each apt release has a component list (CycloneDX) beside the package, `valetkey_<version>.cdx.json`, naming the package's dependencies and what the broker role's installer fetches. fnox is pinned; the Bitwarden CLI and Tailscale are the vendor's latest at install time, recorded in `/var/log/valetkey-install.log`.
+- **What a release is made of.** ValetKey's own code uses the Python standard library only. Each apt release has a component list (CycloneDX) beside the package, `valetkey_<version>.cdx.json`, naming the package's dependencies and what the broker role's installer fetches. fnox is pinned; the Bitwarden CLI and Tailscale are the vendor's latest at install time, recorded in `/var/log/valetkey-install.log`.
 - **Sign-in (OAuth) routes do not go through fnox.** The read service adds the current token itself and connects straight to the service; valetkey-broker-entry fetches the service's sign-in documents, registers a client and renews the token. Those fetches go only to public `https` addresses on port 443 that the broker resolved and checked itself, never to tailnet or private addresses. The access and refresh tokens live in the vault item; a stolen refresh token lasts until the service withdraws it. See [Services you sign in to](docs/oauth-sign-in.md).
 - **API responses are streamed, with only the route's own key masked.** The broker replaces the key it injected (as stored, in base64, or as a Basic credential) with `*` in the reply's headers and body, and writes `key hidden in reply` in the audit line. A reply that re-encodes the key (escapes, compression the broker did not ask for) or returns a different secret passes. Exclude reflection/debug/token-export endpoints and unrestricted URL forwarding. API permissions can also be abused without stealing a key.
 - **Host storage policy matters.** Process memory/tmpfs may reach swap, dumps or VM snapshots. Protect these separately; source tests do not validate the deployed host.
 - **Root on the broker sees everything.** Run nothing else there. Manage it only from its console or LAN SSH (the example ACL blocks tailnet SSH), keep it patched and back it up.
-- **Availability.** If the broker or Vaultwarden is down, clients get no keys. Keep recovery credentials (hypervisor login, broker console access) outside valetkey.
+- **Availability.** If the broker or Vaultwarden is down, clients get no keys. Keep recovery credentials (hypervisor login, broker console access) outside ValetKey.
 
 ## Operational rules
 

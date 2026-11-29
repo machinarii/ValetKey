@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Add valetkey's rules to Claude Code (CLAUDE.md, settings.json) and Codex (AGENTS.md) on an agent machine.
+"""Add ValetKey's rules to Claude Code (CLAUDE.md, settings.json) and Codex (AGENTS.md) on an agent machine.
 
   ./install.sh claude              ask what to block, show the changes, then write them
   ./install.sh claude --yes        take every recommended answer
   ./install.sh claude --dry-run    show what would change and write nothing
 
 Run it again to change an answer: a no removes what an earlier yes added, and a new broker address
-replaces the old one. Rules and settings you added yourself are never removed: what valetkey added is
+replaces the old one. Rules and settings you added yourself are never removed: what ValetKey added is
 recorded in valetkey-setup.json next to settings.json. Each file is copied to
 <name>.before-valetkey-<time> before it is written.
 
@@ -49,7 +49,7 @@ SECRET_COMMANDS = [
 ]
 
 QUESTIONS = [  # key, question, recommended answer, one line of why
-    ("rules", "Add valetkey's rules for agents to CLAUDE.md?", True,
+    ("rules", "Add ValetKey's rules for agents to CLAUDE.md?", True,
      "Tells the agent to ask for keys and tools by name and never to read, print or store one."),
     ("sandbox", "Turn on Claude Code's command sandbox?", True,
      "Commands the agent runs then see only the files and network hosts you allow."),
@@ -87,7 +87,7 @@ def table(parent, key, kind):
 
 
 def sync(target, wanted, owned):
-    """Make `target` hold `wanted`, removing only what valetkey added before (`owned`).
+    """Make `target` hold `wanted`, removing only what ValetKey added before (`owned`).
 
     Entries that were there already are left alone and never recorded, so a later no keeps them.
     Returns (added, removed)."""
@@ -101,9 +101,9 @@ def sync(target, wanted, owned):
 
 
 def sync_flag(parent, key, want, record, name):
-    """Set parent[key] = want (want is not None), or undo valetkey's earlier setting (want is None).
+    """Set parent[key] = want (want is not None), or undo ValetKey's earlier setting (want is None).
 
-    An undo only happens while the value is still the one valetkey set; the previous value returns."""
+    An undo only happens while the value is still the one ValetKey set; the previous value returns."""
     if want is not None:
         if parent.get(key) == want:
             return ""
@@ -142,19 +142,19 @@ def plan_settings(settings, answers, hosts, env_names, state):
             lines.append(f"+ {on}" if sign == "+" else f"- {off}")
 
     note(sync_flag(sandbox, "enabled", True if answers["sandbox"] else None, flags, "sandbox"),
-         "turn the command sandbox on", "turn the command sandbox back off (valetkey turned it on)")
+         "turn the command sandbox on", "turn the command sandbox back off (ValetKey turned it on)")
     n, r = sync(deny, file_rules() if answers["files"] else [], state["deny"])
     m, q = sync(table(table(sandbox, "filesystem", dict), "denyRead", list),
                 LOGIN_FOLDERS + LOGIN_FILES if answers["files"] else [], state["denyRead"])
     if n or m:
         lines.append(f"+ block reading login files ({n} rules for the Read tool, {m} for sandboxed commands)")
     if r or q:
-        lines.append(f"- stop blocking login files ({r} Read rules, {q} sandbox rules valetkey added)")
+        lines.append(f"- stop blocking login files ({r} Read rules, {q} sandbox rules ValetKey added)")
     n, r = sync(deny, [f"Bash({c})" for c in SECRET_COMMANDS] if answers["commands"] else [], state["commands"])
     if n:
         lines.append(f"+ block {n} commands that print secrets")
     if r:
-        lines.append(f"- unblock {r} commands valetkey blocked")
+        lines.append(f"- unblock {r} commands ValetKey blocked")
     note(sync_flag(settings, "disableClaudeAiConnectors", True if answers["connectors"] else None, flags, "connectors"),
          "turn off claude.ai account connectors on this machine", "turn claude.ai account connectors back on")
     note(sync_flag(sandbox, "allowUnsandboxedCommands", False if answers["escape"] else None, flags, "escape"),
@@ -181,7 +181,7 @@ def plan_settings(settings, answers, hosts, env_names, state):
 
 
 def plan_rules(text, block):
-    """The rules file with valetkey's block added or refreshed, or removed when `block` is None.
+    """The rules file with ValetKey's block added or refreshed, or removed when `block` is None.
     None when nothing changes."""
     has = BEGIN in text and END in text
     if block is None:
@@ -256,12 +256,12 @@ def main(argv=None):
     args = ap.parse_args(argv)
     print("Claude subscription login options: claude setup-token or native web login with claude auth login.\n"
           "Run valetkey-broker guide claude for steps. This installer preserves your current login method.\n"
-          "valetkey works with or without claude-mem. Run valetkey-broker guide claude-mem for memory capture setup.")
+          "ValetKey works with or without claude-mem. Run valetkey-broker guide claude-mem for memory capture setup.")
     settings_path, rules_path = os.path.expanduser(args.settings), os.path.expanduser(args.claude_md)
     codex_path = os.path.expanduser(args.codex_md)
     state_path = os.path.join(os.path.dirname(settings_path), "valetkey-setup.json")
     codex = os.path.isdir(os.path.dirname(codex_path))
-    print("This sets up Claude Code" + (" and Codex" if codex else "") + " on this machine for valetkey.\n"
+    print("This sets up Claude Code" + (" and Codex" if codex else "") + " on this machine for ValetKey.\n"
           "Intent: an agent here asks for keys and tools by name, and cannot easily read, print or copy a\n"
           "key or login. " + ("--yes: taking the recommended answer to each question without asking."
                                if args.yes else "Each change is explained and asked about; nothing is\n"
@@ -299,13 +299,13 @@ def main(argv=None):
         block += "\n" + open(os.path.join(args.repo, "bellhop", "agent-rules.md")).read()
     claude_md, codex_md = read_text(rules_path), read_text(codex_path)
     if in_policy:
-        print("The root-owned policy already gives the agent valetkey's rules; they are not added to CLAUDE.md as well.")
+        print("The root-owned policy already gives the agent ValetKey's rules; they are not added to CLAUDE.md as well.")
     answers = {key: ask(q, default, why, args.yes) for key, q, default, why in QUESTIONS
                if not (in_policy and key == "rules")}
     answers.setdefault("rules", False)
     # The root policy reaches Claude Code only, so Codex gets the rules even when the policy has them.
     answers["codex"] = codex and ask(
-        "Add valetkey's rules for agents to Codex's AGENTS.md?", True,
+        "Add ValetKey's rules for agents to Codex's AGENTS.md?", True,
         "Codex reads AGENTS.md the way Claude Code reads CLAUDE.md.", args.yes)
     if not args.yes and env_names is None:
         current = ", ".join(state["env"])
@@ -331,12 +331,12 @@ def main(argv=None):
     def what(new, text, added):
         if new is None:
             return "  nothing to change"
-        return "  - remove valetkey's rules" if BEGIN not in new else ("  + " + added if BEGIN not in text
-                                                                        else "  + update valetkey's rules")
+        return "  - remove ValetKey's rules" if BEGIN not in new else ("  + " + added if BEGIN not in text
+                                                                        else "  + update ValetKey's rules")
     print(f"\n{settings_path}:")
     print("\n".join("  " + c for c in changes) or "  nothing to change")
     print(f"{rules_path}:")
-    print(what(new_rules, claude_md, "valetkey's rules for agents" + (" and the bellhop's" if bellhop else "")))
+    print(what(new_rules, claude_md, "ValetKey's rules for agents" + (" and the bellhop's" if bellhop else "")))
     if codex:
         print(f"{codex_path}:")
         print(what(new_codex, codex_md, "the same rules, for Codex"))

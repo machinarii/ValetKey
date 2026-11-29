@@ -1,9 +1,9 @@
-# valetkey threat model
+# ValetKey threat model
 
 ## Summary
 
 Machine-wide raw routes cannot keep keys unread by an agent that runs on an allowed machine.
-valetkey therefore treats agent machines as broker-only, keeps raw values for separate trusted
+ValetKey therefore treats agent machines as broker-only, keeps raw values for separate trusted
 consumers, and enforces that policy at the broker. The tests in this repository demonstrate the
 tested boundaries with synthetic fixtures. They do not certify that keys can never be compromised
 and say nothing about the state of any deployed broker.
@@ -210,7 +210,7 @@ Changes since the first review, each with a regression test:
 - TM-003: a short name now counts only under the broker's own tailnet DNS suffix, so a device
   shared in from another tailnet cannot borrow an owner's or trusted server's name
   (`brokerlib/identity.py`). Renamed or newly enrolled devices in the same tailnet remain an
-  administration matter. After updating valetkey, confirm that known machines are still recognised
+  administration matter. After updating ValetKey, confirm that known machines are still recognised
   (`valetkey-broker check` from one of them).
 - TM-008: one machine may hold at most 20 pending entry requests (429 beyond); the owner's
   listing and page name the machine that asked (`broker_entry.py`, `brokerlib/requests_store.py`).

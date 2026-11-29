@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure what valetkey's Claude Code setup adds to every session, in tokens and in time.
+"""Measure what ValetKey's Claude Code setup adds to every session, in tokens and in time.
 
   python3 agents/token-cost.py [extra claude options, such as --model sonnet]
 

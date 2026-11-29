@@ -1,4 +1,4 @@
-# valetkey routes: which machine may use which credential. Names only; every value lives in
+# ValetKey routes: which machine may use which credential. Names only; every value lives in
 # Vaultwarden. Installed to /etc/valetkey-broker/routes.toml by `install.sh broker` (only if absent).
 # After editing /etc/valetkey-broker/routes.toml run `sudo valetkey-broker routes install`.
 #

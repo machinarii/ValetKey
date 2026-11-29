@@ -1,4 +1,4 @@
-// valetkey: example tailnet policy. Merge the tagOwners, hosts, grants and tests into your own
+// ValetKey: example tailnet policy. Merge the tagOwners, hosts, grants and tests into your own
 // policy in the admin console (Access controls → JSON editor); back up the current one first.
 // Replace the 100.x.y.z placeholders with each machine's address (`tailscale ip -4`).
 //

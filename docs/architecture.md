@@ -1,4 +1,4 @@
-# valetkey architecture
+# ValetKey architecture
 
 ## Intent
 

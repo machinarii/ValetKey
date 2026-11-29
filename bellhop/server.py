@@ -12,7 +12,7 @@ Runs on a machine that holds logins and has no agent. A caller (an agent machine
 
 Owner, on the bellhop:  valetkey-bellhop --requests   and   valetkey-bellhop --done ID
 
-Callers are named by Tailscale machine name. Listens on plain HTTP: put valetkey's broker_front
+Callers are named by Tailscale machine name. Listens on plain HTTP: put ValetKey's broker_front
 in front of it for TLS (it reports the real peer in X-Broker-Peer, trusted from loopback only).
 """
 import argparse

@@ -3,7 +3,7 @@
 A tool meets this standard when the machine an agent runs on never holds the tool's key or
 login, and a second machine with no agent decides what the agent may do with it.
 
-Status: a proposal, written from running valetkey's broker and bellhop. Nothing reads
+Status: a proposal, written from running ValetKey's broker and bellhop. Nothing reads
 `tool.toml` yet; the mapping table below is applied by hand.
 
 To add a tool by following steps, use the [recipe](recipe-new-tool-with-credential.md).

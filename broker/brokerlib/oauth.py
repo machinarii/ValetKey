@@ -136,19 +136,19 @@ class Client:
                 scopes = about.get("scopes_supported")
                 scopes = scopes if isinstance(scopes, list) and all(isinstance(s, str) for s in scopes) else []
                 return meta, " ".join(scopes)[:1000]
-        raise Failed("this service does not offer an OAuth sign-in that valetkey can find")
+        raise Failed("this service does not offer an OAuth sign-in that ValetKey can find")
 
     def start(self, resource, redirect):
-        """(address to send the owner's browser to, what `finish` needs). Registers valetkey as
+        """(address to send the owner's browser to, what `finish` needs). Registers ValetKey as
         a client of the service first."""
         meta, scope = self.discover(resource)
         if "registration_endpoint" not in meta:
-            raise Failed("this service wants an app registered by hand, which valetkey cannot do yet")
+            raise Failed("this service wants an app registered by hand, which ValetKey cannot do yet")
         status, doc = self.fetch(self._url(meta["registration_endpoint"], "registration"), body={
-            "client_name": "valetkey", "redirect_uris": [redirect], "response_types": ["code"],
+            "client_name": "ValetKey", "redirect_uris": [redirect], "response_types": ["code"],
             "grant_types": ["authorization_code", "refresh_token"], "token_endpoint_auth_method": "none"})
         if status not in (200, 201) or not isinstance(doc, dict) or not isinstance(doc.get("client_id"), str):
-            raise Failed("the service did not accept valetkey as a client")
+            raise Failed("the service did not accept ValetKey as a client")
         verifier = secrets.token_urlsafe(48)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
         ticket = secrets.token_urlsafe(32)

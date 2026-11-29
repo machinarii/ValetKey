@@ -1,5 +1,5 @@
 #!/bin/bash
-# valetkey installer.
+# ValetKey installer.
 #
 #   sudo ./install.sh vaultwarden       (Debian/Ubuntu: Docker, Tailscale, Vaultwarden on the tailnet only)
 #   sudo ./install.sh broker [--with-deps]
@@ -50,7 +50,7 @@ if [ -z "$repo" ]; then
     # A fresh Debian image often has curl but no git.
     mkdir "$tmp/valetkey"
     curl -fsSL "https://github.com/machinarii/valetkey/archive/${VALETKEY_REF:-main}.tar.gz" \
-      | tar -xz --strip-components=1 -C "$tmp/valetkey" || die "could not download valetkey"
+      | tar -xz --strip-components=1 -C "$tmp/valetkey" || die "could not download ValetKey"
   else
     die "git is needed to fetch $src"
   fi
@@ -135,7 +135,7 @@ sys.exit(0 if good else 1)
   remove_old_names "$prefix"
   install -d -m 755 "$prefix/../share/valetkey"
   install -m 644 "$repo/agents/credential-rules.md" "$prefix/../share/valetkey/credential-rules.md"
-  ok "valetkey $version client tools in $prefix: $tools"
+  ok "ValetKey $version client tools in $prefix: $tools"
   [ "$deps" = no ] || client_deps "$prefix" "$agent"
 
   local cfg
@@ -158,7 +158,7 @@ sys.exit(0 if good else 1)
   local first
   first=$(command -v vault 2>/dev/null || true)
   if [ -n "$first" ] && [ "$first" != "$prefix/vault" ]; then
-    warn "\`vault\` on PATH is $first, not the valetkey shim; put $prefix earlier on PATH"
+    warn "\`vault\` on PATH is $first, not the ValetKey shim; put $prefix earlier on PATH"
   fi
   command -v tailscale >/dev/null || warn "tailscale not found: the broker only answers tailnet machines (re-run with --with-deps, or https://tailscale.com/download)"
   [ "$agent" = yes ] || command -v fnox >/dev/null || [ -x "$prefix/fnox" ] \
@@ -168,7 +168,7 @@ sys.exit(0 if good else 1)
   echo "Safety rules: valetkey-broker guide     (offline; reference these in agent instructions)"
   if [ "$agent" = yes ]; then
     echo "Claude subscription: valetkey-broker guide claude shows setup-token and web login options."
-    echo "valetkey works with or without claude-mem. For memory capture setup, run valetkey-broker guide claude-mem."
+    echo "ValetKey works with or without claude-mem. For memory capture setup, run valetkey-broker guide claude-mem."
     echo "broker must list this machine in [security].agent_nodes; never trusted_value_nodes or owner_nodes."
     echo "--agent does not remove existing tools or credentials and is not an access-control boundary."
   fi
@@ -324,7 +324,7 @@ cmd_agent() {
   install -m 755 "$repo/bellhop/sweep.py" /usr/local/sbin/valetkey-sweep
   if command -v systemctl >/dev/null; then
     cat > /etc/systemd/system/bellhop-sweep.service <<'UNIT'
-# Installed by valetkey (install.sh agent). Reports logins and new tools on this machine, by name.
+# Installed by ValetKey (install.sh agent). Reports logins and new tools on this machine, by name.
 [Unit]
 Description=bellhop sweep: logins and new tools on this agent machine
 [Service]
@@ -333,7 +333,7 @@ ExecStart=/usr/local/sbin/valetkey-sweep
 SuccessExitStatus=1
 UNIT
     cat > /etc/systemd/system/bellhop-sweep.timer <<'UNIT'
-# Installed by valetkey (install.sh agent).
+# Installed by ValetKey (install.sh agent).
 [Unit]
 Description=Run the bellhop sweep every hour
 [Timer]
@@ -353,7 +353,7 @@ UNIT
     cat >&2 <<'ASK'
 
 Claude Code policy: /etc/claude-code/managed-settings.json, owned by root.
-  Intent: give every Claude Code session on this machine valetkey's rules, and let it use MCP
+  Intent: give every Claude Code session on this machine ValetKey's rules, and let it use MCP
   servers only at the broker and bellhop, in a file the agent's user cannot change.
   It also turns off every other MCP server here, including local and account-synced ones.
 ASK
@@ -403,7 +403,7 @@ PY
 
 # --- doctor: what is installed here, without touching any secret ---
 cmd_doctor() {
-  echo "valetkey $version ($repo)"
+  echo "ValetKey $version ($repo)"
   for c in python3 tailscale fnox valetkey-broker vault valetkey-entry bw jq docker; do
     p=$(command -v "$c" 2>/dev/null || true)
     printf '%-12s %s\n' "$c" "${p:-not found}"
@@ -580,7 +580,7 @@ case ${1:-} in
   doctor) cmd_doctor ;;
   guidance) cat "$repo/agents/credential-rules.md" ;;
   update|version-tools) shift; exec bash "$repo/client/install-version-tools" "$@" ;;
-  version|--version) echo "valetkey $version" ;;
+  version|--version) echo "ValetKey $version" ;;
   proxmox) shift; cmd_proxmox "$@" ;;
   "") if { : <"$tty"; } 2>/dev/null; then cmd_menu; else usage; fi ;;
   -h|--help|help) usage ;;

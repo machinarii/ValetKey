@@ -126,7 +126,7 @@
 
   <!-- frame -->
   <rect x="0.5" y="0.5" width="659" height="519" rx="12" fill="#0D0D0E" stroke="#202126"/>
-  <text class="t-title" x="28" y="42">valetkey: how it works</text>
+  <text class="t-title" x="28" y="42">ValetKey: how it works</text>
 
   <!-- where the keys and logins live: no agent runs on these machines -->
   <rect x="212" y="88" width="192" height="404" rx="12" fill="none" stroke="#363840" stroke-dasharray="4 4"/>

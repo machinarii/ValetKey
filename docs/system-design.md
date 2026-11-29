@@ -1,18 +1,18 @@
-# How valetkey works
+# How ValetKey works
 
 ## What it is
 
-valetkey is a self-hosted credential broker. It pairs [Vaultwarden](https://github.com/dani-garcia/vaultwarden) and [fnox](https://fnox.jdx.dev) with two parts of its own, the **broker** and the **bellhop**, over [Tailscale](https://tailscale.com). The broker checks which machine is calling and adds the key, so agents call broker API routes without holding one; separate trusted services can opt into raw credentials. The bellhop does the same for command-line tools and MCP servers that keep their own login: they run on a separate bellhop machine, and agents use them by name without ever holding the login.
+ValetKey is a self-hosted credential broker. It pairs [Vaultwarden](https://github.com/dani-garcia/vaultwarden) and [fnox](https://fnox.jdx.dev) with two parts of its own, the **broker** and the **bellhop**, over [Tailscale](https://tailscale.com). The broker checks which machine is calling and adds the key, so agents call broker API routes without holding one; separate trusted services can opt into raw credentials. The bellhop does the same for command-line tools and MCP servers that keep their own login: they run on a separate bellhop machine, and agents use them by name without ever holding the login.
 
-A valet key starts the car but won't open the trunk. valetkey gives each machine the same kind of key: it can use the few credentials its routes allow, for as long as it is on your tailnet, and nothing else. The master key stays in one place: a small broker VM that is the only thing allowed to unlock the vault.
+A valet key starts the car but won't open the trunk. ValetKey gives each machine the same kind of key: it can use the few credentials its routes allow, for as long as it is on your tailnet, and nothing else. The master key stays in one place: a small broker VM that is the only thing allowed to unlock the vault.
 
-Software alone does not keep a key from an agent. **Where each part runs matters as much as what it does.** Read [Containment](#containment-where-everything-runs) before installing anything, then follow [secure setup](secure-setup.md). Never run agents on the broker, the bellhop, the vault server, an approver device, a trusted server or their management host. Raw reads are denied by default; existing deployments need the migration steps in that guide before updating valetkey.
+Software alone does not keep a key from an agent. **Where each part runs matters as much as what it does.** Read [Containment](#containment-where-everything-runs) before installing anything, then follow [secure setup](secure-setup.md). Never run agents on the broker, the bellhop, the vault server, an approver device, a trusted server or their management host. Raw reads are denied by default; existing deployments need the migration steps in that guide before updating ValetKey.
 
 ## Why
 
 Secrets tend to spread across a fleet: an `.env.local` on the dev box, a key in the laptop's Keychain, an age-encrypted file with its private key next to it, a token pasted into a VM's systemd unit. Every copy is one more place to leak from. Once AI agents run on those machines, every copy is also something an agent can read and repeat back into a chat transcript.
 
-Two things can go wrong with an agent that holds a key, and valetkey reduces the risk of both:
+Two things can go wrong with an agent that holds a key, and ValetKey reduces the risk of both:
 
 - **The agent goes wrong on its own.** It misreads a task, takes a shortcut or acts on a bad guess, and does something harmful: prints a key into a transcript, commits it, or uses it somewhere it was never meant for.
 - **Someone else steers the agent.** A web page, a document, a package or a tool result carries hidden instructions (prompt injection), and the agent follows an attacker's orders instead of yours.
@@ -21,12 +21,12 @@ In both cases an agent with no key has nothing to hand over, and it can reach on
 
 Password managers solve storage. They don't solve *use*: to use a key a process needs the value, so the value ends up on the machine. Secret managers built for that (Vault, Infisical, Doppler) bring tokens of their own, and a token on a client is just another secret to protect.
 
-valetkey takes a different route:
+ValetKey takes a different route:
 
-| Problem | valetkey's answer |
+| Problem | ValetKey's answer |
 |---|---|
-| Keys copied onto every machine | Agent machines receive no raw provider key through approved API routes. Separate trusted servers fetch only what their processes need. Existing secret files are not removed by Valet. |
-| broker client tokens to protect and rotate | **Identity is the machine.** The broker asks Tailscale who is calling (`tailscale whois`). There is no additional Valet bearer token; Tailscale identity still needs protecting. |
+| Keys copied onto every machine | Agent machines receive no raw provider key through approved API routes. Separate trusted servers fetch only what their processes need. Existing secret files are not removed by ValetKey. |
+| broker client tokens to protect and rotate | **Identity is the machine.** The broker asks Tailscale who is calling (`tailscale whois`). There is no additional ValetKey bearer token; Tailscale identity still needs protecting. |
 | Agents that can read and print secrets | Declared agent machines use API routes by default. A Claude setup-token exception exposes that token to the named machine. `valetkey-broker check` reports storage/access status, not upstream authentication. |
 | Pasting a new key into chat | The owner types the value into a **hidden terminal prompt or a web page on the tailnet**. The agent picks the name, so naming can't drift. |
 | A key that silently expired | **Replace with backup**: the old value is kept as `<name>-backup-YYYYMMDD`. Only trusted servers/operators may use backups. |
@@ -52,7 +52,7 @@ valetkey takes a different route:
 
 ## The parts and where each runs
 
-valetkey is several small tools, each with one job, and each belongs on a particular machine. The machines are separate on purpose; see [Containment](#containment-where-everything-runs).
+ValetKey is several small tools, each with one job, and each belongs on a particular machine. The machines are separate on purpose; see [Containment](#containment-where-everything-runs).
 
 | Part | What it is for | Runs on |
 |---|---|---|
@@ -129,7 +129,7 @@ its own Claude subscription token. See [why this exception exists](security-boun
 2. **Inject.** A client calls `https://broker.<tailnet>.ts.net/local/stripe-shop/v1/…` with no key. The broker adds the key on the way out. The client never holds it.
 3. **Entry.** An agent runs `valetkey-broker request stripe-api-key-shop-prod --org infra --project shop --purpose "…"`. You enter the value with `valetkey-entry <id>` in your private terminal or on `https://broker.<tailnet>.ts.net/entry`, on a separate approver device. The broker writes it, verifies it and tells the agent `stored`; the response contains no value.
 
-**The bellhop (optional).** Some tools cannot go through an API route: a command-line tool that signs in and keeps its own login file, for example. valetkey puts those on a second small VM, the bellhop. The agent machine has a stand-in command under the tool's name; it sends the command and any files to the bellhop, which runs the real tool with its own login and returns the output. See [The bellhop](agent-setup.md#the-bellhop-tools-with-their-own-login).
+**The bellhop (optional).** Some tools cannot go through an API route: a command-line tool that signs in and keeps its own login file, for example. ValetKey puts those on a second small VM, the bellhop. The agent machine has a stand-in command under the tool's name; it sends the command and any files to the bellhop, which runs the real tool with its own login and returns the output. See [The bellhop](agent-setup.md#the-bellhop-tools-with-their-own-login).
 
 More detail: [docs/architecture.md](architecture.md).
 
@@ -213,7 +213,7 @@ Merge [`deploy/tailscale/acl.example.hujson`](../deploy/tailscale/acl.example.hu
 | Anything | broker or bellhop over SSH | Denied |
 | Agent machines | vault, approver devices | Denied |
 
-**Keep all of it inside the tailnet.** valetkey is not intended for a public-facing system. Do not publish the broker, the bellhop or the vault with Tailscale Funnel, a port forward, or a reverse proxy, tunnel or public IP address that is reachable from outside the tailnet (`tailscale serve`, which the vault setup uses, stays inside it), and do not share those machines into someone else's tailnet. The broker decides who is calling from the machine's Tailscale identity and has no other sign-in, so anything that lets outside traffic reach it removes the protection.
+**Keep all of it inside the tailnet.** ValetKey is not intended for a public-facing system. Do not publish the broker, the bellhop or the vault with Tailscale Funnel, a port forward, or a reverse proxy, tunnel or public IP address that is reachable from outside the tailnet (`tailscale serve`, which the vault setup uses, stays inside it), and do not share those machines into someone else's tailnet. The broker decides who is calling from the machine's Tailscale identity and has no other sign-in, so anything that lets outside traffic reach it removes the protection.
 
 Grants in a tailnet policy add up, so remove any allow-all or member-to-member rule. The tailnet policy cannot close a LAN or public interface: the broker and bellhop listen only on their tailnet address, with their services on loopback behind it.
 
@@ -236,11 +236,11 @@ One command does the parts that can be automated: `sudo ./install.sh agent …` 
 
 Hiding a key stops it being copied. It does not limit what an agent does with the access it is given: a route or a listed tool can be used freely by every listed machine. Keep keys narrow at the service, prefer test-mode and capped keys, and list only the operations you need. See [Security model](security-boundaries.md#security-model).
 
-## Tailscale: what valetkey relies on
+## Tailscale: what ValetKey relies on
 
-valetkey has no passwords or tokens of its own between machines. It uses Tailscale for the network, for naming the caller and for certificates, so the tailnet's settings are part of the security of the whole setup.
+ValetKey has no passwords or tokens of its own between machines. It uses Tailscale for the network, for naming the caller and for certificates, so the tailnet's settings are part of the security of the whole setup.
 
-| Tailscale feature | What valetkey uses it for | Documentation |
+| Tailscale feature | What ValetKey uses it for | Documentation |
 |---|---|---|
 | Install | Every machine joins the tailnet. Each agent machine needs its own node, not a host's | [Install on Linux](https://tailscale.com/kb/1031/install-linux) |
 | MagicDNS | Names such as `broker.<tailnet>.ts.net` | [MagicDNS](https://tailscale.com/kb/1081/magicdns) |

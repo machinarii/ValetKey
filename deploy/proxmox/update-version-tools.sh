@@ -1,5 +1,5 @@
 #!/bin/bash
-# Update the valetkey CLI from this checkout on existing Proxmox roles.
+# Update the ValetKey CLI from this checkout on existing Proxmox roles.
 set -euo pipefail
 if [[ $# != 3 || $1 != +([0-9]) || $2 != +([0-9]) || $3 != +([0-9]) ||
       $1 = "$2" || $2 = "$3" || $1 = "$3" ]]; then

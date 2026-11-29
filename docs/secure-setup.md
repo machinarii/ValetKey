@@ -1,4 +1,4 @@
-# Set up Valet so agents cannot read keys
+# Set up ValetKey so agents cannot read keys
 
 Keep the broker, vault and credential-bearing processes off machines where agents run. The
 broker-only model depends on that separation. A hidden prompt, a rule in `AGENTS.md`, a different
@@ -57,7 +57,7 @@ requested broker entry page or `valetkey-entry`. For an existing token, keep its
 item. In T3, select the owner-approved launcher that supplies `CLAUDE_CODE_OAUTH_TOKEN`
 to the Claude process on each launch.
 
-For an owner-approved launcher that reads its setup token from valetkey, keep the machine
+For an owner-approved launcher that reads its setup token from ValetKey, keep the machine
 in `agent_nodes`. Any process on that machine can copy the token and use the subscription.
 In the broker's `/etc/valetkey-broker/routes.toml`, configure the value route as shown. If the
 table already exists, edit it in place.
@@ -94,7 +94,7 @@ additive. A `deny` assertion in the example's tests is a test, not a firewall ru
 IPv6, subnet-router and public interfaces too; the tailnet policy cannot close another network
 path. Keep backend ports 8441–8443 bound to loopback and the front door on the tailnet address.
 
-Limit tailnet administration, enrollment and device renaming to trusted operators. Valet maps
+Limit tailnet administration, enrollment and device renaming to trusted operators. ValetKey maps
 the peer's Tailscale DNS name to its first label; it does not pin a stable node ID. Never grant
 untrusted/shared-in devices reachability to the broker based on a matching short name, and
 remove stale routes/owner names before reusing a name. Cached identity can lag changes by up to
@@ -141,7 +141,7 @@ strings are rejected. Ambiguous paths, including encoded traversal and separator
 API-only access still grants the actions the upstream key permits. Use a narrowly scoped,
 restricted provider key and read-only methods wherever possible. Exclude echo/debug/header
 reflection, token export, secret management and arbitrary URL forwarding endpoints. Do not
-allow an API that returns the injected key. Valet streams upstream responses; it cannot prove
+allow an API that returns the injected key. ValetKey streams upstream responses; it cannot prove
 that an arbitrary upstream will never disclose a credential or permit a destructive action.
 Method/path checks do not validate the meaning of query parameters or request bodies.
 

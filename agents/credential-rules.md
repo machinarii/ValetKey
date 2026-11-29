@@ -1,6 +1,6 @@
-# Credential safety memory — valetkey
+# Credential safety memory — ValetKey
 
-Read these rules at the start of every agent session that uses Valet. `valetkey-broker guide` prints this
+Read these rules at the start of every agent session that uses ValetKey. `valetkey-broker guide` prints this
 file offline, without contacting the broker or reading credentials. Put a reference to the
 installed file (`~/.local/share/valetkey/credential-rules.md` with the default prefix) in your
 `AGENTS.md` or `CLAUDE.md`, or copy these rules there. Instructions guide behavior; the broker's
@@ -40,7 +40,7 @@ existing method until the owner chooses to switch.
   and completes the browser flow. Claude stores the session in its own credential store.
   For T3, select that native Claude binary with the same user and Claude configuration
   directory. A launcher that sets `CLAUDE_CODE_OAUTH_TOKEN` will override the saved login.
-  Web login needs no valetkey item or route.
+  Web login needs no ValetKey item or route.
 
 Verify the chosen method with a short model turn. This choice covers Claude’s model login
 only. Keep existing rules for MCP, tools and project credentials.
@@ -58,10 +58,10 @@ Check storage with `valetkey-broker check` and verify billing and model access s
 
 ## Optional claude-mem integration
 
-valetkey works with or without claude-mem. If you do not use memory capture, skip
+ValetKey works with or without claude-mem. If you do not use memory capture, skip
 plugin setup. Claude subscription sign-in and broker routes work independently.
 
-If you use claude-mem on one machine, local capture needs no valetkey ingest route.
+If you use claude-mem on one machine, local capture needs no ValetKey ingest route.
 For a remote worker, authenticate each producer. If your worker supports Tailscale
 Serve ingest, grant only the intended machines permission to submit events. For a
 worker that requires a shared ingest token, keep the credential-bearing service on a
@@ -152,7 +152,7 @@ Before installing any skill, plugin, MCP server or CLI tool (from a marketplace,
 
 Give a short verdict (ok / ok with caveats / do not install) with the reasons. If there is a real
 concern, stop and ask the owner before installing. A tool that needs a key or login follows the
-recipe in valetkey's `docs/recipe-new-tool-with-credential.md`: a broker route or the bellhop, never a
+recipe in ValetKey's `docs/recipe-new-tool-with-credential.md`: a broker route or the bellhop, never a
 local login.
 
 ## Changing agent settings
@@ -171,4 +171,4 @@ project items, `<key>` for tool-level items. Multiline credentials use `<name>/n
 The broker, vault, trusted servers, approver devices, their administrators and hypervisor remain
 trusted. API access still permits the actions that route and upstream key authorize. Never use
 echo/debug endpoints, unrestricted request forwarding, or secret-management endpoints: a trusted
-upstream could return a key in its response. Valet is not a general response redactor.
+upstream could return a key in its response. ValetKey is not a general response redactor.

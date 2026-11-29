@@ -429,7 +429,7 @@ class Handler(BrokerHandler):
                           f"tool refused: {shown}")
             else:  # an MCP client shows the model a JSON-RPC error, not an HTTP one
                 self.send_json(200, {"jsonrpc": "2.0", "id": rid, "error": {
-                    "code": -32602, "message": f"valetkey: the owner has not allowed the tool '{shown}' on "
+                    "code": -32602, "message": f"ValetKey: the owner has not allowed the tool '{shown}' on "
                     "this route" + (" (only tools its server labels read-only)" if r.tools == "read-only" else "")}})
                 self.audit(who, r.name, 200, f"tool refused: {shown}")
             return True

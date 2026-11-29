@@ -1,4 +1,4 @@
-# Installed by valetkey (install.sh broker). Renews the front door's Tailscale certificate (root: tailscale
+# Installed by ValetKey (install.sh broker). Renews the front door's Tailscale certificate (root: tailscale
 # cert needs it), then restarts valetkey-broker-front if it is running.
 [Unit]
 Description=Renew the credential broker's Tailscale certificate

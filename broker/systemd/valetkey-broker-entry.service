@@ -1,4 +1,4 @@
-# Installed by valetkey (install.sh broker). Entry service on 127.0.0.1:8443 (behind valetkey-broker-front, /entry).
+# Installed by ValetKey (install.sh broker). Entry service on 127.0.0.1:8443 (behind valetkey-broker-front, /entry).
 # No with-bw-session: it unlocks bw for each write with %d/bw-unlock-entry and locks again.
 # /run/valetkey-broker-entry/bw.env holds only BITWARDENCLI_APPDATA_DIR.
 [Unit]

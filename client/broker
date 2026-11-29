@@ -164,7 +164,7 @@ def cmd_latest_version(a):
             break
         page += 1
     if latest is None:
-        sys.exit("valetkey-broker: no stable valetkey version tag found")
+        sys.exit("valetkey-broker: no stable ValetKey version tag found")
     print(".".join(map(str, latest)))
 
 

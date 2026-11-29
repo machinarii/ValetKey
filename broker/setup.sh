@@ -1,5 +1,5 @@
 #!/bin/bash
-# valetkey broker setup. Run as root on the broker (Debian 12+/Ubuntu 24.04+ with systemd and a
+# ValetKey broker setup. Run as root on the broker (Debian 12+/Ubuntu 24.04+ with systemd and a
 # TPM or vTPM for systemd-creds), from a copy of the repo, after broker/deps.sh:
 #   sudo ./install.sh broker            (or: sudo bash broker/setup.sh)
 # Idempotent: re-run after pulling new code. Never overwrites /etc/valetkey-broker/*.toml or vault.env.
@@ -96,7 +96,7 @@ install_code() {
   # The units call /usr/local/bin/fnox; point it at FNOX_BIN when fnox lives elsewhere.
   [ "$fnox" = /usr/local/bin/fnox ] || ln -sf "$fnox" /usr/local/bin/fnox
 }
-step "valetkey $(cat "$repo/VERSION") in $libexec; valetkey-broker update|routes|login|check|approval" install_code
+step "ValetKey $(cat "$repo/VERSION") in $libexec; valetkey-broker update|routes|login|check|approval" install_code
 
 # --- what migrate-names.sh left for the updater from 0.4 or earlier ---
 # That updater, while it is the one running this script, still writes to the old paths: it finds

@@ -1,4 +1,4 @@
-# Installed by valetkey (install.sh broker).
+# Installed by ValetKey (install.sh broker).
 [Unit]
 Description=Renew the credential broker's Tailscale certificate weekly
 

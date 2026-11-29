@@ -1,4 +1,4 @@
-# Develop valetkey
+# Develop ValetKey
 
 ## Project layout
 
@@ -63,7 +63,7 @@ animated, and readers who ask for reduced motion get the still diagram.
 The motion is described in `docs/images/how-it-works.spec.json`: each moving dot with its path,
 start time and label, and the four captions. The keyframes between the `@motion` markers in the
 SVG are generated from it with the [animdiagram](https://github.com/praveenvijayan/animdiagram)
-skill's scripts (Python standard library only; valetkey itself does not use them):
+skill's scripts (Python standard library only; ValetKey itself does not use them):
 
 ```sh
 python3 ~/.agents/skills/animdiagram/scripts/timeline.py docs/images/how-it-works.spec.json \
@@ -73,7 +73,7 @@ python3 ~/.agents/skills/animdiagram/scripts/check.py docs/images/how-it-works.s
 
 To move a box, edit its coordinates in the SVG and the matching `from`, `via`, `to` and `glow`
 values in the spec, then run the two commands again. The checker gives two warnings, both deliberate. The title is not in
-capitals because valetkey, bellhop, vault and broker are written in lower case. And the broker box
+capitals because the name is written ValetKey. And the broker box
 is 2 px taller than the 4 px grid gives, so the gap under its inner box equals the gap above its
 name.
 

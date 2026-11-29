@@ -1,6 +1,6 @@
-# Install valetkey
+# Install ValetKey
 
-Install valetkey with the package manager of each machine's system:
+Install ValetKey with the package manager of each machine's system:
 
 | System | Install with | Roles it covers |
 |---|---|---|
@@ -19,7 +19,7 @@ A **trusted server** is optional. You need one only if an application must hold 
 
 ## macOS: Homebrew
 
-Add valetkey's Homebrew tap once on each Mac:
+Add ValetKey's Homebrew tap once on each Mac:
 
 ```sh
 brew tap machinarii/valetkey https://github.com/machinarii/valetkey
@@ -30,7 +30,7 @@ Then install the package for that machine's role, and point it at your broker:
 
 | This machine | Install | Then |
 |---|---|---|
-| **Runs AI agents** (Claude Code, Codex, …) | `brew install valetkey-agent` | `valetkey-broker set-url https://broker.<tailnet>.ts.net`, then `valetkey-agent-setup`: valetkey's rules and settings for Claude Code and Codex, asking before each change |
+| **Runs AI agents** (Claude Code, Codex, …) | `brew install valetkey-agent` | `valetkey-broker set-url https://broker.<tailnet>.ts.net`, then `valetkey-agent-setup`: ValetKey's rules and settings for Claude Code and Codex, asking before each change |
 | **Where you type keys** and approve routes | `brew install valetkey-approver` | `valetkey-broker set-url https://broker.<tailnet>.ts.net` |
 | **A server whose app reads a key itself** (optional) | `brew install valetkey-trusted-server` | `valetkey-broker set-url https://broker.<tailnet>.ts.net`, and install [fnox](https://fnox.jdx.dev) |
 
@@ -41,7 +41,7 @@ Then install the package for that machine's role, and point it at your broker:
 
 ## Linux: apt
 
-On Debian or Ubuntu, add valetkey's signed package repository once on each machine, install the
+On Debian or Ubuntu, add ValetKey's signed package repository once on each machine, install the
 package and run its setup command:
 
 ```sh
@@ -109,7 +109,7 @@ Installing puts the programs in place; the setup is where you decide who may use
 8. [Add the bellhop](#8-add-the-bellhop-optional) (optional)
 9. [Verify](#9-verify)
 
-Already installed? See [Updating valetkey](updating-valetkey.md).
+Already installed? See [Updating ValetKey](updating-valetkey.md).
 
 ## Requirements
 
@@ -157,7 +157,7 @@ The [Installer reference](#installer-reference) is the map: each step below runs
 
 ### 1. Prepare the tailnet
 
-In the Tailscale admin console ([Tailscale: what valetkey relies on](system-design.md#tailscale-what-valetkey-relies-on) has the documentation links):
+In the Tailscale admin console ([Tailscale: what ValetKey relies on](system-design.md#tailscale-what-valetkey-relies-on) has the documentation links):
 
 1. **DNS:** turn on **MagicDNS** and **HTTPS Certificates**.
 2. **Access controls:** merge [`deploy/tailscale/acl.example.hujson`](../deploy/tailscale/acl.example.hujson) into your policy. Approver devices reach `tag:vault` and `tag:broker` on 443; workload machines reach only `tag:broker:443` (and `tag:bellhop:443` if you use the bellhop); the broker reaches `tag:vault:443`; nothing reaches the broker or bellhop over SSH. The `tests` block checks this every time you save.

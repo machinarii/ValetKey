@@ -1,16 +1,16 @@
-# valetkey agent client. Install: brew tap machinarii/valetkey https://github.com/machinarii/valetkey
+# ValetKey agent client. Install: brew tap machinarii/valetkey https://github.com/machinarii/valetkey
 #                                  brew trust machinarii/valetkey
 #                                  brew install valetkey-agent
 # Release: bump the tag in all three formulas to the new VERSION and push the tag.
 class ValetkeyAgent < Formula
-  desc "valetkey client for an agent machine: broker only, never a key"
+  desc "ValetKey client for an agent machine: broker only, never a key"
   homepage "https://github.com/machinarii/valetkey"
   url "https://github.com/machinarii/valetkey.git", tag: "v0.6.0"
   license "MIT"
   head "https://github.com/machinarii/valetkey.git", branch: "main"
 
-  conflicts_with "valetkey-approver", because: "one machine has one valetkey role"
-  conflicts_with "valetkey-trusted-server", because: "one machine has one valetkey role"
+  conflicts_with "valetkey-approver", because: "one machine has one ValetKey role"
+  conflicts_with "valetkey-trusted-server", because: "one machine has one ValetKey role"
 
   def install
     bin.install "client/broker" => "valetkey-broker"

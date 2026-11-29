@@ -13,7 +13,7 @@ Claude Code sends its whole prompt with every turn of a session, so anything add
 | What is added | Tokens per request | Notes |
 |---|---:|---|
 | Nothing (Claude Code's own prompt) | 38,308 | The baseline |
-| valetkey's rules, from `CLAUDE.md` or the root-owned policy | +2,483 | The broker's and the bellhop's rules together, about 7,000 characters |
+| ValetKey's rules, from `CLAUDE.md` or the root-owned policy | +2,483 | The broker's and the bellhop's rules together, about 7,000 characters |
 | Command sandbox turned on | +2,964 | Claude Code's own description of the sandbox to the model |
 | Blocked login and key files, as listed inside that description | About +370 | Only when the sandbox is on |
 | Permission rules for the Read tool and secret-printing commands | 0 | Enforced by Claude Code; never shown to the model |
@@ -45,7 +45,7 @@ The figures are the API prices Claude Code reports. On a subscription they count
 
 - **Long interactive sessions barely notice.** The cost is paid once per session.
 - **Scripts that start many short sessions do.** A loop of `claude -p` calls costs far more with the sandbox on.
-- **This is Claude Code's behaviour, not text valetkey sends.** It may change between versions, so measure your own.
+- **This is Claude Code's behaviour, not text ValetKey sends.** It may change between versions, so measure your own.
 
 The sandbox is still the recommended answer: it is what stops an agent's commands from reading files and reaching hosts you did not allow. If you run many short sessions and the cost matters more, answer `n` to that one question and keep the rest.
 

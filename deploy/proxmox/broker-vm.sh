@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run on the Proxmox host as root, from a copy of the valetkey repo. Creates the broker VM from
+# Run on the Proxmox host as root, from a copy of the ValetKey repo. Creates the broker VM from
 # the Debian 13 cloud image (with a virtual TPM for systemd-creds), copies the repo into it and
 # runs `install.sh broker --with-deps` there over SSH.
 # SSH access: the keys in /root/.ssh/authorized_keys plus this host's root key.

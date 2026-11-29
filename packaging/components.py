@@ -1,9 +1,9 @@
 #!/usr/bin/python3 -I
-"""Component list (CycloneDX 1.5 JSON) for a valetkey release, written beside the .deb.
+"""Component list (CycloneDX 1.5 JSON) for a ValetKey release, written beside the .deb.
 
   packaging/components.py valetkey_<version>_all.deb > valetkey_<version>.cdx.json
 
-valetkey ships no third-party code: its own Python uses the standard library only. What the list
+ValetKey ships no third-party code: its own Python uses the standard library only. What the list
 adds is what a machine gets around it: the package's dependencies, and what the broker role's
 installer (broker/deps.sh) fetches, with the version where one is pinned.
 """

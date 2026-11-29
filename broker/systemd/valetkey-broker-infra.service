@@ -1,4 +1,4 @@
-# Installed by valetkey (install.sh broker). Read service for infra-org on 127.0.0.1:8442 (behind valetkey-broker-front).
+# Installed by ValetKey (install.sh broker). Read service for infra-org on 127.0.0.1:8442 (behind valetkey-broker-front).
 # with-bw-session unlocks bw as valetkey-broker-infra and writes /run/valetkey-broker-infra/bw.env (BW_SESSION) for the
 # broker's --bw-env-file; fnox proxy run gets BW_SESSION for its bitwarden provider ([api.*]
 # routes in api.toml), and env -u keeps it out of the broker process's environment.

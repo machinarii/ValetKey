@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the valetkey .deb and a small apt repository around it.
+# Build the ValetKey .deb and a small apt repository around it.
 #
 #   packaging/apt/build.sh [OUT_DIR]     default: dist/apt
 #
@@ -33,7 +33,7 @@ install -d -m 755 "$pkg/DEBIAN" "$share" "$pkg/usr/bin"
 cat > "$pkg/usr/bin/valetkey-setup" <<'SH'
 #!/bin/sh
 # valetkey-setup: choose this machine's role and set it up, or update it after an upgrade.
-# Runs the installer the valetkey package ships. With no arguments it shows the role menu.
+# Runs the installer the ValetKey package ships. With no arguments it shows the role menu.
 exec bash /usr/share/valetkey/install.sh "$@"
 SH
 chmod 755 "$pkg/usr/bin/valetkey-setup"
@@ -58,7 +58,7 @@ cat > "$pkg/DEBIAN/postinst" <<'SH'
 # Nothing is changed here: the owner picks the role. After an upgrade the same command updates it.
 set -e
 if [ "$1" = configure ]; then
-  echo "valetkey: run 'valetkey-setup' to set up this machine's role, or to apply this version to it."
+  echo "ValetKey: run 'valetkey-setup' to set up this machine's role, or to apply this version to it."
 fi
 SH
 chmod 755 "$pkg/DEBIAN/postinst"

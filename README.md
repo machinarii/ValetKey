@@ -39,9 +39,9 @@
 
 <br>
 
-## What is valetkey
+## What is ValetKey
 
-valetkey is a **credential broker for AI agents**, a kind of agent security infrastructure that
+ValetKey is a **credential broker for AI agents**, a kind of agent security infrastructure that
 isolates keys from agents. It works with the agent harness you already use, such as Claude Code,
 Codex and/or T3 Code, and does not replace it.
 
@@ -88,13 +88,13 @@ Codex and/or T3 Code, and does not replace it.
    device**, a phone or workstation where you can also approve requested routes. Keep agents off this
    device. Use the broker's entry page in your browser or a hidden prompt in your terminal.
 4. **Models:** Claude Code and Codex can use their subscriptions or API credits. For API billing,
-   valetkey keeps the Anthropic, OpenAI or OpenRouter key on the broker. Memory capture with
+   ValetKey keeps the Anthropic, OpenAI or OpenRouter key on the broker. Memory capture with
    **claude-mem is optional**.
 
 **Claude's own model login is a deliberate exception.** For unattended subscription use, the owner
 can grant one VM its own Claude setup-token. Any process on that VM can copy it, and removing the
 grant cannot recall a copy. Native Claude web login is also available. For subscriptions, Codex uses
-its own ChatGPT sign-in and has no corresponding valetkey grant.
+its own ChatGPT sign-in and has no corresponding ValetKey grant.
 [Why the subscription terms shaped this choice](docs/security-boundaries.md#should-an-agent-machine-hold-its-own-model-credential)
 
 ## Screenshots
@@ -116,11 +116,11 @@ administers those machines. An optional **trusted server** runs an application t
 directly, such as a web app that reads its database password. Skip this role if all your tools use
 brokered API routes. [Secure setup](docs/secure-setup.md)
 
-1. **Install valetkey on each machine.** Pick the setup that matches your machines.
+1. **Install ValetKey on each machine.** Pick the setup that matches your machines.
 
    **Setup A: macOS for the approver and agent machines, Linux for the servers**
 
-   **On each Mac** (Homebrew), add valetkey's packages:
+   **On each Mac** (Homebrew), add ValetKey's packages:
 
    ```sh
    brew tap machinarii/valetkey https://github.com/machinarii/valetkey
@@ -239,7 +239,7 @@ Pi (arm64) is also not a tested path yet.
 | **vault** | Linux with Docker. The installer runs [Vaultwarden](https://github.com/dani-garcia/vaultwarden) 1.37.2 or later and publishes it on the tailnet only. |
 | **broker** | Debian 12+ or Ubuntu 24.04+ with systemd 250+ and Python 3.11+. The installer adds the Bitwarden CLI, [fnox](https://fnox.jdx.dev), `jq`, `git`, `gpg` and `qrencode`. |
 | **bellhop** | Debian 12+ or Ubuntu 24.04+ with systemd and Python 3.11+, plus the MCPs/tools you want it to run. |
-| **agent machine** | macOS or Linux with Python 3.9+ and your agent, such as Claude Code or Codex. On macOS, [Homebrew](https://brew.sh) to install valetkey. |
+| **agent machine** | macOS or Linux with Python 3.9+ and your agent, such as Claude Code or Codex. On macOS, [Homebrew](https://brew.sh) to install ValetKey. |
 | **approver machine** | A phone or workstation no agent runs on, with a browser and an authenticator app (TOTP) for approving routes. For the terminal prompt instead of the browser: macOS or Linux with Python 3.9+. |
 | **trusted server** (optional) | Linux with Python 3.9+ and [fnox](https://fnox.jdx.dev), for an application that must hold a key itself. No agent runs on it. |
 
@@ -277,7 +277,7 @@ The broker, vault, bellhop and clients have different update procedures.
 
 > [!WARNING]
 > **For personal use on a private tailnet, at your own risk; not for enterprise use.** Never expose
-> the broker, bellhop or vault to the internet. valetkey is a practical way to reduce the risk of
+> the broker, bellhop or vault to the internet. ValetKey is a practical way to reduce the risk of
 > agents reading your keys on your own machines, not a bulletproof one: it does not stop an agent
 > misusing an operation you approved, and it has had no independent security audit. If you have
 > compliance requirements, many users or keys whose loss you could not absorb, use it as a starting
@@ -290,7 +290,7 @@ Report vulnerabilities privately through GitHub's *Report a vulnerability*; see 
 
 ## License and credits
 
-valetkey is released under the [MIT license](LICENSE). Copyright (c) 2026 Jinsoo An (machinarii).
+ValetKey is released under the [MIT license](LICENSE). Copyright (c) 2026 Jinsoo An (machinarii).
 The license requires that the copyright notice, with that name, stays in every copy or substantial
-portion of the code. If you use valetkey or build on it, please also credit "Jinsoo An" with a link
+portion of the code. If you use ValetKey or build on it, please also credit "Jinsoo An" with a link
 to https://github.com/machinarii/valetkey; see [NOTICE](NOTICE).

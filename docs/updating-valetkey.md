@@ -1,12 +1,12 @@
-# Updating valetkey
+# Updating ValetKey
 
 Both version commands use Python 3.9+ and its standard library. `valetkey-broker version` works offline. `valetkey-broker update` (available since 0.2.1) checks public GitHub tags anonymously and prints the newest stable version. It needs DNS, direct outbound HTTPS to `api.github.com` on TCP 443 and a working TLS trust store. It bypasses environment proxy settings. The check runs independently of Git, the broker and the vault. On the broker with `sudo`, `valetkey-broker update` goes further and installs the broker's own update; it shows what changes and asks first.
 
 To update the version commands on an existing broker, vault, bellhop, bellhop-only agent or Proxmox
-host, run `sudo ./install.sh update` from the reviewed valetkey checkout on that
+host, run `sudo ./install.sh update` from the reviewed ValetKey checkout on that
 machine. This updates the CLI without restarting services or provisioning guests. For a
 user-local client, use `./install.sh update --prefix "$HOME/.local/bin"`. A full
-client keeps its existing subcommands. Run `valetkey-broker version` for the installed valetkey CLI
+client keeps its existing subcommands. Run `valetkey-broker version` for the installed ValetKey CLI
 and `valetkey-broker update` to check the latest public release. The vault server image and
 bellhop services have their own update procedures.
 

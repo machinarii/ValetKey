@@ -1,4 +1,4 @@
-# Installed by valetkey (install.sh broker). TLS front door on the Tailscale IPv4 :443; no vault access.
+# Installed by ValetKey (install.sh broker). TLS front door on the Tailscale IPv4 :443; no vault access.
 # Certificate in /var/lib/valetkey-broker-front/tls (root:valetkey-broker-front 640), renewed by valetkey-broker-cert.timer.
 [Unit]
 Description=Credential broker, TLS front door

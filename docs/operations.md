@@ -1,4 +1,4 @@
-# Operate valetkey
+# Operate ValetKey
 
 ## Everyday use
 
@@ -107,7 +107,7 @@ After changing org or collection names, run `valetkey-broker login` again for th
 
 Every command you type starts with `valetkey-`. Since 0.4 each server has one name: the broker's
 command is `valetkey-broker` and the bellhop's is `valetkey-bellhop`. The earlier names are gone:
-each installer removes them (only valetkey's own files) when it next runs.
+each installer removes them (only ValetKey's own files) when it next runs.
 
 | Command | In 0.3 | Before 0.3 | Where |
 |---|---|---|---|
@@ -145,11 +145,11 @@ before 0.5 is moved over by its installer the first time it runs.
 | `sudo ./install.sh vaultwarden` | vault host | Installs Docker and Tailscale, runs Vaultwarden and publishes it on the tailnet only. |
 | `./install.sh client [--broker-url URL] [--agent\|--owner] [--prefix DIR] [--with-deps]` | client | `--agent`: metadata CLI and guidance only. Otherwise installs consumer tools; `--owner` adds private entry; `--with-deps` adds Tailscale and fnox. |
 | `sudo ./install.sh update` | existing Linux installation | Refreshes just the version commands from the checkout. Preserves the commands of an existing full client. Use `--prefix BIN_DIR` for a nondefault install. |
-| `valetkey-broker version` or `valetkey-broker --version` | all roles | Prints the installed valetkey CLI version offline, for example `0.1.2`. |
+| `valetkey-broker version` or `valetkey-broker --version` | all roles | Prints the installed ValetKey CLI version offline, for example `0.1.2`. |
 | `sudo valetkey-broker approval add NAME_OR_ADDRESS` | trusted broker console | Make one of your own devices (a phone, tablet or computer on the tailnet, without a tag) an approver device: lists it in `entry.toml` and restarts the entry service. `approval devices` shows the candidates. |
 | `sudo valetkey-broker approval pair OWNER_NODE` | trusted broker console | Issue a ten-minute authenticator pairing link with a locally rendered QR code. [Pair and approve a route](route-approval.md). |
 | `valetkey-broker request-route --help` | agent | Propose a fixed bearer API route (for an MCP server, optionally limited with `--tools`) and print its owner approval link. |
-| `valetkey-broker update` | all roles | Prints the highest stable `vMAJOR.MINOR.PATCH` tag from the public valetkey repository on GitHub. Requires network access and only checks for updates. |
+| `valetkey-broker update` | all roles | Prints the highest stable `vMAJOR.MINOR.PATCH` tag from the public ValetKey repository on GitHub. Requires network access and only checks for updates. |
 | `valetkey-broker guide` / `./install.sh guidance` | any | Prints offline safety rules for persistent agent instructions; no credential access. |
 | `sudo ./install.sh broker [--with-deps]` | broker | Installs or updates the broker. Idempotent. |
 | `./install.sh doctor` / `version` / `uninstall-client` | any | Status, version, removal. |
@@ -163,7 +163,7 @@ before 0.5 is moved over by its installer the first time it runs.
 | `sudo valetkey-broker check [local\|infra\|entry]` | broker | Lock state, `ok`/`FAIL` per item and route, unit state, recent audit lines. |
 | `sudo valetkey-broker routes check \| install [local\|infra]` | broker | Validates the configs; regenerates fnox proxy rules and restarts the read services. |
 | `sudo ./install.sh agent [--broker-url URL] [--bellhop-url URL] [--tools a,b] [--user NAME] [--no-policy] [--t3-url URL \| --no-t3]` | agent machine (Linux) | Everything an agent machine needs, as root-owned files: `valetkey-broker` in agent mode, the `bellhop` stand-in and tool links, the sweep and its timer, the MCP policy (with T3 Code's own tools when T3 is installed; see [T3 Code](t3-code.md)). No keys. |
-| `./install.sh claude [--yes] [--dry-run] [--hide-env NAMES]` | agent machine, as the agent's user | Asks what to block, then merges valetkey's rules into `~/.claude/CLAUDE.md` and `~/.claude/settings.json`. Keeps what is there; backs both files up. |
+| `./install.sh claude [--yes] [--dry-run] [--hide-env NAMES]` | agent machine, as the agent's user | Asks what to block, then merges ValetKey's rules into `~/.claude/CLAUDE.md` and `~/.claude/settings.json`. Keeps what is there; backs both files up. |
 | `sudo ./install.sh bellhop` | bellhop | Installs or updates the bellhop behind the same TLS front door. No tools, no logins. |
 | `<tool> [args…]` · `valetkey-bellhop --list` | agent machine | Runs a listed tool on the bellhop · shows what this machine may use. Link it under a tool's name to use that name. |
 | `valetkey-bellhop --request cli <name> [source] [why]` | agent machine | Asks the owner to install a tool on the bellhop. |
@@ -182,7 +182,7 @@ before 0.5 is moved over by its installer the first time it runs.
 | Every item `FAIL` but the account is `unlocked` | The collection access is set to *hide passwords*. Use *Can view*. |
 | A new project's items are `missing` | Either the `-infra`/`-entry` accounts weren't granted the new nested collection, or the broker services haven't seen it yet. Grant it, run `sudo valetkey-broker login infra …` and `sudo valetkey-broker login entry …` again, then `sudo valetkey-broker check infra`. |
 | `no collection for project …` on entry | Create `infra-broker-collection/<project>` first, grant it, then run `valetkey-broker login entry …` again. |
-| fnox runs the wrong `vault` | Put the valetkey prefix before HashiCorp Vault on `PATH`. |
+| fnox runs the wrong `vault` | Put the ValetKey prefix before HashiCorp Vault on `PATH`. |
 | `valetkey-broker-front` fails after setup | HTTPS Certificates are off in the tailnet DNS settings. Turn them on and re-run `install.sh broker`. |
 | The broker stops answering during `valetkey-broker check` or `valetkey-broker routes install`, or after adding `[api.*]` routes | Out of memory: fnox fetches one vault item per API route when a read service starts, each through the Bitwarden CLI. Give the VM 2 GB and 2 cores (Proxmox: `qm stop <id>; qm set <id> --memory 2048 --cores 2; qm start <id>`). |
 | A broker unit is inactive | It has no login yet (the units wait for `valetkey-broker login`). `journalctl -u valetkey-broker-<name> -n 30` shows why. |

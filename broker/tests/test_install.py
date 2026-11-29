@@ -27,7 +27,7 @@ class InstallClientTests(unittest.TestCase):
     def test_version(self):
         r = self.run_install("version")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout.strip(), "valetkey " + (ROOT / "VERSION").read_text().strip())
+        self.assertEqual(r.stdout.strip(), "ValetKey " + (ROOT / "VERSION").read_text().strip())
 
     def test_installed_client_version_without_broker(self):
         r = self.run_install("client", "--agent", "--prefix", str(self.prefix))

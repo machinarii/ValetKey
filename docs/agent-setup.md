@@ -2,7 +2,7 @@
 
 ## Working with AI agents
 
-**Optional memory capture.** valetkey is designed to work with or without claude-mem. You can install valetkey and sign in to Claude Code without a memory worker. If you already use claude-mem, `valetkey-broker guide claude-mem` explains local capture and how to migrate remote ingest without granting agents a raw token.
+**Optional memory capture.** ValetKey is designed to work with or without claude-mem. You can install ValetKey and sign in to Claude Code without a memory worker. If you already use claude-mem, `valetkey-broker guide claude-mem` explains local capture and how to migrate remote ingest without granting agents a raw token.
 
 For Claude Code, run `valetkey-broker guide claude` to choose between a valetkey-managed setup token and native web login. See [subscription authentication](secure-setup.md#claude-code-subscription-sign-in).
 
@@ -21,7 +21,7 @@ If you run your agents from T3 Code, see [T3 Code](t3-code.md): which machine it
 
 | Question | Recommended | What it changes |
 |---|---|---|
-| Add valetkey's rules to `CLAUDE.md`? | `y` | A marked block in `~/.claude/CLAUDE.md`, replaced in place on later runs. The bellhop's rules are included when the machine has a bellhop address |
+| Add ValetKey's rules to `CLAUDE.md`? | `y` | A marked block in `~/.claude/CLAUDE.md`, replaced in place on later runs. The bellhop's rules are included when the machine has a bellhop address |
 | Turn on the command sandbox? | `y` | `sandbox.enabled`; the broker's and bellhop's hosts are added to the allowed network list |
 | Block reading login files? | `y` | Read rules and sandbox read blocks for SSH keys, cloud logins, tokens and shell history, at their fixed places in your home folder. No `**/.env`-style patterns: Claude Code turns each into one sandbox entry per matching file, and across a home folder that stops every command from starting. The agent rules cover `.env` and key files |
 | Block commands that print a secret? | `y` | Deny rules for `env`, `printenv`, `gh auth token`, `vault`, password-manager commands and similar |
@@ -32,7 +32,7 @@ When `sudo ./install.sh agent` has already put the rules in the root-owned polic
 
 It then asks for the names of any environment variables to remove from the agent's commands (names only, never values), shows every change, and writes only when you enter `y`.
 
-- **Run it again to change an answer.** A no removes what an earlier yes added, and a new broker or bellhop address replaces the old one. Rules and settings you added yourself are never removed: what valetkey added is recorded in `~/.claude/valetkey-setup.json`.
+- **Run it again to change an answer.** A no removes what an earlier yes added, and a new broker or bellhop address replaces the old one. Rules and settings you added yourself are never removed: what ValetKey added is recorded in `~/.claude/valetkey-setup.json`.
 - **It backs up.** Each file is copied to `<name>.before-valetkey-<time>` first.
 - **`--yes`** takes every recommended answer; **`--dry-run`** shows the changes and writes nothing.
 
