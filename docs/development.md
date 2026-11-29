@@ -39,7 +39,7 @@ valetkey/
 │   ├── credential-rules.md     instruction section for AI agents
 │   ├── claude-setup.py         asks what to block; updates Claude Code's CLAUDE.md and settings.json
 │   └── token-cost.py           measures what the setup adds to a Claude Code session, in tokens and time
-├── docs/images/                icon, the how-it-works animation (SVG) and its motion spec, page screenshots
+├── docs/images/                icon, the how-it-works animation (SVG) and its motion spec, the phone walk-through
 └── docs/                       secure setup, architecture, threat model, fnox vault-provider notes, git through the broker,
                                 keyless tool standard, recipe for adding a tool, several keys for one service
 ```
@@ -77,19 +77,26 @@ capitals because valetkey, bellhop, vault and broker are written in lower case. 
 is 2 px taller than the 4 px grid gives, so the gap under its inner box equals the gap above its
 name.
 
-### Retaking the README screenshots
+### Remaking the README phone walk-through
 
-`docs/images/page-*.png` show the entry page, the page after a key is stored, and the route approval
-page, with made-up services. `docs/images/pages.py` writes those three pages as HTML files from the
-real page code, with no vault and no network:
+`docs/images/phone-flow-<light|dark>.gif` show one loop on a phone: paste a key, see it stored,
+approve a route, see it active. The service is made up. `docs/images/pages.py` writes the four pages
+as HTML files from the real page code, with no vault and no network. `phone-flow.js` plays them
+inside `phone.html` (a drawn phone with a browser's bars) and saves the frames; ffmpeg joins them.
+It needs Node with `playwright-core`, a Chromium for it (`CHROME` names the binary) and ffmpeg:
 
 ```sh
-python3 docs/images/pages.py /tmp/pages      # entry.html, stored.html, approve.html
+python3 docs/images/pages.py /tmp/pages
+for m in light dark; do
+  node docs/images/phone-flow.js /tmp/pages /tmp/frames-$m $m
+  ffmpeg -y -f concat -safe 0 -i /tmp/frames-$m/frames.txt -fps_mode vfr -filter_complex \
+    "[0:v]split[a][b];[a]palettegen=stats_mode=diff:max_colors=128[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" \
+    docs/images/phone-flow-$m.gif
+done
 ```
 
-Open each file in a browser window 390 px wide, once in light and once in dark mode, and save a
-full-page screenshot as `page-<name>-<light|dark>.png`. The README picks the one that matches the
-reader's theme.
+The README picks the one that matches the reader's theme. The taps, the menu for "Access lasts" and
+the missing keyboard are the stage's own: the pages are real, the phone around them is a drawing.
 
 The icon (`valetkey-icon.png`, `valetkey-icon-512.png`) is a flat drawing in the wordmark's colours: an
 ink tile and a gold key. Codex's image tool redrew it from the first, glossy icon, which ChatGPT's

@@ -106,36 +106,14 @@ its own ChatGPT sign-in and has no corresponding valetkey grant.
 
 ## Screenshots
 
-The pages you use on your approver machine, shown at phone size. The services in them are made up.
+The pages you use on your approver machine, shown on a phone. The service in them is made up.
 
-<table>
-  <tr>
-    <td width="33%" valign="top" align="center">
-      <b>Enter a key, or sign in</b><br>
-      <sub>An agent asked for these by name. You paste the key, or sign in at the service.</sub><br><br>
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/page-entry-dark.png">
-        <img src="docs/images/page-entry-light.png" width="260" alt="The entry page on a phone. Two requests are waiting. The first, paperplane-api-key, asked by the machine devbox, has a field for the value, an expiry date set one year ahead, and a Store secret button. The second, notehive-oauth, has no field: it names the host you sign in at and has a Sign in button.">
-      </picture>
-    </td>
-    <td width="33%" valign="top" align="center">
-      <b>See what the key opens</b><br>
-      <sub>After storing: which machines can use it, and the MCP server's tools by what they do.</sub><br><br>
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/page-stored-dark.png">
-        <img src="docs/images/page-stored-light.png" width="260" alt="The page shown after a key is stored. trackboard-api-key is in the vault. One route uses it: the machines devbox and ci-runner, the address, the method POST and the path. The MCP server accepted the key and lists six tools in three groups: read only, write, and can change or delete.">
-      </picture>
-    </td>
-    <td width="33%" valign="top" align="center">
-      <b>Approve a route</b><br>
-      <sub>Which machine, which key, which address and tools; how long it lasts; then your authenticator code.</sub><br><br>
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/page-approve-dark.png">
-        <img src="docs/images/page-approve-light.png" width="260" alt="The route approval page. The machine devbox asks to use the key local/trackboard-api-key on an address. Below are the route name, the method, the path, a limit to the tools the server labels read-only, how the key is sent, a choice of how long the access lasts, six boxes for an authenticator code and an Approve this route button.">
-      </picture>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/phone-flow-dark.gif">
+    <img src="docs/images/phone-flow-light.gif" width="320" alt="A phone walks through four steps in a loop. One: on the entry page, the request trackboard-api-key, asked by the machine devbox, gets its value pasted in and Store secret is pressed. Two: the Key stored page says the key is in the vault and that no route uses it yet. Three: the route approval page shows the machine devbox, the key local/trackboard-api-key and the address the call goes to, then the route, method, path and a limit to read-only tools; access is set to last 7 days and a six-digit authenticator code is typed. Four: the page says the route is active for 7 days.">
+  </picture>
+</p>
 
 ## Quick start
 

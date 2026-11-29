@@ -1,0 +1,53 @@
+<!doctype html><meta charset="utf-8">
+<style>
+  :root { --bg: #fff; --ink: #1d1d1f; --muted: #6e6e73; --chrome: #f4f4f6; --pill: #e6e6ea; --line: #d2d2d7; --tint: #0a84ff; --menu: #fbfbfd; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0d1117; --ink: #f5f5f7; --muted: #a1a1a6; --chrome: #1c1c1e; --pill: #2c2c2e; --line: #3a3a3c; --menu: #2c2c2e; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; width: 460px; height: 960px; background: var(--bg); color: var(--ink); overflow: hidden;
+         font: 15px/1.3 -apple-system, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif; }
+  #cap { height: 62px; display: flex; align-items: center; justify-content: center; gap: 10px; font-weight: 600; font-size: 17px; }
+  #cap b { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: #fbc94a; color: #1d1d1f; font-size: 14px; }
+  #phone { position: relative; width: 414px; height: 868px; margin: 0 auto; padding: 12px; border-radius: 62px; background: #1d1d1f;
+           box-shadow: 0 0 0 1.5px #55555a inset, 0 0 0 1px #000; }
+  #screen { position: relative; width: 390px; height: 844px; border-radius: 50px; overflow: hidden; background: var(--chrome); display: flex; flex-direction: column; }
+  #island { position: absolute; top: 23px; left: 50%; width: 118px; height: 34px; margin-left: -59px; border-radius: 20px; background: #000; }
+  #status { height: 54px; flex: none; display: flex; justify-content: space-between; align-items: center; padding: 6px 30px 0 44px; font-weight: 600; font-size: 16px; }
+  #status svg { height: 13px; fill: currentColor; }
+  iframe { flex: 1; width: 390px; border: 0; display: block; }
+  #chrome { flex: none; height: 116px; background: var(--chrome); border-top: 1px solid var(--line); padding: 8px 12px 0; }
+  #bar { position: relative; height: 40px; border-radius: 12px; background: var(--pill); display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 16px; overflow: hidden; }
+  #bar svg { height: 13px; fill: var(--muted); }
+  #prog { position: absolute; left: 0; bottom: 0; height: 2.5px; width: 0; background: var(--tint); }
+  #tools { display: flex; justify-content: space-between; padding: 12px 14px 0; }
+  #tools svg { height: 22px; width: 24px; fill: none; stroke: var(--tint); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  #tools svg.off { stroke: var(--line); }
+  #home { position: absolute; bottom: 8px; left: 50%; width: 136px; height: 5px; margin-left: -68px; border-radius: 3px; background: var(--ink); }
+  #tap { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; background: rgba(120,120,128,.35);
+         border: 2px solid rgba(255,255,255,.7); display: none; }
+  #menu { position: absolute; display: none; width: 230px; border-radius: 14px; background: var(--menu); overflow: hidden; font-size: 17px;
+          box-shadow: 0 10px 40px rgba(0,0,0,.3), 0 0 0 .5px var(--line); }
+  #menu div { padding: 11px 16px 11px 40px; border-top: .5px solid var(--line); position: relative; }
+  #menu div:first-child { border-top: 0; }
+  #menu div.on::before { content: "✓"; position: absolute; left: 15px; font-weight: 600; }
+</style>
+<div id="cap"></div>
+<div id="phone"><div id="screen">
+  <div id="status"><span>9:41</span><span>
+    <svg viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx=".7"/><rect x="5" y="5.5" width="3" height="6.5" rx=".7"/><rect x="10" y="3" width="3" height="9" rx=".7"/><rect x="15" y="0" width="3" height="12" rx=".7"/></svg>
+    <svg viewBox="0 0 17 12"><path d="M8.5 2.6c2.4 0 4.6.9 6.3 2.5l1.1-1.2C13.9 2 11.300.9 8.5.9S3.100 2 1.100 3.900l1.100 1.200c1.700-1.600 3.900-2.500 6.300-2.500zm0 3.600c1.400 0 2.700.500 3.700 1.400l1.200-1.200c-1.300-1.200-3-1.900-4.900-1.900s-3.600.700-4.900 1.900l1.200 1.200c1-.900 2.300-1.400 3.700-1.400zm2.300 2.800L8.500 11.500 6.200 9c.6-.600 1.400-.900 2.300-.900s1.700.300 2.300.900z"/></svg>
+    <svg viewBox="0 0 27 12"><rect x=".5" y=".5" width="22" height="11" rx="3.200" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="19" height="8" rx="2"/><rect x="24" y="4" width="2" height="4" rx="1" opacity=".5"/></svg>
+  </span></div>
+  <iframe id="view"></iframe>
+  <div id="chrome">
+    <div id="bar"><svg viewBox="0 0 10 13"><path d="M2.500 5V3.500a2.500 2.500 0 0 1 5 0V5h.500a1 1 0 0 1 1 1v5.500a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1.200 0h2.600V3.500a1.300 1.300 0 0 0-2.600 0z"/></svg>broker.example.ts.net<div id="prog"></div></div>
+    <div id="tools">
+      <svg viewBox="0 0 24 22"><path d="M14 3 6 11l8 8"/></svg>
+      <svg class="off" viewBox="0 0 24 22"><path d="m10 3 8 8-8 8"/></svg>
+      <svg viewBox="0 0 24 22"><path d="M12 14V2m-4 3.500L12 2l4 3.500M7 9H5v11h14V9h-2"/></svg>
+      <svg viewBox="0 0 24 22"><path d="M12 5c-2-1.500-5-2-8-1.500v14c3-.500 6 0 8 1.500 2-1.500 5-2 8-1.500v-14c-3-.500-6 0-8 1.500zm0 0v14"/></svg>
+      <svg viewBox="0 0 24 22"><rect x="8" y="3" width="12" height="12" rx="2.500"/><path d="M5 7.500v9A2.500 2.500 0 0 0 7.500 19h9"/></svg>
+    </div>
+  </div>
+  <div id="home"></div>
+</div><div id="island"></div></div>
+<div id="tap"></div><div id="menu"></div>
