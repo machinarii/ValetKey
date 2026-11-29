@@ -1,12 +1,5 @@
 <p align="center">
-  <img src="docs/images/valetkey-icon.png" width="128" height="128" alt="valetkey icon: a smiling robot valet in a green cap holds up a gold key, on a dark tile">
-</p>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/valetkey-wordmark-dark.svg">
-    <img src="docs/images/valetkey-wordmark-light.svg" width="220" alt="valetkey">
-  </picture>
+  <img src="docs/images/valetkey-banner.png" width="100%" alt="Valetkey: a sealed stone keep on a still lake at sunrise, its one doorway glowing amber, a figure waiting outside. The key never leaves the keep.">
 </p>
 
 <p align="center"><b>Your agents use the key, but they never see it.</b></p>
