@@ -18,7 +18,9 @@
   img { max-width: 100%; height: auto; }
   main { max-width: 40rem; margin: 0 auto; padding: 16px; }
   /* Every page opens with the same bar: the wordmark, on the page's left edge. */
-  .top { padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--line); }
+  /* the header stays in view while the page scrolls; a focused field stops below it */
+  html { scroll-padding-top: 64px; }
+  .top { position: sticky; top: 0; z-index: 1; padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--line); }
   .top div { max-width: 40rem; margin: 0 auto; }
   .top svg { display: block; height: 26px; }
   h1 { font-size: 1.4rem; margin: 0.5rem 0 1rem; }
@@ -179,7 +181,7 @@
       .approve > :first-child { grid-area: lead; margin: 0 0 20px; }
       .approve > p:first-child { font-size: 1.25rem; max-width: 46rem; }
       .approve > .spec, .approve > img { grid-area: what; margin: 0; }
-      .approve > form { grid-area: form; position: sticky; top: 16px; max-width: none; }
+      .approve > form { grid-area: form; position: sticky; top: 64px; max-width: none; }
       .flow { flex-direction: row; }
       .flow .to { flex: 1 0 20px; max-width: 48px; height: 2px; margin: 0 4px 0 0; align-self: center; }
       .flow .to::after { left: auto; right: -1px; bottom: auto; top: -4px; border: 5px solid transparent;
