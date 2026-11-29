@@ -64,11 +64,14 @@
   button { width: 100%; }
   .actions { display: flex; flex-direction: column; }
   .actions.main { flex-direction: column-reverse; }
+  .actions.choices { flex-direction: column; }  /* a choice between keys: one per line, the safe one first */
+  .head + .head { margin-top: 8px; }
   .actions button.submit { margin-top: 10px; }
   @media (min-width: 600px) {
     button { width: auto; }
     button.submit, button.wide { margin-left: auto; }
     .actions, .actions.main { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; gap: 0 10px; }
+    .actions.choices { flex-direction: column; align-items: flex-end; }
     .actions button.submit { margin-left: 0; }
   }
   h2 + .meta { margin: 0 0 10px; }

@@ -1167,37 +1167,48 @@ def render_expired(ctx, prefix, hidden, vault, now):
 
 
 def render_similar(ctx, prefix, hidden, vault):
-    """Stored keys that no route uses and whose name is one word from another key's: the likely
-    leftovers. Each can be moved to the vault's trash from here, or ignored. Backups and ignored
-    names are left out of the comparison. Nothing is shown for an org that cannot be asked."""
+    """Pairs of stored keys whose names are one word apart, where no route uses at least one of
+    them: a likely leftover. The owner keeps both, or keeps one and the other moves to the vault's
+    trash; a key a route uses cannot be the one that goes. Backups and names already kept are left
+    out of the comparison. Nothing is shown for an org that cannot be asked."""
     e, cards, routes, accepted = html.escape, [], None, ctx["store"].aside("similar")
+
+    def form(action, name, org, cls, label):
+        return (f'<form method="post" action="{prefix}/{action}"><input type="hidden" name="name" value="{e(name)}">'
+                f'<input type="hidden" name="org" value="{e(org)}">{hidden}'
+                f'<button type="submit" class="{cls}">{label}</button></form>')
+
     for org in routes_mod.ORGS:
-        names = [n for n in (vault[org] or ((), {}))[0]
-                 if "backup" not in n.split("-") and f"{org}/{n}" not in accepted]
-        for name in sorted(names):
-            other = near_duplicate(name, names)
-            if not other:
-                continue
-            if routes is None:
-                try:
-                    routes = routes_mod.load_routes(ctx["routes_path"])
-                except (OSError, ValueError, routes_mod.RoutesError):
-                    return []
-            if routes_using(routes, name, org):
-                continue  # in use: not a leftover, and it could not be removed anyway
-            which = (f'<input type="hidden" name="name" value="{e(name)}">'
-                     f'<input type="hidden" name="org" value="{e(org)}">{hidden}')
-            cards.append(f'<li><div class="head"><span class="name">{e(name)}</span></div>'
-                         f'<p class="meta">In the {e(org)} org. Similar to {e(other)}. No route uses it. '
-                         "Remove moves it to the vault's trash, where you can restore it.</p>"
-                         f'<div class="actions main"><form method="post" action="{prefix}/ignore-similar">{which}'
-                         '<button type="submit" class="quiet">Ignore</button></form>'
-                         f'<form method="post" action="{prefix}/remove-key">{which}'
-                         '<button type="submit" class="danger">Remove</button></form></div></li>')
+        names = sorted(n for n in (vault[org] or ((), {}))[0]
+                       if "backup" not in n.split("-") and f"{org}/{n}" not in accepted)
+        for i, first in enumerate(names):
+            for second in names[i + 1:]:
+                if not one_segment_apart(first, second):
+                    continue
+                if routes is None:
+                    try:
+                        routes = routes_mod.load_routes(ctx["routes_path"])
+                    except (OSError, ValueError, routes_mod.RoutesError):
+                        return []
+                old, new = sorted((first, second), key=len)  # the shorter name first: usually the original
+                free = [n for n in (old, new) if not routes_using(routes, n, org)]
+                if not free:
+                    continue  # both in use: neither is a leftover, and neither could be removed
+                use = ("No route uses either." if len(free) == 2 else
+                       f"A route uses {e(new if free == [old] else old)}; no route uses {e(free[0])}.")
+                cards.append(
+                    f'<li><div class="head"><span class="name">{e(old)}</span></div>'
+                    f'<div class="head"><span class="name">{e(new)}</span></div>'
+                    f'<p class="meta">In the {e(org)} org. {use} A key you do not keep moves to the '
+                    "vault's trash, where you can restore it.</p><div class=\"actions main choices\">"
+                    + form("ignore-similar", free[-1], org, "quiet", "Keep both")
+                    + "".join(form("remove-key", gone, org, "danger", f'Keep only <span class="id">{e(kept)}</span>')
+                              for kept, gone in ((old, new), (new, old)) if gone in free)
+                    + "</div></li>")
     if not cards:
         return []
-    return ['<h2>Similar names</h2><p class="meta">Keys that no route uses, with a name one word away from '
-            "another key's. Remove a leftover, or ignore a name that is meant to be there.</p><ul>"] + cards + ["</ul>"]
+    return ['<h2>Similar names</h2><p class="meta">Keys with names one word apart, where no route uses at least '
+            "one of them. Keep both if both are meant to be there, or keep only one.</p><ul>"] + cards + ["</ul>"]
 
 
 def parse_args(argv):

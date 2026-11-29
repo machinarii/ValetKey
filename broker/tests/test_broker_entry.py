@@ -1001,16 +1001,20 @@ class BrokerEntryTest(unittest.TestCase):
                  headers={"X-Broker-Loopback": SECRET})
         page = self.req("/", peer=OWNER_IP)[2].decode()
         self.assertIn("<h2>Similar names</h2>", page)
-        self.assertIn("Similar to motion-api-key-basic.", page)
         similar = page.split("<h2>Similar names</h2>")[1]
-        self.assertNotIn("motion-api-key-basic</span>", similar)   # in use by a route: not listed
-        self.assertIn("Similar to motion-api-key-basic.", similar)   # but still what its unused twin is compared with
-        self.assertEqual((similar.count(">Remove</button>"), similar.count(">Ignore</button>")), (3, 3))
-        self.assertLess(similar.index(">Ignore</button>"), similar.index(">Remove</button>"))  # Ignore sits to the left
+        # One card per pair. The key a route uses is named, but can only be the one that is kept.
+        self.assertIn("A route uses motion-api-key-basic; no route uses motion-api-key.", similar)
+        self.assertIn('Keep only <span class="id">motion-api-key-basic</span>', similar)
+        self.assertNotIn('Keep only <span class="id">motion-api-key</span>', similar)
+        self.assertNotIn('name="name" value="motion-api-key-basic"', similar)
+        self.assertIn("No route uses either.", similar)   # render-key and render-key-two: either can be the one kept
+        self.assertEqual((similar.count(">Keep both</button>"), similar.count(">Keep only ")), (2, 3))
+        self.assertLess(similar.index(">Keep both</button>"), similar.index(">Keep only "))  # the safe choice first
+        self.assertLess(similar.index("render-key</span>"), similar.index("render-key-two</span>"))  # the shorter name first
         self.assertNotIn("resend-api-key", similar)   # its only neighbour is a backup, dated or not
         self.assertNotIn("backup", similar)
         token = self.page_token()
-        # Ignore: the name is meant to be there. It and the one it resembled both leave the list, and stay out.
+        # Keep both: the name is meant to be there. It and the one it resembled both leave the list, and stay out.
         meant = {"name": "render-key-two", "org": "local"}
         self.assertEqual(self.req("/ignore-similar", "POST", peer=AGENT_IP, form={**meant, "token": token})[0], 403)
         self.assertEqual(self.req("/ignore-similar", "POST", peer=OWNER_IP, form={**meant, "token": token})[0], 303)
