@@ -98,14 +98,17 @@ done
 The README picks the one that matches the reader's theme. The taps, the menu for "Access lasts" and
 the missing keyboard are the stage's own: the pages are real, the phone around them is a drawing.
 
-The icon (`valetkey-icon.png`, `valetkey-icon-512.png`) is a flat drawing in the wordmark's colours: an
+The icon (`valetkey-icon.png`, `valetkey-icon-512.png`) is a flat drawing in the earlier wordmark's colours: an
 ink tile and a gold key. Codex's image tool redrew it from the first, glossy icon, which ChatGPT's
 image tool made from the brief "a close-up robotic valet in a cap, holding a key beside its head".
 The fills were then set to the exact colours and the corners cut round.
 
-The wordmark (`valetkey-wordmark-light.svg` for a light page, `-dark.svg` for a dark one) is drawn by
-hand as strokes, with no font; "key" is in gold. The same paths are inline in
-`broker/entry-page.html`, so change both together.
+The wordmark in the page header is the README banner's lettering: "ValetKey" in Cormorant Garamond
+SemiBold (SIL Open Font License) with 0.02em between letters, turned into outlines so the pages load
+no font. The outlines are inline in `broker/entry-page.html` and take the page's text colour. To
+remake them, lay the word out with a font library such as fontkit at 100 units per em and join the
+glyph paths. `valetkey-wordmark-light.svg` and `-dark.svg` are the earlier wordmark, drawn by hand
+as strokes with "key" in gold; no page uses them now.
 
 ## Releasing
 
