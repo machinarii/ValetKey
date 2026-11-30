@@ -825,6 +825,27 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertIn("notion-api-key", page)
         self.assertIn("No route uses this key yet", page)
 
+    def test_a_refusal_in_the_browser_is_a_page_with_its_code_and_stays_text_for_the_cli(self):
+        self.start()
+        r = self.new_request("notion-api-key")
+        # A form post without the page token: the page everything else uses, with the code.
+        status, headers, body = self.req("/submit", "POST", form={"id": r["id"], "value": "v"}, peer=OWNER_IP)
+        page = body.decode()
+        self.assertEqual((status, headers["Content-Type"]), (403, "text/html; charset=utf-8"))
+        self.assertIn('<header class="top">', page)
+        self.assertIn('<p class="result bad" role="alert">Error 403: reload the page and try again</p>', page)
+        self.assertIn('href="/entry/">Back to requests</a>', page)
+        # The command-line clients still get one plain line.
+        status, headers, body = self.req("/v1/requests/r_aaaaaaaaaa", peer=OWNER_IP)
+        self.assertEqual((status, headers["Content-Type"], body), (404, "text/plain", b"unknown request\n"))
+        # A save the broker refuses comes back under its card as an error, with the code.
+        status, headers, _ = self.req("/submit", "POST", peer=OWNER_IP,
+                                      form={"id": r["id"], "value": "", "token": self.page_token()})
+        self.assertEqual(status, 303)
+        self.assertIn("result=Error+400%3A+value+must+be+a+non-empty+string", headers["Location"])
+        page = self.req(headers["Location"][len("/entry"):], peer=OWNER_IP)[2].decode()
+        self.assertIn('<p class="result bad" role="alert">Error 400: value must be a non-empty string</p>', page)
+
     def test_store_then_page_shows_what_the_key_opens(self):
         self.start()
         seen = []

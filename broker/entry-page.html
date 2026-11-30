@@ -45,6 +45,8 @@
           margin: 8px 0; font-size: 0.9rem; }
   .result { background: var(--card); border-left: 4px solid var(--ok); border-radius: 8px;
             padding: 10px 14px; font-weight: 600; word-break: break-word; }
+  /* A refusal: red, with its code first ("Error 403: …"). */
+  .result.bad { border-left-color: var(--bad); color: var(--bad); }
   label { display: block; margin: 10px 0 4px; }
   input[type=password], input.date, textarea, select { box-sizing: border-box; width: 100%; font: inherit;
          padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;

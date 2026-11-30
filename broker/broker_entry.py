@@ -431,7 +431,18 @@ class Handler(BrokerHandler):
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = handle_guarded
 
     def deny(self, who, route, status, msg, note=""):
-        self.send_text(status, msg)
+        path = urllib.parse.urlsplit(self.path).path
+        if path.startswith("/v1/"):  # the command-line clients read plain text
+            self.send_text(status, msg)
+        else:  # a person's browser: the page everything else uses, with the code
+            ctx = self.server.ctx
+            again = self.command == "POST" and re.fullmatch(r"/(pair|approve)/[a-f0-9]{40}", path)
+            link = (f'<p><a class="back" href="{html.escape(ctx["prefix"] + path)}">Try again</a></p>' if again else
+                    "" if path == "/" else
+                    f'<p><a class="back" href="{html.escape(ctx["prefix"])}/">Back to requests</a></p>')
+            page = ctx["template"].replace("Credential entry", "Something went wrong").replace(
+                "{{result}}", "").replace("{{pending}}", result_note(f"Error {status}: {msg}") + link)
+            self.send_bytes(status, page.encode(), "text/html; charset=utf-8")
         self.audit(who, route, status, note)
 
     def handle_any(self):
@@ -683,7 +694,7 @@ class Handler(BrokerHandler):
         try:
             address, ticket, pending = ctx["entry"].oauth.start(r.oauth, ctx["public_url"] + "/oauth/callback")
         except oauth.Failed as exc:
-            return self.redirect(who, route, str(exc), "sign-in not started", rid)
+            return self.redirect(who, route, str(exc), "sign-in not started", rid, 502)
         now, waiting = ctx["clock"](), ctx["oauth_pending"]
         for old in [t for t, p in waiting.items() if p["until"] <= now] + list(waiting)[:-20]:
             waiting.pop(old, None)
@@ -701,16 +712,16 @@ class Handler(BrokerHandler):
         rid = pending["rid"]
         route = f"request/{rid}"
         if not q.get("code"):
-            return self.redirect(who, route, "the service did not complete the sign-in", "sign-in refused", rid)
+            return self.redirect(who, route, "the service did not complete the sign-in", "sign-in refused", rid, 400)
         try:
             token, state = ctx["entry"].oauth.finish(pending, q["code"], ctx["clock"]())
         except oauth.Failed as exc:
-            return self.redirect(who, route, str(exc), "sign-in failed", rid)
-        _, result = self.submit(rid, token, None, json.dumps(state))
+            return self.redirect(who, route, str(exc), "sign-in failed", rid, 502)
+        status, result = self.submit(rid, token, None, json.dumps(state))
         token = state = None
         if outcome(result) in ("stored", "replaced"):
             return self.see_other(who, route, f"{ctx['prefix']}/access/{rid}", outcome(result))
-        self.redirect(who, route, result, outcome(result), rid)
+        self.redirect(who, route, result, outcome(result), rid, status)
 
     # --- agent side ---
 
@@ -816,10 +827,11 @@ class Handler(BrokerHandler):
         self.send_bytes(200, text.encode(), "text/html; charset=utf-8")
         self.audit(who, f"request/{rid}", 200, "access")
 
-    def redirect(self, who, route, result, note, rid=None):
+    def redirect(self, who, route, result, note, rid=None, status=0):
         """Back to the page. `rid` puts the result under that request's card, where the
-        owner just pressed the button, instead of at the top of the page."""
-        result, rid = result[:MAX_RESULT], rid or ""
+        owner just pressed the button, instead of at the top of the page. A refusal gives
+        its `status`: the page then shows it as an error, with that code."""
+        result, rid = (f"Error {status}: {result}" if status >= 400 else result)[:MAX_RESULT], rid or ""
         loc = (f"{self.server.ctx['prefix']}/?result={urllib.parse.quote_plus(result)}"
                f"&sig={result_sig(self.server.ctx, result, rid)}")
         if rid:
@@ -839,11 +851,11 @@ class Handler(BrokerHandler):
         known = bool(REQ_PATH.match(f"/v1/requests/{rid}"))
         route = f"request/{rid}" if known else "entry"
         expires = "" if form.get("never") else form.get("expires", "")  # the box wins over a date
-        _, result = self.submit(rid, form.get("value"), expires)
+        status, result = self.submit(rid, form.get("value"), expires)
         form = None
         if outcome(result) in ("stored", "replaced"):
             return self.see_other(who, route, f"{self.server.ctx['prefix']}/access/{rid}", outcome(result))
-        self.redirect(who, route, result, outcome(result), rid if known else None)
+        self.redirect(who, route, result, outcome(result), rid if known else None, status)
 
     def replace_form(self, who):
         form = self.form_body(who, "entry")
@@ -851,7 +863,7 @@ class Handler(BrokerHandler):
             return
         status, r = self.server.ctx["entry"].replace_request(form.get("name"), form.get("org"))
         if status >= 400:
-            return self.redirect(who, "entry", r, "refused")
+            return self.redirect(who, "entry", r, "refused", status=status)
         self.redirect(who, f"request/{r.id}", f"replace request for {r.name} is open here", "replace", r.id)
 
     def ignore_form(self, who):
@@ -861,7 +873,7 @@ class Handler(BrokerHandler):
             return
         name, org = form.get("name"), form.get("org")
         if validate(name, org, None, "password"):
-            return self.redirect(who, "entry", "nothing to ignore", "refused")
+            return self.redirect(who, "entry", "nothing to ignore", "refused", status=400)
         self.server.ctx["store"].mark_suspect(name, org, False)
         self.redirect(who, "entry", f"{name} is no longer listed; it comes back if the service refuses it again",
                       f"ignored {org}/{name}")
@@ -873,7 +885,7 @@ class Handler(BrokerHandler):
         rid, store = form.get("id", ""), self.server.ctx["store"]
         r = store.get(rid) if REQ_PATH.match(f"/v1/requests/{rid}") else None
         if r is None or r.status != "pending":
-            return self.redirect(who, "entry", "that request is no longer waiting", "refused")
+            return self.redirect(who, "entry", "that request is no longer waiting", "refused", status=409)
         store.set_status(rid, "removed", "removed by the owner")
         self.redirect(who, f"request/{rid}", f"request for {r.name} removed; nothing was stored", "removed", rid)
 
@@ -884,7 +896,7 @@ class Handler(BrokerHandler):
             return
         name, org = form.get("name"), form.get("org")
         if validate(name, org, None, "password"):
-            return self.redirect(who, "entry", "nothing to ignore", "refused")
+            return self.redirect(who, "entry", "nothing to ignore", "refused", status=400)
         self.server.ctx["store"].put_aside("similar", f"{org}/{name}")
         self.redirect(who, "entry", f"{name} is no longer compared with similar names", f"ignored-similar {org}/{name}")
 
@@ -895,7 +907,7 @@ class Handler(BrokerHandler):
             return
         name, org, date = form.get("name"), form.get("org"), form.get("date", "")
         if validate(name, org, None, "password") or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
-            return self.redirect(who, "entry", "nothing to ignore", "refused")
+            return self.redirect(who, "entry", "nothing to ignore", "refused", status=400)
         self.server.ctx["store"].put_aside("expired", f"{org}/{name}@{date}")
         self.redirect(who, "entry", f"{name} is no longer listed as expired", f"ignored-expired {org}/{name}")
 
@@ -905,7 +917,8 @@ class Handler(BrokerHandler):
             return
         ctx = self.server.ctx
         result = ctx["entry"].remove_item(form.get("name"), form.get("org"), ctx["routes_path"])
-        self.redirect(who, "entry", result, "removed-key" if "moved to the vault" in result else "refused")
+        done = "moved to the vault" in result
+        self.redirect(who, "entry", result, "removed-key" if done else "refused", status=0 if done else 409)
 
     def page(self, who, query):
         ctx = self.server.ctx
@@ -920,7 +933,7 @@ class Handler(BrokerHandler):
         # The result goes under the card it belongs to; only an unplaceable one shows at the top.
         lists, placed = render_lists(ctx, result, rid)
         parts = {"pending": lists, "result": (
-            f'<p class="result" role="status">{html.escape(result)}</p>' if result and not placed else "")}
+            result_note(result) if result and not placed else "")}
         text = re.sub(r"\{\{(pending|result)\}\}", lambda m: parts[m.group(1)], ctx["template"])
         self.send_bytes(200, text.encode(), "text/html; charset=utf-8")
         self.audit(who, "entry", 200)
@@ -998,6 +1011,13 @@ def render_access(ctx, r):
     return "\n".join(out)
 
 
+def result_note(result):
+    """A result line for the page. A refusal starts with "Error <code>:" and is shown as one."""
+    bad = result.startswith("Error ")
+    return (f'<p class="result{" bad" if bad else ""}" role="{"alert" if bad else "status"}">'
+            f'{html.escape(result)}</p>')
+
+
 def result_sig(ctx, result, rid):
     return hmac.new(ctx["page_token"].encode(), f"{rid}\0{result}".encode(), "sha256").hexdigest()
 
@@ -1032,7 +1052,7 @@ def render_lists(ctx, result="", rid=""):
     out = ['<p class="intro">Keys your agents asked for. This goes straight into your vault. '
            'Your agents never see it.</p><h2>Waiting for a value</h2>']
     pending = ctx["store"].pending()
-    note = f'<p class="result" role="status">{e(result)}</p>' if result else ""
+    note = result_note(result) if result else ""
     placed = False
     # A request just stored or replaced is no longer pending; its card stays, in its old
     # place, carrying the result, so the answer appears where the button was pressed.
