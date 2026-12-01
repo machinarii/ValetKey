@@ -182,7 +182,7 @@ that a deployed system is exploitable.
 | `broker/brokerlib/identity.py:21` | Tagged owner exclusion and short-name identity assumption | TM-003 |
 | `client/vault-entry:67` | Response masking, TLS URL validation, hidden input | TM-004 |
 | `broker/broker_entry.py:232` | Backup preservation, owner checks and browser security | TM-003, TM-005 |
-| `broker/systemd/`, `deploy/tailscale/acl.example.hujson:23` | Host isolation and network reachability | TM-006, TM-008 |
+| `broker/systemd/`, `deploy/tailscale/acl.example.hujson:29` | Host isolation and network reachability | TM-006, TM-008 |
 | `broker/brokerlib/httpbase.py:61`, `broker/brokerlib/requests_store.py` | HTTP framing, resource limits, persistent metadata | TM-008 |
 
 ## Verification and remaining work

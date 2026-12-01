@@ -1,23 +1,29 @@
 // ValetKey: example tailnet policy. Merge the tagOwners, hosts, grants and tests into your own
 // policy in the admin console (Access controls → JSON editor); back up the current one first.
-// Replace the 100.x.y.z placeholders with each machine's address (`tailscale ip -4`).
+// Replace the 100.x.y.z placeholders with each approver device's address (`tailscale ip -4`).
 //
-// The shape: approver devices reach Vaultwarden and the broker; workload machines reach only the
-// broker; the broker reaches Vaultwarden; nothing reaches the broker over SSH.
+// The shape: approver devices reach Vaultwarden and the broker; agent machines and trusted servers
+// reach only the broker (agent machines also the bellhop); the broker reaches Vaultwarden; nothing
+// reaches the broker over SSH.
+//
+// Agent machines and trusted servers get their access from a tag, not from an address: join each
+// with `sudo tailscale up --advertise-tags=tag:agent` (or tag:server). A new machine then gets
+// exactly these grants, and the broker never treats a tagged machine as an approver device.
 {
     "tagOwners": {
         "tag:vault":  ["autogroup:admin"],
         "tag:broker": ["autogroup:admin"],
         "tag:bellhop":   ["autogroup:admin"],   // optional: the bellhop
+        "tag:agent":  ["autogroup:admin"],   // agent machines
+        "tag:server": ["autogroup:admin"],   // trusted servers (raw-value consumers)
     },
 
-    // Named machines. Names here are for the policy only; the broker identifies callers by their
-    // Tailscale machine name (`tailscale whois`), which is what routes.toml `nodes` lists.
+    // Approver devices are your own, untagged machines, so they are named by address. Names here
+    // are for the policy only; the broker identifies callers by their Tailscale machine name
+    // (`tailscale whois`), which is what routes.toml `nodes` lists.
     "hosts": {
         "laptop": "100.x.y.z",   // approver device
         "phone":  "100.x.y.z",   // approver device (entry page only)
-        "devbox": "100.x.y.z",   // workload machine: runs projects, agents
-        "bot1":   "100.x.y.z",   // workload machine
     },
 
     "grants": [
@@ -28,12 +34,13 @@
         // Approver devices: Vaultwarden (web vault, Bitwarden apps) and the broker (entry page).
         {"src": ["laptop", "phone"], "dst": ["tag:vault", "tag:broker"], "ip": ["tcp:443"]},
 
-        // Workload machines get credentials only through the broker, never from Vaultwarden.
-        {"src": ["devbox", "bot1"], "dst": ["tag:broker"], "ip": ["tcp:443"]},
+        // Agent machines and trusted servers get credentials only through the broker, never from
+        // Vaultwarden. No grant lets one of them reach another.
+        {"src": ["tag:agent", "tag:server"], "dst": ["tag:broker"], "ip": ["tcp:443"]},
 
-        // Workload machines use login-holding tools through the bellhop. Nothing else reaches it:
+        // Agent machines use login-holding tools through the bellhop. Nothing else reaches it:
         // not approver devices, not the broker, and nobody over SSH.
-        {"src": ["devbox", "bot1"], "dst": ["tag:bellhop"], "ip": ["tcp:443"]},
+        {"src": ["tag:agent"], "dst": ["tag:bellhop"], "ip": ["tcp:443"]},
 
         // The broker reads from Vaultwarden.
         {"src": ["tag:broker"], "dst": ["tag:vault"], "ip": ["tcp:443"]},
@@ -45,9 +52,9 @@
     "tests": [
         {"src": "laptop", "accept": ["tag:vault:443", "tag:broker:443"], "deny": ["tag:broker:22"]},
         {"src": "phone",  "accept": ["tag:vault:443", "tag:broker:443"], "deny": ["tag:broker:22"]},
-        {"src": "devbox", "accept": ["tag:broker:443", "tag:bellhop:443"], "deny": ["tag:vault:443", "tag:broker:22", "tag:bellhop:22", "laptop:22", "phone:443"]},
-        {"src": "bot1",   "accept": ["tag:broker:443"], "deny": ["tag:vault:443", "tag:broker:22", "laptop:22", "phone:443"]},
+        {"src": "tag:agent",  "accept": ["tag:broker:443", "tag:bellhop:443"], "deny": ["tag:vault:443", "tag:broker:22", "tag:bellhop:22", "tag:agent:22", "tag:server:22", "laptop:22", "phone:443"]},
+        {"src": "tag:server", "accept": ["tag:broker:443"], "deny": ["tag:vault:443", "tag:broker:22", "tag:bellhop:443", "tag:agent:22", "laptop:22", "phone:443"]},
         {"src": "tag:broker", "accept": ["tag:vault:443"], "deny": ["tag:bellhop:443"]},
-        {"src": "tag:bellhop", "deny": ["tag:vault:443", "tag:broker:443", "devbox:22"]},
+        {"src": "tag:bellhop", "deny": ["tag:vault:443", "tag:broker:443", "tag:agent:22"]},
     ],
 }

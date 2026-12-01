@@ -228,6 +228,31 @@ class InstallClientTests(unittest.TestCase):
         self.assertIn("sudo", r.stderr)
 
 
+    def test_proxmox_guest_firewall_drops_inbound_and_keeps_ssh_from_the_host(self):
+        fake = self.home / "fake"
+        fake.mkdir()
+        (fake / "pct").write_text('#!/bin/bash\n[ "$2" = 210 ] || exit 2\n'
+                                  '[ "$1" != config ] || echo "net0: name=eth0,bridge=vmbr0,hwaddr=AA:BB,ip=dhcp,type=veth"\n')
+        (fake / "qm").write_text('#!/bin/bash\n[ "$1" != config ] || echo "net0: virtio=CC:DD,bridge=vmbr0,firewall=0"\n')
+        (fake / "ip").write_text('#!/bin/bash\necho "2: vmbr0    inet 192.0.2.10/24 brd 192.0.2.255 scope global vmbr0"\n')
+        for tool in ("pct", "qm", "ip"):
+            (fake / tool).chmod(0o755)
+        script = ROOT / "deploy" / "proxmox" / "guest-firewall.sh"
+        env = {"PATH": f"{fake}:{os.environ['PATH']}"}
+        r = subprocess.run(["bash", str(script), "--print", "210", "211"], env=env,
+                           capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        vault, broker = r.stdout.split("== /etc/pve/firewall/")[1:]
+        for part in (vault, broker):
+            self.assertIn("enable: 1\npolicy_in: DROP\n", part)
+            self.assertIn("IN ACCEPT -p udp -dport 41641", part)
+        self.assertNotIn("SSH", vault)  # the container is managed with pct
+        self.assertIn("pct set 210 --net0 name=eth0,bridge=vmbr0,hwaddr=AA:BB,ip=dhcp,type=veth,firewall=1\n", vault)
+        self.assertIn("IN SSH(ACCEPT) -source 192.0.2.10 ", broker)
+        self.assertIn("qm set 211 --net0 virtio=CC:DD,bridge=vmbr0,firewall=1\n", broker)
+        for bad in (["210"], ["210", "x"], ["--print", "210", "211", "212", "213"]):
+            self.assertEqual(subprocess.run(["bash", str(script), *bad], env=env, capture_output=True).returncode, 2)
+
     def test_agent_machine_setup_refuses_without_root(self):
         if os.geteuid() == 0:
             self.skipTest("running as root")

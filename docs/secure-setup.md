@@ -84,8 +84,10 @@ and permission. Verify subscription authentication separately with a short T3 mo
 ## Network and identity
 
 Use [the ACL example](../deploy/tailscale/acl.example.hujson) as a starting point, substituting
-the actual machine addresses privately in the owner-managed policy. Allow agents to reach only
-the broker's TCP 443. Deny access to the vault, broker SSH/backend ports, approver devices, trusted
+the approver devices' addresses privately in the owner-managed policy. Give agent machines and
+trusted servers their access by tag (`tag:agent`, `tag:server`), not by address: the grant then
+follows the machine that authenticated, and the broker never accepts a tagged machine as an
+approver device. Allow agents to reach only the broker's TCP 443. Deny access to the vault, broker SSH/backend ports, approver devices, trusted
 consumer administration, and the hypervisor. A trusted server may expose a narrow application
 endpoint to agents; do not expose arbitrary command execution or unreviewed deployment.
 
@@ -93,6 +95,12 @@ Remove broad member-to-member and allow-all rules when merging the example: Tail
 additive. A `deny` assertion in the example's tests is a test, not a firewall rule. Review LAN,
 IPv6, subnet-router and public interfaces too; the tailnet policy cannot close another network
 path. Keep backend ports 8441–8443 bound to loopback and the front door on the tailnet address.
+On Proxmox, `deploy/proxmox/guest-firewall.sh` drops inbound LAN traffic at each guest's network
+card, apart from SSH from the host; an ordinary device on the same LAN then cannot reach the
+guests' SSH.
+
+Turn on device approval, and Tailnet Lock where you can, so that no machine joins the tailnet
+under a free name without you.
 
 Limit tailnet administration, enrollment and device renaming to trusted operators. ValetKey maps
 the peer's Tailscale DNS name to its first label; it does not pin a stable node ID. Never grant

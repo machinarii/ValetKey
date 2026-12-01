@@ -32,7 +32,7 @@ valetkey/
 │   └── testvm/, fakes/         test machines and fixtures, synthetic logins only
 ├── config/                     routes / entry / vault.env examples
 ├── deploy/
-│   ├── proxmox/                vaultwarden-ct.sh, broker-vm.sh (also builds the bellhop VM)
+│   ├── proxmox/                vaultwarden-ct.sh, broker-vm.sh (also builds the bellhop VM), guest-firewall.sh
 │   ├── vaultwarden/            in-container setup, admin token, close sign-ups
 │   └── tailscale/              example ACL
 ├── agents/

@@ -163,7 +163,7 @@ The rule is short: **a key lives only on a machine where no agent runs, and an a
 └──────────────────────┘                    you, never an agent
 ```
 
-- **Put the broker, the bellhop and the vault on a hypervisor that no agent can administer.** A small always-on box running [Proxmox VE](https://www.proxmox.com/proxmox-virtual-environment) is the tested path: `deploy/proxmox/` and `bellhop/proxmox-bellhop-vm.sh` create all three from scratch.
+- **Put the broker, the bellhop and the vault on a hypervisor that no agent can administer.** A small always-on box running [Proxmox VE](https://www.proxmox.com/proxmox-virtual-environment) is the tested path: `deploy/proxmox/` and `bellhop/proxmox-bellhop-vm.sh` create all three from scratch, and `deploy/proxmox/guest-firewall.sh` closes their LAN side.
 - **Keep agent machines on different hardware**, or at least on a different hypervisor. An agent that controls a hypervisor controls every VM on it.
 - **Give each of the three its own VM or container.** The broker gets a VM because it needs a virtual TPM. Run nothing else on any of them.
 - **Manage the broker and the bellhop from the hypervisor's console or LAN SSH.** Nothing reaches them over SSH on the tailnet, and there is no remote or automatic update trigger.
@@ -212,6 +212,7 @@ Merge [`deploy/tailscale/acl.example.hujson`](../deploy/tailscale/acl.example.hu
 | broker | vault | 443 |
 | Anything | broker or bellhop over SSH | Denied |
 | Agent machines | vault, approver devices | Denied |
+| Agent machines | other agent machines, trusted servers | Denied |
 
 **Keep all of it inside the tailnet.** ValetKey is not intended for a public-facing system. Do not publish the broker, the bellhop or the vault with Tailscale Funnel, a port forward, or a reverse proxy, tunnel or public IP address that is reachable from outside the tailnet (`tailscale serve`, which the vault setup uses, stays inside it), and do not share those machines into someone else's tailnet. The broker decides who is calling from the machine's Tailscale identity and has no other sign-in, so anything that lets outside traffic reach it removes the protection.
 
@@ -247,12 +248,13 @@ ValetKey has no passwords or tokens of its own between machines. It uses Tailsca
 | HTTPS certificates | Certificates for the broker, bellhop and vault, fetched with `tailscale cert` and renewed weekly | [Enabling HTTPS](https://tailscale.com/kb/1153/enabling-https) |
 | Policy file | Who may reach whom, on which port | [ACLs](https://tailscale.com/kb/1018/acls), [Grants](https://tailscale.com/kb/1324/grants) |
 | Policy tests | A saved policy is rejected if it opens something it should not | [Policy syntax: tests](https://tailscale.com/kb/1337/policy-syntax#tests) |
-| Tags | `tag:vault`, `tag:broker`, `tag:bellhop`, and a tag for agent machines | [Tags](https://tailscale.com/kb/1068/tags) |
+| Tags | `tag:vault`, `tag:broker`, `tag:bellhop`, `tag:agent` for agent machines and `tag:server` for trusted servers | [Tags](https://tailscale.com/kb/1068/tags) |
 | `tailscale whois` | How the broker and bellhop learn which machine is calling | [CLI reference](https://tailscale.com/kb/1080/cli) |
 | Tailscale Serve | Publishes Vaultwarden on the tailnet and nowhere else | [Serve](https://tailscale.com/kb/1312/serve) |
 | Key expiry | A server whose key expires drops off the tailnet | [Key expiry](https://tailscale.com/kb/1028/key-expiry) |
 | Auth keys (optional) | Joining a machine without opening a login link. An auth key is a secret: treat it like one | [Auth keys](https://tailscale.com/kb/1085/auth-keys) |
-| Tailnet Lock (optional) | New machines must be signed by one you trust before they can join | [Tailnet Lock](https://tailscale.com/kb/1226/tailnet-lock) |
+| Device approval (recommended) | A new machine waits for your approval before it can reach anything | [Device approval](https://tailscale.com/kb/1099/device-approval) |
+| Tailnet Lock (recommended) | New machines must be signed by one you trust before they can join. The broker knows a caller by its machine name, so who may join matters | [Tailnet Lock](https://tailscale.com/kb/1226/tailnet-lock) |
 
 Set it up in this order:
 

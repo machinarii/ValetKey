@@ -105,7 +105,7 @@ them with cautious allow lists. It signs nothing in; it prints the sign-in steps
 pattern for your own tools.
 
 In the tailnet policy, add `"tag:bellhop": ["autogroup:admin"]` to `tagOwners` and one grant from
-each agent machine to `tag:bellhop` on `tcp:443`. Nothing else should reach the bellhop.
+`tag:agent` to `tag:bellhop` on `tcp:443`. Nothing else should reach the bellhop.
 
 ## Adding a tool or MCP server
 

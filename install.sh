@@ -397,7 +397,8 @@ PY
   if id -nG "$user" | tr ' ' '\n' | grep -qxE 'sudo|wheel|admin' || [ -n "$(ls /etc/sudoers.d 2>/dev/null)" ]; then
     echo "  - $user may be able to use sudo. An agent that can become root can undo everything above."
   fi
-  echo "  - Join the tailnet as its own tagged machine, with grants to the broker and bellhop on 443 only."
+  echo "  - Join the tailnet as its own tagged machine (sudo tailscale up --advertise-tags=tag:agent),"
+  echo "    with grants to the broker and bellhop on 443 only."
   echo "  - Keep logins off this machine: no signed-in cloud tools, no .env files with real keys, no SSH keys."
 }
 
@@ -463,6 +464,7 @@ if overlap:
   if [ "${#ids[@]}" -eq 3 ]; then
     VMID="$bellhop" bash "$repo/bellhop/proxmox-bellhop-vm.sh"
   fi
+  echo "Optional: close the guests' LAN side with: bash deploy/proxmox/guest-firewall.sh ${ids[*]}"
 }
 
 # --- menu: one command for every machine; asks which one this is ---

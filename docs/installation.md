@@ -94,6 +94,11 @@ for example `sudo env CTID=310 BROKER_VMID=311 BELLHOP_VMID=312 ./install.sh pro
 guest to join your tailnet when asked. If one guest fails, the others stay in place; fix that guest
 before continuing.
 
+Afterwards, `bash deploy/proxmox/guest-firewall.sh 210 211 212` drops inbound LAN traffic at each
+guest's network card, apart from Tailscale's port and SSH from the Proxmox host. Run it with
+`--print` first to see the rules. They apply only while the datacenter firewall is on; the script
+tells you when it is off and does not turn it on, because that also filters traffic to the host.
+
 ## Then set it up
 
 Installing puts the programs in place; the setup is where you decide who may use what. Follow
@@ -160,7 +165,7 @@ The [Installer reference](#installer-reference) is the map: each step below runs
 In the Tailscale admin console ([Tailscale: what ValetKey relies on](system-design.md#tailscale-what-valetkey-relies-on) has the documentation links):
 
 1. **DNS:** turn on **MagicDNS** and **HTTPS Certificates**.
-2. **Access controls:** merge [`deploy/tailscale/acl.example.hujson`](../deploy/tailscale/acl.example.hujson) into your policy. Approver devices reach `tag:vault` and `tag:broker` on 443; workload machines reach only `tag:broker:443` (and `tag:bellhop:443` if you use the bellhop); the broker reaches `tag:vault:443`; nothing reaches the broker or bellhop over SSH. The `tests` block checks this every time you save.
+2. **Access controls:** merge [`deploy/tailscale/acl.example.hujson`](../deploy/tailscale/acl.example.hujson) into your policy. Approver devices reach `tag:vault` and `tag:broker` on 443; agent machines (`tag:agent`) and trusted servers (`tag:server`) reach only `tag:broker:443` (agent machines also `tag:bellhop:443` if you use the bellhop); the broker reaches `tag:vault:443`; nothing reaches the broker or bellhop over SSH. The `tests` block checks this every time you save.
 
 ### 2. Run Vaultwarden
 
@@ -238,7 +243,8 @@ sudo valetkey-broker check        # expect: unlocked ×3, ok for every item and 
 
 ### 6. Set up the machines that use keys
 
-**On each agent machine**, one command as root:
+**On each agent machine**, join the tailnet with the agent tag
+(`sudo tailscale up --advertise-tags=tag:agent`), then one command as root:
 
 ```sh
 git clone https://github.com/machinarii/valetkey && cd valetkey
