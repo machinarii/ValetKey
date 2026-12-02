@@ -116,9 +116,10 @@ administers those machines. An optional **trusted server** runs an application t
 directly, such as a web app that reads its database password. Skip this role if all your tools use
 brokered API routes. [Secure setup](docs/secure-setup.md)
 
-1. **Install ValetKey on each machine.** Pick the setup that matches your machines.
+1. **Install ValetKey on each machine.** Open the setup that matches your machines.
 
-   **Setup A: macOS for the approver and agent machines, Linux for the servers**
+   <details>
+   <summary><b>Setup A: macOS for the approver and agent machines, Linux for the servers</b></summary>
 
    **On each Mac** (Homebrew), add ValetKey's packages:
 
@@ -168,7 +169,10 @@ brokered API routes. [Secure setup](docs/secure-setup.md)
    valetkey-setup
    ```
 
-   **Setup B: macOS for the approver machine, Linux for the agent machine and servers**
+   </details>
+
+   <details>
+   <summary><b>Setup B: macOS for the approver machine, Linux for the agent machine and servers</b></summary>
 
    **On the Mac** (Homebrew), the **approver machine**:
 
@@ -182,7 +186,10 @@ brokered API routes. [Secure setup](docs/secure-setup.md)
    **The Linux machines**: the **agent machine** and the three servers. Install them as in setup C
    below.
 
-   **Setup C: Linux for every machine/server**
+   </details>
+
+   <details>
+   <summary><b>Setup C: Linux for every machine/server</b></summary>
 
    **The Linux servers**: the **vault**, the **broker** and the **bellhop**. Recommended:
    **Proxmox VE**, with the one command shown in setup A. Otherwise install them with apt, like the
@@ -204,6 +211,8 @@ brokered API routes. [Secure setup](docs/secure-setup.md)
    ```sh
    valetkey-setup
    ```
+
+   </details>
 
    In any setup, an optional trusted server is one more Linux machine, installed the same way.
 
