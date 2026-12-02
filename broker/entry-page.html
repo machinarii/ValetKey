@@ -212,8 +212,8 @@
 <script>
   // On submit: show the button as busy and refuse a second press. The value still goes
   // with this submission; the button has no name, so disabling it changes nothing sent.
-  // A value form's button also says "Saving…": storing takes several seconds, and the spinner
-  // alone says nothing to a screen reader or with reduced motion.
+  // Every button also says "Saving…", so each press is acknowledged: storing takes several
+  // seconds, and a spinner alone says nothing to a screen reader or with reduced motion.
   // An authenticator code field becomes six one-digit boxes. Typing moves to the next box,
   // Backspace to the previous one; a pasted or autofilled code fills every box and submits.
   // The digits are copied into the original field, which stays the one that is sent.
@@ -303,8 +303,7 @@
     var button = e.submitter || form.querySelector('button.submit, button.wide, button[type=submit]');
     if (!button) return;
     button.disabled = true;
-    // The value form and the authenticator form both say what is happening; the spinner turns.
-    if (button.classList.contains('submit') || button.classList.contains('wide')) button.lastChild.textContent = 'Saving…';
+    button.lastChild.textContent = 'Saving…';  // the last child is the label; a spinner comes before it
   });
 </script>
 </body>
