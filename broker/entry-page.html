@@ -199,8 +199,12 @@
       .approve > :first-child { grid-area: lead; margin: 0; }
       .approve > p:first-child { font-size: 1.25rem; max-width: 46rem; }
       .approve > .spec, .approve > img { grid-area: what; margin: 0; }
-      .approve > form { grid-area: form; position: sticky; top: 64px; max-width: none; }
-      .flow { flex-direction: row; }
+      /* The two cards are one height. Beside a list longer than the window the form keeps to the
+         window's height and stays in view while the list scrolls. */
+      .approve > .spec { align-self: stretch; }
+      .approve > form { grid-area: form; position: sticky; top: 64px; max-width: none; align-self: stretch;
+                        min-height: min-content; max-height: calc(100vh - 64px - var(--gap)); }
+      .flow { flex-direction: row; justify-content: center; }
       .flow .to { flex: 1 0 20px; max-width: 48px; height: 2px; margin: 0 4px 0 0; align-self: center; }
       .flow .to::after { left: auto; right: -1px; bottom: auto; top: -4px; border: 5px solid transparent;
                          border-right: 0; border-left-color: var(--muted); }
