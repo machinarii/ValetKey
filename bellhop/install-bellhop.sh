@@ -103,7 +103,8 @@ bellhophome=$(getent passwd bellhop | cut -d: -f6)
 
 install -d "$lib/brokerlib" /etc/bellhop
 install -m 644 "$repo"/broker/brokerlib/*.py "$lib/brokerlib/"
-install -m 755 "$repo/broker/broker_front.py" "$repo/bellhop/server.py" "$repo/broker/bin/valetkey-broker-cert" "$lib/"
+install -m 755 "$repo/broker/broker_front.py" "$repo/bellhop/server.py" "$repo/bellhop/updates.py" \
+  "$repo/broker/bin/valetkey-broker-cert" "$lib/"
 install -m 644 "$repo/bellhop/bellhop.example.toml" /etc/bellhop/bellhop.example.toml
 # valetkey-bellhop: the bellhop's own commands (--requests, --done ID) without the long path.
 printf '#!/bin/sh\nexec /usr/bin/python3 -I %s/server.py --config /etc/bellhop/bellhop.toml "$@"\n' "$lib" > /usr/local/sbin/valetkey-bellhop
@@ -163,9 +164,34 @@ RestartSec=10
 [Install]
 WantedBy=multi-user.target
 EOF
+cat > /etc/systemd/system/bellhop-update.service <<EOF
+# Installed by bellhop/install-bellhop.sh. Does nothing unless bellhop.toml sets bellhop.broker and a
+# tool names where its releases come from (update = "npm:PACKAGE"). Runs as root: it installs tools.
+[Unit]
+Description=bellhop: propose tool updates and install the ones the owner approved
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I $lib/updates.py --config /etc/bellhop/bellhop.toml
+EOF
+cat > /etc/systemd/system/bellhop-update.timer <<EOF
+[Unit]
+Description=bellhop tool updates, hourly
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=600
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
 systemctl daemon-reload
 "$lib/valetkey-broker-cert" || fail "tailscale cert (turn on HTTPS Certificates in the tailnet admin console, then re-run)"
-systemctl enable -q bellhop valetkey-broker-front valetkey-broker-cert.timer
+systemctl enable -q bellhop valetkey-broker-front valetkey-broker-cert.timer bellhop-update.timer
+systemctl start bellhop-update.timer
 systemctl restart bellhop valetkey-broker-front
 systemctl start valetkey-broker-cert.timer
 sleep 2

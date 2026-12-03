@@ -23,6 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import server as bellhop_server  # noqa: E402
 import sweep  # noqa: E402
+import updates  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("fakemcp", os.path.join(HERE, "fakes", "fakemcp.py"))
 fakemcp = importlib.util.module_from_spec(spec)
@@ -40,7 +41,7 @@ def serve(server):
 
 class FakeBroker(http.server.BaseHTTPRequestHandler):
     """Stands in for the broker's entry service: takes proposals, hands out the approved commands."""
-    grants, asked, fetches, up = [], [], 0, True
+    grants, updates, asked, fetches, up = [], [], [], 0, True
 
     def log_message(self, *a):
         pass
@@ -58,8 +59,8 @@ class FakeBroker(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         FakeBroker.fetches += 1
-        self.answer(200 if FakeBroker.up else 503, {"grants": FakeBroker.grants} if self.path ==
-                    "/entry/v1/bellhop-grants" else {})
+        self.answer(200 if FakeBroker.up else 503, {"grants": FakeBroker.grants, "updates": FakeBroker.updates}
+                    if self.path == "/entry/v1/bellhop-grants" else {})
 
 
 class Bellhop(unittest.TestCase):
@@ -505,6 +506,9 @@ class Config(unittest.TestCase):
             "broker over plain http": '[bellhop]\nbroker="http://broker.example.ts.net"',
             "broker address with a path": '[bellhop]\nbroker="https://broker.example.ts.net/entry"',
             "never list that is not a list": '[tool.x]\ncommand="/bin/true"\ncallers=["a"]\nallow=["go"]\nnever="x"',
+            "update from an address": '[tool.x]\ncommand="/bin/true"\ncallers=["a"]\nallow=["go"]\n'
+                                      'update="https://example.com/install.sh"',
+            "update wait that is not a number of days": '[bellhop]\nupdate_wait_days="soon"',
         }
         for what, text in bad.items():
             with self.subTest(what):
@@ -514,6 +518,90 @@ class Config(unittest.TestCase):
         cfg = bellhop_server.load(os.path.join(HERE, "bellhop.example.toml"))
         self.assertEqual(sorted(cfg["tools"]), ["higgsfield"])
         self.assertEqual(sorted(cfg["mcp"]), ["local-tool"])
+
+
+class Updates(unittest.TestCase):
+    """updates.py with a stand-in for npm, for npm's release list and for the broker."""
+
+    def setUp(self):
+        self.broker = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeBroker)
+        url = serve(self.broker)
+        self.addCleanup(self.broker.server_close)
+        self.addCleanup(self.broker.shutdown)
+        FakeBroker.updates, FakeBroker.asked, FakeBroker.up = [], [], True
+        self.addCleanup(setattr, FakeBroker, "updates", [])
+        with tempfile.NamedTemporaryFile("w", suffix=".toml") as f:
+            f.write(f'[bellhop]\nidentity="address"\nbroker="{url}"\n[tool.fake]\ncommand="/bin/true"\n'
+                    'callers=["agent"]\nallow=["go"]\nupdate="npm:@fake/tool"\n'
+                    '[tool.pinned]\ncommand="/bin/true"\ncallers=["agent"]\nallow=["go"]\n')
+            f.flush()
+            self.cfg = bellhop_server.load(f.name)
+        self.have, self.calls, self.broken = {"@fake/tool": "1.0.0"}, [], set()
+        self.state = {"done": [], "previous": {}}
+        self.now = updates.datetime.datetime(2026, 12, 1, tzinfo=updates.datetime.timezone.utc)
+        self.latest, self.released = "1.1.0", "2026-11-25T08:00:00.000Z"
+
+    def npm(self, argv, **kw):
+        self.assertEqual((argv[0], kw["capture_output"]), (updates.NPM, True))  # an argument list, never a shell line
+        if argv[1] == "install":
+            self.calls.append(argv[-1])
+            package, _, version = argv[-1].rpartition("@")
+            if version not in self.broken:
+                self.have[package] = version
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+        deps = {argv[-1]: {"version": self.have[argv[-1]]}} if argv[-1] in self.have else {}
+        return subprocess.CompletedProcess(argv, 0, json.dumps({"dependencies": deps}).encode(), b"")
+
+    def run_once(self):
+        fetch = lambda package: {"dist-tags": {"latest": self.latest}, "time": {self.latest: self.released}}  # noqa: E731
+        return updates.run_once(self.cfg, self.state, self.npm, fetch, self.now)
+
+    def test_a_release_is_proposed_after_the_wait_and_installed_only_when_approved(self):
+        self.released = "2026-11-30T08:00:00.000Z"  # out for a day
+        self.assertEqual(self.run_once(), ["      fake 1.0.0: 1.1.0 is out, proposed after 3 days"])
+        self.assertEqual((FakeBroker.asked, self.calls), ([], []))
+        self.released = "2026-11-25T08:00:00.000Z"
+        self.assertEqual(self.run_once(), ["      fake 1.0.0: 1.1.0 proposed to the owner"])
+        self.assertEqual(FakeBroker.asked, [("/entry/v1/route-requests", {
+            "bellhop": "update", "tool": "fake", "source": "npm:@fake/tool", "from": "1.0.0", "to": "1.1.0",
+            "released": "2026-11-25"})])
+        self.assertEqual(self.calls, [])  # proposing installs nothing
+
+        FakeBroker.updates = [{"id": "u1", "tool": "fake", "source": "npm:@fake/tool", "version": "1.1.0"}]
+        self.assertEqual(self.run_once(), ["ok    fake 1.0.0 -> 1.1.0 (approved on the broker's page)",
+                                           "      fake 1.1.0: up to date"])
+        self.assertEqual((self.calls, self.state), (["@fake/tool@1.1.0"], {"done": ["u1"], "previous": {"fake": "1.0.0"}}))
+        self.have["@fake/tool"] = "1.0.0"  # put back at the console: the same approval is not used twice
+        self.run_once()
+        self.assertEqual(self.calls, ["@fake/tool@1.1.0"])
+
+    def test_an_approval_is_checked_against_this_machines_own_list(self):
+        FakeBroker.updates = [
+            {"id": "a", "tool": "fake", "source": "npm:evil", "version": "1.1.0"},       # another package
+            {"id": "b", "tool": "pinned", "source": "npm:pinned", "version": "2.0.0"},   # a tool with no source here
+            {"id": "c", "tool": "nosuch", "source": "npm:@fake/tool", "version": "1.1.0"},
+            {"id": "d", "tool": "fake", "source": "npm:@fake/tool", "version": "1.1.0 --registry=https://evil.example"},
+            {"id": "e", "tool": "fake", "source": "npm:@fake/tool", "version": "latest"},
+            {"id": "f", "tool": "fake", "source": "npm:@fake/tool"}, "1.1.0", None]
+        self.latest = "1.0.0"
+        self.assertEqual(self.run_once(), ["      fake 1.0.0: up to date"])
+        self.assertEqual((self.calls, self.state["done"]), ([], []))
+        FakeBroker.updates = {"not": "a list"}
+        self.assertEqual(self.run_once(), ["      fake 1.0.0: up to date"])
+        self.latest = "2.0.0-beta.1"  # a pre-release is never proposed
+        self.assertIn("no plain version number", self.run_once()[0])
+        self.assertEqual(FakeBroker.asked, [])
+
+    def test_a_release_that_does_not_install_leaves_the_old_one_in_place(self):
+        FakeBroker.updates = [{"id": "u2", "tool": "fake", "source": "npm:@fake/tool", "version": "1.1.0"}]
+        self.broken.add("1.1.0")
+        self.assertEqual(self.run_once()[0], "FAIL  fake: 1.1.0 did not install; 1.0.0 is back in place")
+        self.assertEqual((self.calls, self.have["@fake/tool"], self.state["previous"]),
+                         (["@fake/tool@1.1.0", "@fake/tool@1.0.0"], "1.0.0", {}))
+        FakeBroker.up = False  # the broker cannot be asked: nothing is installed, and it is reported
+        self.addCleanup(setattr, FakeBroker, "up", True)
+        self.assertIn("FAIL  could not ask the broker", self.run_once()[0])
+        self.assertEqual(len(self.calls), 2)
 
 
 if __name__ == "__main__":

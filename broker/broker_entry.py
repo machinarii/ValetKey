@@ -479,7 +479,7 @@ class Handler(BrokerHandler):
                 return self.deny(who, "bellhop", 405, "GET required")
             grants = self.approval_call(who, op="bellhop-grants")
             if grants is not None:
-                self.send_json(200, {"grants": grants})
+                self.send_json(200, grants)
                 self.audit(who, "bellhop", 200)
             return
         match = re.fullmatch(r"/(pair|approve)/([a-f0-9]{40})", path)
@@ -565,6 +565,34 @@ class Handler(BrokerHandler):
                 card = ('<p>Scan this QR code with your authenticator. Then enter its six-digit code '
                         'to confirm pairing.</p><img alt="Authenticator pairing QR code" '
                         f'src="data:image/png;base64,{image}">')
+            elif data["spec"].get("bellhop") == "update":
+                spec, state, e = data["spec"], data["state"], html.escape
+                show_form, command, title = state == "pending", "update", "Approve a tool update"
+                sentence = (f'The bellhop {data["node"]} asks to update {spec["tool"]} from {spec["from"]} '
+                            f'to {spec["to"]}.')
+                package = spec["source"].partition(":")[2]
+                release = f'https://www.npmjs.com/package/{package}/v/{spec["to"]}'  # built here, never sent in
+                card = (f'<div class="flow" role="img" aria-label="{e(sentence)}">'
+                        f'<div><span class="hint">Tool on {e(data["node"])}</span><b class="id">{e(spec["tool"])}</b>'
+                        '</div><span class="to"></span>'
+                        f'<div><span class="hint">installed now</span><b class="id">{e(spec["from"])}</b></div>'
+                        '<span class="to"></span>'
+                        f'<div class="adds"><span class="hint">would become</span><b class="id">{e(spec["to"])}</b>'
+                        '</div></div>')
+                pill = {"pending": ("pending", "Waiting for approval"), "active": ("active", "Approved")}.get(
+                    state, ("", state.capitalize()))
+                rows = [("Tool", f'<code>{e(spec["tool"])}</code>'),
+                        ("Source", f'<code>{e(spec["source"])}</code><br><span class="hint">set in bellhop.toml at the '
+                         "bellhop's console. The bellhop installs exactly this release from there, and nothing else."
+                         "</span>"),
+                        ("Released", f'{e(spec["released"])}<br><a href="{e(release)}" rel="noreferrer">'
+                         "Read about this release</a>"),
+                        ("After it", '<span class="hint">Look at the tool\'s allow list: a release can add commands '
+                         "under words you already allow. The earlier version can be put back at the bellhop's "
+                         "console.</span>"),
+                        ("Status", f'<span class="pill {pill[0]}">{e(pill[1])}</span>')]
+                card += ('<dl class="spec">' + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in rows)
+                         + "</dl>")
             elif "bellhop" in data["spec"]:
                 spec, state, e = data["spec"], data["state"], html.escape
                 show_form, command, title = state == "pending", True, "Approve a bellhop command"
@@ -627,9 +655,13 @@ class Handler(BrokerHandler):
                 card += ('<dl class="spec">' + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in rows)
                          + "</dl>")
             if show_form:
-                button = "Confirm pairing" if pairing else "Approve this command" if command else "Approve this route"
+                button = ("Confirm pairing" if pairing else "Approve this update" if command == "update" else
+                          "Approve this command" if command else "Approve this route")
                 # One wrapper for the request and the form: on a wide screen they sit side by side.
-                intro = ("" if pairing else '<p class="intro">An agent machine asks to run one more command of a '
+                intro = ("" if pairing else '<p class="intro">A newer release of a tool on the bellhop has been '
+                         'out for a few days. The bellhop installs it only if you approve, with your authenticator '
+                         'code.</p>' if command == "update" else
+                         '<p class="intro">An agent machine asks to run one more command of a '
                          'tool that is signed in on the bellhop. Check the command, then approve with your '
                          'authenticator code.</p>' if command else
                          '<p class="intro">An agent machine asks to use one of your keys. Check '
@@ -639,7 +671,8 @@ class Handler(BrokerHandler):
                          f'<input type="hidden" name="token" value="{token}">'
                          + (f'<p class="deadline">{timer(expires - ctx["clock"](), "This link expires in ", "This link has expired")}</p>'
                             if expires else "") +
-                         ("" if pairing else '<label for="lasts">Access lasts</label><select id="lasts" name="lasts">'
+                         ("" if pairing or command == "update" else
+                          '<label for="lasts">Access lasts</label><select id="lasts" name="lasts">'
                           + "".join(f'<option value="{n}">{html.escape(text[0].upper() + text[1:])}</option>'
                                     for n, text in approval_rpc.LASTS.items()) + "</select>") +
                          '<label id="code-label" for="code">Authenticator code</label>'
@@ -966,6 +999,20 @@ class Handler(BrokerHandler):
             result = ""
         # The result goes under the card it belongs to; only an unplaceable one shows at the top.
         lists, placed = render_lists(ctx, result, rid)
+        try:  # bellhop proposals wait here too: an update comes from a timer, so nobody sends its link
+            # A short wait: the worker does one thing at a time, and this page must not hang on it.
+            status, waiting = ctx["approval_rpc"](dict(peer=peer_ip(self), op="pending"), timeout=3)
+        except (ValueError, OSError):
+            status, waiting = 503, None
+        if status == 200 and isinstance(waiting, list) and waiting:
+            def line(p):
+                s = p["spec"]
+                what = (f'update {s["tool"]} {s["from"]} to {s["to"]}' if s["bellhop"] == "update" else
+                        f'{s["asker"]} asks to run {" ".join([s["tool"], *s["words"]])}')
+                return (f'<li><div class="head"><span class="name">{html.escape(p["node"])}: {html.escape(what)}'
+                        f'</span><a class="back" href="{html.escape(ctx["prefix"])}/approve/{p["id"]}">Review</a>'
+                        '</div></li>')
+            lists = "<h2>Bellhop: waiting for your approval</h2><ul>" + "".join(map(line, waiting)) + "</ul>" + lists
         parts = {"pending": lists, "result": (
             result_note(result) if result and not placed else "")}
         text = re.sub(r"\{\{(pending|result)\}\}", lambda m: parts[m.group(1)], ctx["template"])

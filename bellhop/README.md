@@ -25,6 +25,7 @@ agent machine                         bellhop machine (no agent)
 | `server.py` | bellhop machine | The service: runs listed tools, forwards listed MCP servers |
 | `bellhop` | agent machine | The stand-in command. Link it under each tool's name |
 | `bellhop.example.toml` | bellhop machine | Configuration with one tool and one local MCP server |
+| `updates.py` | bellhop, as root | Hourly: proposes a newer release of a listed tool and installs the one the owner approved |
 | `sweep.py` | agent machine, as root | Hourly check for logins and new tools; reports names only |
 | `agent-rules.md` | agent machine | Standing instructions for the agent |
 | `test_bellhop.py`, `fakes/` | anywhere | Tests against a fake tool and a fake MCP server |
@@ -99,6 +100,45 @@ The owner sees and withdraws approvals at the broker console:
 sudo valetkey-broker approval commands             # what is approved, for whom, until when
 sudo valetkey-broker approval remove-command ID    # withdraw one; the bellhop follows within a minute
 ```
+
+## Tool updates
+
+The tools on the bellhop are installed at fixed versions and stay there. With web approvals
+turned on, the bellhop can tell you when a newer release exists and install it once you approve.
+
+1. Say where a tool's releases come from, in `bellhop.toml` at the console:
+
+   ```toml
+   [tool.vercel]
+   update = "npm:vercel"        # the package it was installed from with npm install -g
+   ```
+
+2. Every hour `updates.py` (run as root by `bellhop-update.timer`) compares the installed version
+   with the newest release. A release that has been out for three days (`update_wait_days`) is
+   proposed to the broker. It shows on the entry page under "Bellhop: waiting for your approval",
+   since no agent is there to hand you a link. The proposal waits a week.
+3. The approval page shows the tool, the installed and the new version, the release date and a
+   link to the release. You approve with an authenticator code.
+4. Within the hour the bellhop installs that release and reports it in its journal
+   (`journalctl -u bellhop-update`).
+
+What an approval is, and is not:
+
+- It names one tool and one release. The package comes from `bellhop.toml`, never from the
+  approval: one that names another package, a tool without an `update` line, or anything but a
+  plain version number is ignored.
+- It is used once. If the release does not install, the earlier version is put back and the run
+  reports `FAIL`.
+- It does not change the allow list. A release can add subcommands under words you already
+  allow, so read the release notes and look at the list afterwards.
+
+Put the earlier version back at the console:
+
+```sh
+sudo python3 -I /usr/local/libexec/valetkey-broker/updates.py --rollback vercel
+```
+
+Only tools installed with `npm install -g` take part. Others are updated at the console.
 
 ## Use
 
@@ -231,6 +271,10 @@ bellhop/testvm/setup.sh delete
   servers run code the agent wrote, and that code can print the key wherever it runs.
 - **A web approval is as wide as its words.** Approving `project` allows every command that
   starts with `project`. Approve the longest prefix that does the job, and prefer a time limit.
+- **An approved update installs with root's rights**, as the console install did. The approval
+  bounds which package and which release; it does not vouch for what the release contains. The
+  waiting period gives a bad release time to be withdrawn, no more.
+- **Rollback reinstalls the earlier version from the registry.** No copy is kept on the bellhop.
 - **If the broker cannot be reached, approved commands stop** until it answers again. Commands
   in `bellhop.toml` keep working.
 - **`identity = "address"` trusts the source address.** It is for test networks without

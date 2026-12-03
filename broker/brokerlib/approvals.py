@@ -1,7 +1,9 @@
 """broker-side TOTP pairing and immutable, expiring proposals: a new bearer route, a machine
 joining an existing route (nothing else about that route changes), or one more command for a
-tool on a bellhop (kept here; the bellhop fetches its list, the broker never reaches out to it)."""
+tool on a bellhop, or a newer release of such a tool (both kept here; the bellhop fetches its
+list, the broker never reaches out to it)."""
 import base64
+import datetime
 import hmac
 import json
 import os
@@ -21,6 +23,10 @@ from .routes import (BINDING, GRANT_SUFFIXES, join_binding, load_entry_config, l
 
 BELLHOP_WORD = re.compile(r"[a-z0-9][a-z0-9:._-]{0,39}")  # a subcommand word: no option, no path, no value
 MAX_BELLHOP_GRANTS = 50  # per bellhop: the list must fit one reply (approval_rpc.LIMIT)
+# A tool update names a fixed place and one exact release: never a command, an address or a range.
+UPDATE_SOURCE = re.compile(r"npm:(@[a-z0-9][a-z0-9._-]{0,60}/)?[a-z0-9][a-z0-9._-]{0,60}")
+UPDATE_VERSION = re.compile(r"[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}")
+UPDATE_WAITS = 7 * 86400  # an update proposal comes from a timer, not from someone who hands over a link
 
 
 class Refused(Exception):
@@ -51,6 +57,9 @@ class Approvals:
           );
           CREATE TABLE IF NOT EXISTS bellhop_grant (
             id TEXT PRIMARY KEY, node TEXT, tool TEXT, words TEXT, asker TEXT, until INTEGER, approver TEXT
+          );
+          CREATE TABLE IF NOT EXISTS bellhop_update (
+            id TEXT PRIMARY KEY, node TEXT, tool TEXT, source TEXT, version TEXT, until INTEGER, approver TEXT
           );
         """)
         if len(key) != 32:
@@ -154,7 +163,8 @@ class Approvals:
         if self.db.execute("SELECT count(*) FROM proposal WHERE node=?", (who,)).fetchone()[0] >= 20:
             raise Refused(429, "too many recent proposals")
         rid = secrets.token_hex(20)
-        self.db.execute("INSERT INTO proposal VALUES(?,?,?,?,?,NULL)", (rid, who, encoded, now + 900, "pending"))
+        waits = UPDATE_WAITS if spec.get("bellhop") == "update" else 900
+        self.db.execute("INSERT INTO proposal VALUES(?,?,?,?,?,NULL)", (rid, who, encoded, now + waits, "pending"))
         return rid
 
     def bellhop_spec(self, routes, who, spec):
@@ -163,6 +173,8 @@ class Approvals:
         on every call; the broker only keeps the owner's answer."""
         if who not in routes.bellhop_nodes:
             raise Refused(403, "only a configured bellhop can propose a command")
+        if spec.get("bellhop") == "update":
+            return self.update_spec(who, spec)
         tool, words, asker, why = (spec.get(k) for k in ("tool", "words", "asker", "why"))
         if (set(spec) != {"bellhop", "tool", "words", "asker", "why"} or spec["bellhop"] != "command"
                 or not all(isinstance(x, str) and ROUTE_NAME_RE.fullmatch(x) for x in (tool, asker))
@@ -176,6 +188,43 @@ class Approvals:
         if any((g["tool"], g["words"], g["asker"]) == (tool, words, asker) for g in self.bellhop_grants(who)):
             raise Refused(409, "that command is already approved for that machine")
         return spec
+
+    def update_spec(self, who, spec):
+        """A newer release of a tool on the bellhop: which tool, from where, and the two versions."""
+        try:
+            fields = [spec[k] for k in ("tool", "source", "from", "to", "released")]
+            ok = (set(spec) == {"bellhop", "tool", "source", "from", "to", "released"}
+                  and all(isinstance(x, str) for x in fields) and ROUTE_NAME_RE.fullmatch(spec["tool"])
+                  and UPDATE_SOURCE.fullmatch(spec["source"]) and spec["from"] != spec["to"]
+                  and all(UPDATE_VERSION.fullmatch(spec[k]) for k in ("from", "to"))
+                  and re.fullmatch("[0-9]{4}-[0-9]{2}-[0-9]{2}", spec["released"])
+                  and datetime.date.fromisoformat(spec["released"]))
+        except (KeyError, ValueError):
+            ok = False
+        if not ok:
+            raise Refused(400, "expected a tool, its source, the installed and the new version and the release date")
+        if any((u["tool"], u["version"]) == (spec["tool"], spec["to"]) for u in self.bellhop_updates(who)):
+            raise Refused(409, "that update is already approved")
+        return spec
+
+    def bellhop_updates(self, who):
+        """The updates the owner approved for one bellhop. Each is kept a week, for the bellhop to fetch."""
+        routes, _ = self.policy()
+        if who not in routes.bellhop_nodes:
+            raise Refused(403, "only a configured bellhop can read its approved updates")
+        self.db.execute("DELETE FROM bellhop_update WHERE until<=?", (int(self.clock()),))
+        return [dict(id=r["id"], tool=r["tool"], source=r["source"], version=r["version"]) for r in
+                self.db.execute("SELECT * FROM bellhop_update WHERE node=? ORDER BY rowid", (who,)).fetchall()]
+
+    def pending(self, who):
+        """Bellhop proposals an approver device can open: nobody hands the owner a link for an update."""
+        _, conf = self.policy()
+        if who not in conf.owner_nodes:
+            raise Refused(403, "approver device required")
+        rows = self.db.execute("SELECT * FROM proposal WHERE state='pending' AND expires>? ORDER BY rowid DESC",
+                               (int(self.clock()),)).fetchall()
+        found = [dict(id=r["id"], node=r["node"], spec=json.loads(r["spec"])) for r in rows]
+        return [p for p in found if "bellhop" in p["spec"]][:20]
 
     def bellhop_grants(self, who=None):
         """The approved commands of one bellhop, as that bellhop fetches them; all of them for the console."""
@@ -280,11 +329,17 @@ class Approvals:
         routes, _ = self.policy()
         if "bellhop" in spec:
             # Nothing is installed and no route changes: the answer is kept, and the bellhop fetches it.
-            if (node not in routes.bellhop_nodes or spec["asker"] not in routes.agent_nodes
-                    or len(self.bellhop_grants(node)) >= MAX_BELLHOP_GRANTS):
+            update = spec["bellhop"] == "update"  # an update is for the bellhop itself: no asking machine
+            if node not in routes.bellhop_nodes or not update and (
+                    spec["asker"] not in routes.agent_nodes or len(self.bellhop_grants(node)) >= MAX_BELLHOP_GRANTS):
                 raise Refused(409, "bellhop or agent policy changed, or too many commands are approved; "
                               "proposal cannot be applied")
             self.authenticate(who, self.seed(who, self.paired(who)), code)
+            if update:
+                self.db.execute("INSERT INTO bellhop_update VALUES(?,?,?,?,?,?,?)", (
+                    rid, node, spec["tool"], spec["source"], spec["to"], int(self.clock()) + UPDATE_WAITS, who))
+                self.db.execute("UPDATE proposal SET state='active', approver=? WHERE id=?", (who, rid))
+                return "Update approved. The bellhop installs it within the hour."
             self.db.execute("INSERT INTO bellhop_grant VALUES(?,?,?,?,?,?,?)", (
                 rid, node, spec["tool"], json.dumps(spec["words"]), spec["asker"],
                 int(self.clock()) + lasts if lasts else 0, who))

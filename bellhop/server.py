@@ -17,6 +17,7 @@ Web approvals (optional, bellhop.broker): the owner approves a proposed command 
 approval page with an authenticator code. This bellhop fetches its approved commands from the
 broker; the broker cannot reach the bellhop or run anything on it. bellhop.toml stays the floor:
 an approval only adds a command for one caller, and the rules below still apply to it.
+Tool updates are approved the same way and installed by updates.py, not by this service.
 
 Callers are named by Tailscale machine name. Listens on plain HTTP: put ValetKey's broker_front
 in front of it for TLS (it reports the real peer in X-Broker-Peer, trusted from loopback only).
@@ -58,6 +59,7 @@ HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", 
 DROP_IN = HOP | {"authorization", "cookie", "x-broker-peer", "x-broker-loopback"}
 DROP_OUT = HOP | {"server", "date", "set-cookie"}
 NOT_LISTED = "that command is not on the list"
+UPDATE_SOURCE = re.compile(r"npm:(@[a-z0-9][a-z0-9._-]{0,60}/)?[a-z0-9][a-z0-9._-]{0,60}")
 WORD = re.compile(r"[a-z0-9][a-z0-9:._-]{0,39}")  # a subcommand word: no option, no path, no value
 # Words that touch a tool's login. A web approval can never allow a command that has one of them;
 # only bellhop.toml, edited at this machine's console, can. Each tool may add its own (never = [...]).
@@ -73,7 +75,9 @@ def load(path):
     cfg = {"identity": bellhop.get("identity", "tailscale"), "addresses": raw.get("address", {}),
            "listen": bellhop.get("listen", "127.0.0.1:8460"), "spool": bellhop.get("spool", "/var/lib/bellhop"),
            "max_upload": int(bellhop.get("max_upload_mb", 50)) * 1024 * 1024, "tools": {}, "mcp": {},
-           "broker": None}
+           "broker": None, "update_wait_days": bellhop.get("update_wait_days", 3)}
+    if type(cfg["update_wait_days"]) is not int or cfg["update_wait_days"] < 0:
+        raise ValueError("bellhop.update_wait_days must be a whole number of days")
     if cfg["identity"] not in ("tailscale", "address"):
         raise ValueError("bellhop.identity must be 'tailscale' or 'address'")
     if "broker" in bellhop:  # web approvals of new commands; without it, only this file allows anything
@@ -101,9 +105,12 @@ def load(path):
         never = t.get("never", [])
         if not (isinstance(never, list) and all(isinstance(w, str) for w in never)):
             raise ValueError(f"tool.{name}: never must list words")
+        update = t.get("update")  # where updates.py looks for releases; only this file can name it
+        if update is not None and not (isinstance(update, str) and UPDATE_SOURCE.fullmatch(update)):
+            raise ValueError(f'tool.{name}: update must be "npm:PACKAGE"')
         cfg["tools"][name] = {"command": t["command"], "allow": [a.split() for a in allow],
                               "deny": set(t.get("deny", [])), "timeout": int(t.get("timeout", 300)),
-                              "never": NEVER | set(never), "callers": callers("tool", name, t)}
+                              "never": NEVER | set(never), "update": update, "callers": callers("tool", name, t)}
     for name, m in raw.get("mcp", {}).items():
         u = urllib.parse.urlsplit(m.get("upstream", ""))
         local = u.hostname in ("127.0.0.1", "localhost", "::1")

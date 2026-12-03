@@ -58,6 +58,10 @@ that asked and the reason. Such an approval changes no route and installs nothin
 fetches it. List and withdraw them with `sudo valetkey-broker approval commands` and
 `sudo valetkey-broker approval remove-command ID`.
 
+A newer release of a tool on the bellhop is approved here too. The bellhop proposes it by
+itself, so it is listed on the entry page under "Bellhop: waiting for your approval" for a week.
+See [Tool updates](../bellhop/README.md#tool-updates).
+
 ## Join a route another machine already uses
 
 When a route exists for one machine and another machine needs the same key on the same service,

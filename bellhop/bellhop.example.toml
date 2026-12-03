@@ -9,6 +9,7 @@ max_upload_mb = 50          # broker_front buffers request bodies up to 50 MB
 # an authenticator code. The bellhop fetches its approved commands from the broker; the broker
 # cannot reach the bellhop. Without this line only this file allows anything.
 # broker = "https://broker.example.ts.net"
+# update_wait_days = 3      # how long a tool's release must have been out before it is proposed
 
 # A command-line tool that keeps its login in the bellhop user's home folder.
 [tool.higgsfield]
@@ -21,6 +22,10 @@ deny = ["--debug", "--verbose"]   # options refused wherever they appear
 # Words no web approval may ever allow, on top of the built-in ones (login, logout, auth, env,
 # token, tokens, config, configure, secret, secrets, credentials). Only `allow` above can.
 never = ["link", "switch"]
+# Optional, for a tool installed with `npm install -g`: where its releases come from. With this
+# line and bellhop.broker set, a newer release is proposed on the broker's approval page once it
+# has been out for a few days, and installed only after you approve it there.
+# update = "npm:some-package"
 timeout = 600
 
 # An MCP server that runs on this machine and holds its own login. The agent machine connects to

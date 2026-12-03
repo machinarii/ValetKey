@@ -277,13 +277,39 @@ class BrokerEntryTest(unittest.TestCase):
             self.assertIn(text, page)
         self.assertNotIn("broker adds the key", page)
 
+        update = {"bellhop": "update", "tool": "vercel", "source": "npm:vercel", "from": "66.5.0", "to": "66.6.0",
+                  "released": "2026-11-20"}
+        ctx["approval_rpc"] = mock.Mock(return_value=(200, {"node": "bellhop", "spec": update, "state": "pending"}))
+        page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
+        for text in ("Approve a tool update", "<code>npm:vercel</code>", "66.5.0", "66.6.0", "2026-11-20",
+                     'href="https://www.npmjs.com/package/vercel/v/66.6.0"', "Approve this update", 'name="code"'):
+            self.assertIn(text, page)
+        self.assertNotIn('name="lasts"', page)  # an update is one act, not access that lasts
+
+        # Nobody hands the owner a link for an update: the entry page lists what waits.
+        waiting = [{"id": "e" * 40, "node": "bellhop", "spec": update},
+                   {"id": "f" * 40, "node": "bellhop", "spec": spec}]
+        ctx["approval_rpc"] = mock.Mock(return_value=(200, waiting))
+        page = self.req("/", peer=OWNER_IP)[2].decode()
+        for text in ("Bellhop: waiting for your approval", "bellhop: update vercel 66.5.0 to 66.6.0",
+                     "bellhop: devbox asks to run vercel firewall overview", f'/approve/{"e" * 40}">Review'):
+            self.assertIn(text, page)
+        ctx["approval_rpc"].assert_called_with(dict(peer=OWNER_IP, op="pending"), timeout=3)
+        for answer in ((200, []), (403, "approver device required"), (200, "not a list")):
+            ctx["approval_rpc"] = mock.Mock(return_value=answer)
+            self.assertNotIn("Bellhop: waiting", self.req("/", peer=OWNER_IP)[2].decode())
+        ctx["approval_rpc"] = mock.Mock(side_effect=OSError)  # no worker: the page still loads
+        status, _, body = self.req("/", peer=OWNER_IP)
+        self.assertEqual((status, b"Bellhop: waiting" in body), (200, False))
+
         grants = [{"id": "d" * 40, "tool": "vercel", "words": ["firewall", "overview"], "asker": "devbox", "until": 0}]
+        grants = {"grants": grants, "updates": []}
         ctx["approval_rpc"] = mock.Mock(return_value=(200, grants))
         path = "/v1/bellhop-grants"
         self.assertEqual(self.req(path, peer=AGENT_IP)[0], 403)  # not through the front door
         proof = {rpc.HEADER: rpc.proof(key, "GET", path, AGENT_IP)}
         status, _, body = self.req(path, peer=AGENT_IP, headers=proof)
-        self.assertEqual((status, json.loads(body)), (200, {"grants": grants}))
+        self.assertEqual((status, json.loads(body)), (200, grants))
         ctx["approval_rpc"].assert_called_with(dict(peer=AGENT_IP, op="bellhop-grants"))  # the worker decides who may
         self.assertEqual(self.req(path, "POST", peer=AGENT_IP, body={},
                                   headers={rpc.HEADER: rpc.proof(key, "POST", path, AGENT_IP)})[0], 405)
@@ -304,7 +330,7 @@ class BrokerEntryTest(unittest.TestCase):
             return Approvals(self.path("approvals.sqlite"), bytes(range(32)), routes, self.path("entry.toml"),
                              install, clock=lambda: self.now)
 
-        def rpc(message):
+        def rpc(message, timeout=None):
             state = store()
             try:
                 return 200, approval_worker.dispatch(state, ctx["whois"], message, False)

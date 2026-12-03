@@ -35,9 +35,9 @@ def proof(key, method, path, peer):
     return hmac.digest(key, "\0".join((method, path, peer)).encode(), "sha256").hex()
 
 
-def request(message):
+def request(message, timeout=450):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-        sock.settimeout(450)
+        sock.settimeout(timeout)
         sock.connect(SOCKET)
         sock.sendall(json.dumps(message).encode() + b"\n")
         with sock.makefile("rb") as stream:

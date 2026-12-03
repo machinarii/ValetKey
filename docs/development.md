@@ -26,6 +26,7 @@ valetkey/
 │   ├── bellhop                 stand-in command for agent machines
 │   ├── install-bellhop.sh      installs the bellhop behind broker_front
 │   ├── bellhop-tools.sh        example tools with cautious allow lists
+│   ├── updates.py              bellhop: proposes tool updates, installs approved ones
 │   ├── sweep.py                agent-machine check for logins and new tools
 │   ├── agent-rules.md          instruction section for AI agents
 │   ├── proxmox-bellhop-*.sh    create the bellhop VM; run a script or open a shell in it

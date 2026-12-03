@@ -235,7 +235,7 @@ class ApprovalTests(unittest.TestCase):
         bellhop.identity.return_value, agent.identity.return_value = ("bellhop", True), ("devbox", True)
         owner.identity.return_value = ("laptop", False)
         fetch = dict(op="bellhop-grants", peer="127.0.0.1")
-        self.assertEqual(approval_worker.dispatch(self.store, bellhop, fetch, False), [grant])
+        self.assertEqual(approval_worker.dispatch(self.store, bellhop, fetch, False), {"grants": [grant], "updates": []})
         for identity, msg, admin in ((agent, fetch, False), (owner, dict(op="bellhop-list"), False),
                                      (owner, dict(op="bellhop-remove", id=rid), False)):
             with self.assertRaises(Refused):
@@ -258,6 +258,56 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual(approval_worker.dispatch(self.store, None, dict(op="bellhop-remove", id=rid[:12]), True),
                          "Removed")
         self.assertEqual(self.store.bellhop_grants("bellhop"), [])
+
+    def test_a_tool_update_waits_for_the_owner_and_is_fetched_once_approved(self):
+        self.routes.write_text('[security]\nagent_nodes=["devbox"]\nbellhop_nodes=["bellhop"]\n')
+        seed = self.enroll()
+        ask = {"bellhop": "update", "tool": "vercel", "source": "npm:vercel", "from": "66.5.0", "to": "66.6.0",
+               "released": "2026-11-20"}
+        for who, spec, status in (
+                ("devbox", ask, 403),  # only the bellhop speaks for its tools
+                ("bellhop", dict(ask, source="https://evil.example/install.sh"), 400),
+                ("bellhop", dict(ask, source="npm:../vercel"), 400), ("bellhop", dict(ask, source="github:x/y"), 400),
+                ("bellhop", dict(ask, to="66.6.0-beta.1"), 400), ("bellhop", dict(ask, to="66.5.0"), 400),
+                ("bellhop", dict(ask, to="latest"), 400), ("bellhop", dict(ask, released="soon"), 400),
+                ("bellhop", dict(ask, released="2026-13-40"), 400), ("bellhop", dict(ask, command="sh -c x"), 400),
+                ("bellhop", {k: v for k, v in ask.items() if k != "from"}, 400)):
+            with self.subTest(spec=spec), self.assertRaises(Refused) as refused:
+                self.store.propose(who, spec)
+            self.assertEqual(refused.exception.status, status)
+        rid = self.store.propose("bellhop", ask)
+        self.assertEqual(self.store.pending("laptop"), [dict(id=rid, node="bellhop", spec=ask)])
+        with self.assertRaises(Refused):
+            self.store.pending("devbox")
+        self.now += 86400  # no agent hands over this link, so it waits a week, not fifteen minutes
+        self.assertEqual(self.store.propose("bellhop", ask), rid)  # the hourly timer asks again: one proposal
+        self.assertEqual(self.store.review("laptop", rid)["spec"], ask)
+        self.assertEqual(self.store.bellhop_updates("bellhop"), [])
+        self.assertEqual(self.store.approve("laptop", rid, totp(seed, self.now // 30)),
+                         "Update approved. The bellhop installs it within the hour.")
+        self.install.assert_not_called()
+        update = dict(id=rid, tool="vercel", source="npm:vercel", version="66.6.0")
+        self.assertEqual((self.store.bellhop_updates("bellhop"), self.store.pending("laptop")), ([update], []))
+        with self.assertRaises(Refused) as refused:
+            self.store.propose("bellhop", ask)
+        self.assertEqual(refused.exception.status, 409)
+        with self.assertRaises(Refused):
+            self.store.bellhop_updates("devbox")
+
+        bellhop, owner = Mock(), Mock()
+        bellhop.identity.return_value, owner.identity.return_value = ("bellhop", True), ("laptop", False)
+        self.assertEqual(approval_worker.dispatch(self.store, bellhop, dict(op="bellhop-grants", peer="127.0.0.1"), False),
+                         {"grants": [], "updates": [update]})
+        command = dict(bellhop="command", tool="vercel", words=["logs"], asker="devbox", why="read the logs")
+        rid = self.store.propose("bellhop", command)
+        self.assertEqual(approval_worker.dispatch(self.store, owner, dict(op="pending", peer="127.0.0.1"), False),
+                         [dict(id=rid, node="bellhop", spec=command)])
+        with self.assertRaises(Refused):  # not for the bellhop or an agent machine
+            approval_worker.dispatch(self.store, bellhop, dict(op="pending", peer="127.0.0.1"), False)
+        self.now += 901  # a command proposal still lasts fifteen minutes
+        self.assertEqual(self.store.pending("laptop"), [])
+        self.now += 7 * 86400  # an approved update is kept a week for the bellhop to fetch
+        self.assertEqual(self.store.bellhop_updates("bellhop"), [])
 
     def test_join_refused_when_the_route_changed_before_approval(self):
         route = ('[security]\nagent_nodes=["devbox","kls5"]\n[api.motion]\norg="local"\nitem="motion-api-key"\n'
