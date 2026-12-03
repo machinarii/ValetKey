@@ -5,7 +5,7 @@
 class ValetkeyApprover < Formula
   desc "ValetKey client for an approver device: valetkey-broker and valetkey-entry"
   homepage "https://github.com/machinarii/valetkey"
-  url "https://github.com/machinarii/valetkey.git", tag: "v0.6.0"
+  url "https://github.com/machinarii/valetkey.git", tag: "v0.7.0"
   license "MIT"
   head "https://github.com/machinarii/valetkey.git", branch: "main"
 
