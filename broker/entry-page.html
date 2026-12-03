@@ -27,8 +27,14 @@
   .top { position: sticky; top: 0; z-index: 1; padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--line); }
   .top div { max-width: 40rem; margin: 0 auto; }
   .top svg { display: block; height: 30px; }
-  h1 { font-size: 1.4rem; margin: 0.5rem 0 1rem; }
-  h2 { font-size: 1.05rem; margin: 1.5rem 0 0.5rem; color: var(--muted); }
+  /* Headings: an old-style serif the device already has, close kin to the wordmark's Garamond (the
+     page's policy loads no font). At 26px their capitals are as tall as the wordmark's, and the
+     regular weight matches its strokes. Sizes step 14, 16, 20, 26. */
+  h1, h2 { font-family: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", P052,
+                        Georgia, serif;
+           font-weight: 400; line-height: 1.2; text-wrap: balance; }
+  h1 { font-size: 1.625rem; margin: 0.5rem 0 1rem; }
+  h2 { font-size: 1.25rem; margin: 1.75rem 0 0.5rem; }
   ul { list-style: none; padding: 0; margin: 0; }
   li { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
        padding: 16px; margin: 0 0 12px; }
@@ -40,13 +46,13 @@
   /* Time left on a request or a link. The digits keep their width while they count down. */
   .timer { font-variant-numeric: tabular-nums; }
   .timer.soon, .timer.over { color: var(--warn); font-weight: 600; }
-  .deadline { color: var(--muted); font-size: 0.9rem; margin: 12px 0 0; }
-  .meta, .empty { color: var(--muted); font-size: 0.9rem; margin: 4px 0 0; }
+  .deadline { color: var(--muted); font-size: 0.875rem; margin: 12px 0 0; }
+  .meta, .empty { color: var(--muted); font-size: 0.875rem; margin: 4px 0 0; }
   /* The purpose is the agent's own words: set off as a quote, never styled as the page's voice. */
   .purpose { margin: 12px 0; padding: 2px 0 2px 12px; border-left: 3px solid var(--line);
              overflow-wrap: anywhere; }
   .flag { color: var(--warn); background: var(--warn-bg); border-radius: 8px; padding: 8px 12px;
-          margin: 8px 0; font-size: 0.9rem; }
+          margin: 8px 0; font-size: 0.875rem; }
   .result { background: var(--card); border-left: 4px solid var(--ok); border-radius: 8px;
             padding: 10px 14px; font-weight: 600; word-break: break-word; }
   /* A refusal: red, with its code first ("Error 403: …"). */
@@ -132,7 +138,7 @@
   .tools .hint { display: block; }
   a.back { font-weight: 600; }
   /* While a value is stored and checked: an indeterminate bar and what is happening. */
-  .working { margin: 12px 0 0; color: var(--muted); font-size: 0.9rem; }
+  .working { margin: 12px 0 0; color: var(--muted); font-size: 0.875rem; }
   .working .bar { display: block; position: relative; overflow: hidden; height: 4px; margin-bottom: 8px;
                   border-radius: 2px; background: var(--line); }
   .working .bar::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 35%;
