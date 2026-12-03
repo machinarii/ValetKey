@@ -33,16 +33,20 @@ def install(org, route):
 
 def dispatch(store, identity, msg, admin):
     op = msg["op"]
-    if op == "open-pair":
+    if op in ("open-pair", "bellhop-list", "bellhop-remove"):
         if not admin:
             raise Refused(403, "broker console required")
-        return store.open_pairing(msg["owner"])
+        if op == "bellhop-list":
+            return store.bellhop_grants()
+        return store.remove_bellhop_grant(msg["id"]) if op == "bellhop-remove" else store.open_pairing(msg["owner"])
     peer = str(ipaddress.ip_address(msg["peer"]))
     who, tagged = identity.identity(peer)
     if not who:
         raise Refused(403, "unknown device")
     if op == "propose":
         return store.propose(who, msg["spec"])
+    if op == "bellhop-grants":
+        return store.bellhop_grants(who)
     if tagged or who not in store.policy()[1].owner_nodes:
         raise Refused(403, "untagged approver device required")
     rid = msg["id"]

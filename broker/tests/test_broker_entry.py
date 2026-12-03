@@ -260,6 +260,34 @@ class BrokerEntryTest(unittest.TestCase):
         page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
         self.assertIn("Basic (stored value)", page)
 
+    def test_a_bellhop_command_has_its_own_review_page_and_only_the_front_door_reaches_the_list(self):
+        self.start()
+        ctx = self.srv.ctx
+        rpc = broker_entry.approval_rpc
+        key = b"synthetic front key"
+        ctx["approval_front"] = key
+        spec = {"bellhop": "command", "tool": "vercel", "words": ["firewall", "overview"], "asker": "devbox",
+                "why": "read <the> firewall state"}
+        ctx["approval_rpc"] = mock.Mock(return_value=(200, {"node": "bellhop", "spec": spec, "state": "pending"}))
+        path = "/approve/" + "c" * 40
+        page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
+        for text in ("Approve a bellhop command", "<code>vercel firewall overview</code>", "no other machine",
+                     "read &lt;the&gt; firewall state", "anything that touches the login", "Approve this command",
+                     'name="lasts"', 'name="code"'):
+            self.assertIn(text, page)
+        self.assertNotIn("broker adds the key", page)
+
+        grants = [{"id": "d" * 40, "tool": "vercel", "words": ["firewall", "overview"], "asker": "devbox", "until": 0}]
+        ctx["approval_rpc"] = mock.Mock(return_value=(200, grants))
+        path = "/v1/bellhop-grants"
+        self.assertEqual(self.req(path, peer=AGENT_IP)[0], 403)  # not through the front door
+        proof = {rpc.HEADER: rpc.proof(key, "GET", path, AGENT_IP)}
+        status, _, body = self.req(path, peer=AGENT_IP, headers=proof)
+        self.assertEqual((status, json.loads(body)), (200, {"grants": grants}))
+        ctx["approval_rpc"].assert_called_with(dict(peer=AGENT_IP, op="bellhop-grants"))  # the worker decides who may
+        self.assertEqual(self.req(path, "POST", peer=AGENT_IP, body={},
+                                  headers={rpc.HEADER: rpc.proof(key, "POST", path, AGENT_IP)})[0], 405)
+
     def test_owner_approves_exact_agent_proposal(self):
         from pathlib import Path
         from broker import approval_worker

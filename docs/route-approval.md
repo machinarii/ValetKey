@@ -50,6 +50,14 @@ AWS takes a signature on every request, not a fixed key. Ask for the route with
 role. The approval page says "AWS signature made by the broker as the role …". See
 [AWS services (SigV4)](aws-sigv4.md).
 
+### Bellhop commands
+
+The same page approves one more command for a tool on the [bellhop](../bellhop/README.md#approving-a-new-command-on-the-web):
+the agent runs `valetkey-bellhop --propose`, and the page shows the tool, the command, the machine
+that asked and the reason. Such an approval changes no route and installs nothing; the bellhop
+fetches it. List and withdraw them with `sudo valetkey-broker approval commands` and
+`sudo valetkey-broker approval remove-command ID`.
+
 ## Join a route another machine already uses
 
 When a route exists for one machine and another machine needs the same key on the same service,

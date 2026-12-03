@@ -102,6 +102,17 @@ class LoadRoutesTests(unittest.TestCase):
         route = routes.proposed_api(spec, "devbox")
         self.assertEqual((route.oauth, route.auth), (True, "Bearer {}"))
 
+    def test_bellhop_machines_are_named_apart_from_agents_and_owners(self):
+        loaded = self.load_text('[security]\nagent_nodes = ["devbox"]\nbellhop_nodes = ["bellhop"]\n')
+        self.assertEqual((loaded.bellhop_nodes, loaded.for_org("local").bellhop_nodes), (["bellhop"], ["bellhop"]))
+        self.assertEqual(self.load_text('[security]\nagent_nodes = ["devbox"]\n').bellhop_nodes, [])
+        for bad in ('agent_nodes = ["devbox"]\nbellhop_nodes = ["devbox"]', 'bellhop_nodes = "bellhop"',
+                    'trusted_value_nodes = ["srv"]\nbellhop_nodes = ["srv"]', 'bellhop_nodes = ["Bell Hop"]'):
+            with self.subTest(bad=bad), self.assertRaises(routes.RoutesError):
+                self.load_text("[security]\n" + bad + "\n")
+        with self.assertRaises(routes.RoutesError):
+            loaded.validate_owners(["laptop", "bellhop"])
+
     def test_an_aws_route_names_its_region_service_and_role(self):
         role = "@arn:aws:iam::123456789012:role/agent-mcp"
         aws = "sigv4:us-east-1/aws-mcp" + role

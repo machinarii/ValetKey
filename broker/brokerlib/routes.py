@@ -102,6 +102,7 @@ class Routes:
     projects: dict = field(default_factory=dict)
     agent_nodes: list = field(default_factory=list)
     trusted_value_nodes: list = field(default_factory=list)
+    bellhop_nodes: list = field(default_factory=list)  # may ask the owner to allow a tool command
 
     def may_read_values(self, node):
         return node in self.trusted_value_nodes and node not in self.agent_nodes
@@ -115,12 +116,14 @@ class Routes:
     def validate_owners(self, owners):
         if set(owners) & set(self.agent_nodes):
             raise RoutesError("agent_nodes must not also be owner_nodes")
+        if set(owners) & set(self.bellhop_nodes):
+            raise RoutesError("bellhop_nodes must not also be owner_nodes")
 
     def for_org(self, org):
         def pick(d):
             return {k: v for k, v in d.items() if v.org == org}
         return Routes(pick(self.api), pick(self.values), pick(self.projects),
-                      list(self.agent_nodes), list(self.trusted_value_nodes))
+                      list(self.agent_nodes), list(self.trusted_value_nodes), list(self.bellhop_nodes))
 
 
 @dataclass
@@ -301,9 +304,9 @@ def load_routes(path, now=None):
         conf = tomllib.load(f)
     routes = Routes()
     security = conf.get("security", {})
-    if not isinstance(security, dict) or set(security) - {"agent_nodes", "trusted_value_nodes"}:
-        raise RoutesError("security: expected agent_nodes and trusted_value_nodes only")
-    for key in ("agent_nodes", "trusted_value_nodes"):
+    if not isinstance(security, dict) or set(security) - {"agent_nodes", "trusted_value_nodes", "bellhop_nodes"}:
+        raise RoutesError("security: expected agent_nodes, trusted_value_nodes and bellhop_nodes only")
+    for key in ("agent_nodes", "trusted_value_nodes", "bellhop_nodes"):
         nodes = security.get(key, [])
         if not isinstance(nodes, list) or not all(
                 isinstance(n, str) and ROUTE_NAME_RE.fullmatch(n) for n in nodes):
@@ -311,6 +314,8 @@ def load_routes(path, now=None):
         setattr(routes, key, list(nodes))
     if set(routes.agent_nodes) & set(routes.trusted_value_nodes):
         raise RoutesError("agent_nodes must not also be trusted_value_nodes")
+    if set(routes.bellhop_nodes) & (set(routes.agent_nodes) | set(routes.trusted_value_nodes)):
+        raise RoutesError("bellhop_nodes must not also be agent_nodes or trusted_value_nodes")
     for name, e in conf.get("api", {}).items():
         org, nodes = _common("api", name, e)
         upstream = e.get("upstream")

@@ -165,7 +165,7 @@ The [Installer reference](#installer-reference) is the map: each step below runs
 In the Tailscale admin console ([Tailscale: what ValetKey relies on](system-design.md#tailscale-what-valetkey-relies-on) has the documentation links):
 
 1. **DNS:** turn on **MagicDNS** and **HTTPS Certificates**.
-2. **Access controls:** merge [`deploy/tailscale/acl.example.hujson`](../deploy/tailscale/acl.example.hujson) into your policy. Approver devices reach `tag:vault` and `tag:broker` on 443; agent machines (`tag:agent`) and trusted servers (`tag:server`) reach only `tag:broker:443` (agent machines also `tag:bellhop:443` if you use the bellhop); the broker reaches `tag:vault:443`; nothing reaches the broker or bellhop over SSH. The `tests` block checks this every time you save.
+2. **Access controls:** merge [`deploy/tailscale/acl.example.hujson`](../deploy/tailscale/acl.example.hujson) into your policy. Approver devices reach `tag:vault` and `tag:broker` on 443; agent machines (`tag:agent`) and trusted servers (`tag:server`) reach only `tag:broker:443` (agent machines also `tag:bellhop:443` if you use the bellhop); the broker reaches `tag:vault:443`; the bellhop reaches `tag:broker:443`, which only [web approvals of bellhop commands](../bellhop/README.md#approving-a-new-command-on-the-web) need; nothing reaches the broker or bellhop over SSH. The `tests` block checks this every time you save.
 
 ### 2. Run Vaultwarden
 

@@ -5,6 +5,9 @@
   valetkey-bellhop --list              what the bellhop lets this machine use
   valetkey-bellhop --request mcp|cli NAME [SOURCE] [WHY...]
                               ask the owner to install a tool or MCP server on the bellhop
+  valetkey-bellhop --propose TOOL "FIRST WORDS OF THE COMMAND" WHY...
+                              ask the owner to allow a command the bellhop refused; prints the
+                              approval link to give the owner
 
 An argument that names an existing local file is uploaded and swapped for the bellhop's copy.
 Files the tool writes come back into the current folder. No key or login is kept here.
@@ -88,6 +91,16 @@ def main():
                 die(f"request refused: {text(resp)} ({status})", 126)
             print(f"request {text(resp)} filed. The owner installs it on the bellhop; "
                   "it appears in `valetkey-bellhop --list` when it is ready.")
+            return 0
+        if args[0] == "--propose":
+            if len(args) < 4:
+                die('usage: valetkey-bellhop --propose TOOL "FIRST WORDS OF THE COMMAND" WHY...', 2)
+            ask = {"tool": args[1], "words": args[2].split(), "why": " ".join(args[3:])}
+            status, resp = call("POST", "/propose", json.dumps(ask).encode(), {"Content-Type": "application/json"})
+            if status != 200:
+                die(f"not filed: {text(resp)} ({status})", 126)
+            print("Filed. The owner approves it from an approver device, with an authenticator code:\n"
+                  + json.loads(resp.read())["approve"])
             return 0
         me, args = args[0], args[1:]
     sent, files, names = [], [], {}

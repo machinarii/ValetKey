@@ -31,6 +31,9 @@
 [security]
 agent_nodes = ["devbox", "bot1"]
 trusted_value_nodes = ["app-shop"]
+# Optional: a bellhop that may ask you to approve one more command of a tool on the approval
+# page (see bellhop/README.md). It gets no key and no route by being named here.
+# bellhop_nodes = ["bellhop"]
 
 # Optional Claude subscription login. Any process on devbox could copy this token.
 # [value.claude-code-oauth-devbox]

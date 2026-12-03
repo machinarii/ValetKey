@@ -474,6 +474,14 @@ class Handler(BrokerHandler):
                     self.send_json(201, {"id": rid})
                     self.audit(who, "proposal", 201)
             return
+        if path == "/v1/bellhop-grants":  # a bellhop fetches the commands the owner approved for it
+            if self.command != "GET":
+                return self.deny(who, "bellhop", 405, "GET required")
+            grants = self.approval_call(who, op="bellhop-grants")
+            if grants is not None:
+                self.send_json(200, {"grants": grants})
+                self.audit(who, "bellhop", 200)
+            return
         match = re.fullmatch(r"/(pair|approve)/([a-f0-9]{40})", path)
         if match:
             if not owner:
@@ -526,7 +534,7 @@ class Handler(BrokerHandler):
     def approval_page(self, who, kind, rid):
         ctx = self.server.ctx
         token = hmac.digest(ctx["page_token"].encode(), f"{who}/{kind}/{rid}".encode(), "sha256").hex()
-        pairing = kind == "pair"
+        pairing, command = kind == "pair", False
         title = "Pair your authenticator" if pairing else "Approve API access"
         if self.command == "POST":
             form = self.body(who, "approval", "application/x-www-form-urlencoded", 1024)
@@ -557,6 +565,29 @@ class Handler(BrokerHandler):
                 card = ('<p>Scan this QR code with your authenticator. Then enter its six-digit code '
                         'to confirm pairing.</p><img alt="Authenticator pairing QR code" '
                         f'src="data:image/png;base64,{image}">')
+            elif "bellhop" in data["spec"]:
+                spec, state, e = data["spec"], data["state"], html.escape
+                show_form, command, title = state == "pending", True, "Approve a bellhop command"
+                line = " ".join([spec["tool"], *spec["words"]])
+                sentence = f'{spec["asker"]} asks to run {line} on the bellhop {data["node"]}.'
+                card = (f'<div class="flow" role="img" aria-label="{e(sentence)}">'
+                        f'<div><span class="hint">Agent machine</span><b class="id">{e(spec["asker"])}</b></div>'
+                        '<span class="to"></span>'
+                        f'<div class="adds"><span class="hint">asks the bellhop</span><b class="id">{e(data["node"])}</b>'
+                        '</div><span class="to"></span>'
+                        f'<div><span class="hint">to run</span><b class="id">{e(line)}</b></div></div>')
+                pill = {"pending": ("pending", "Waiting for approval"), "active": ("active", "Allowed")}.get(
+                    state, ("", state.capitalize()))
+                rows = [("Tool", f'<code>{e(spec["tool"])}</code>'),
+                        ("Command", f'<code>{e(line)}</code><br><span class="hint">and whatever follows these words. '
+                         "The bellhop still refuses its blocked options, paths outside the job folder and "
+                         "anything that touches the login.</span>"),
+                        ("For", f'<span class="chip">{e(spec["asker"])}</span>'
+                         '<span class="hint">no other machine</span>'),
+                        ("Reason given", e(spec["why"])),
+                        ("Status", f'<span class="pill {pill[0]}">{e(pill[1])}</span>')]
+                card += ('<dl class="spec">' + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in rows)
+                         + "</dl>")
             else:
                 spec, state, e = data["spec"], data["state"], html.escape
                 show_form = state == "pending"
@@ -596,9 +627,12 @@ class Handler(BrokerHandler):
                 card += ('<dl class="spec">' + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in rows)
                          + "</dl>")
             if show_form:
-                button = "Confirm pairing" if pairing else "Approve this route"
+                button = "Confirm pairing" if pairing else "Approve this command" if command else "Approve this route"
                 # One wrapper for the request and the form: on a wide screen they sit side by side.
-                intro = ("" if pairing else '<p class="intro">An agent machine asks to use one of your keys. Check '
+                intro = ("" if pairing else '<p class="intro">An agent machine asks to run one more command of a '
+                         'tool that is signed in on the bellhop. Check the command, then approve with your '
+                         'authenticator code.</p>' if command else
+                         '<p class="intro">An agent machine asks to use one of your keys. Check '
                          'where its calls would go, then approve with your authenticator code.</p>')
                 card = (intro + '<div class="approve">' + card
                         + f'<form method="post" action="{html.escape(ctx["prefix"])}/{kind}/{rid}">'

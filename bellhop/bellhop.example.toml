@@ -5,6 +5,10 @@ listen = "127.0.0.1:8460"   # plain HTTP; broker_front adds TLS and reports the 
 identity = "tailscale"      # callers are Tailscale machine names. "address" is for test networks only.
 spool = "/var/lib/bellhop"
 max_upload_mb = 50          # broker_front buffers request bodies up to 50 MB
+# Optional: let the owner approve one more command of a tool on the broker's approval page, with
+# an authenticator code. The bellhop fetches its approved commands from the broker; the broker
+# cannot reach the bellhop. Without this line only this file allows anything.
+# broker = "https://broker.example.ts.net"
 
 # A command-line tool that keeps its login in the bellhop user's home folder.
 [tool.higgsfield]
@@ -14,6 +18,9 @@ callers = ["agent-dev"]
 # changes the login (auth, login, logout, token, config) and anything that reads a file you name.
 allow = ["generate", "upload", "model list", "status"]
 deny = ["--debug", "--verbose"]   # options refused wherever they appear
+# Words no web approval may ever allow, on top of the built-in ones (login, logout, auth, env,
+# token, tokens, config, configure, secret, secrets, credentials). Only `allow` above can.
+never = ["link", "switch"]
 timeout = 600
 
 # An MCP server that runs on this machine and holds its own login. The agent machine connects to

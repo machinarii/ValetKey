@@ -9,8 +9,14 @@ Runs on a machine that holds logins and has no agent. A caller (an agent machine
   ANY  /mcp/<name>/...   reach a listed MCP server; the bellhop adds its key
   GET  /tools            what this caller may use
   POST /request          ask the owner to install a tool or MCP server here (names only)
+  POST /propose          ask the owner to allow one more command of a listed tool, on the broker's page
 
 Owner, on the bellhop:  valetkey-bellhop --requests   and   valetkey-bellhop --done ID
+
+Web approvals (optional, bellhop.broker): the owner approves a proposed command on the broker's
+approval page with an authenticator code. This bellhop fetches its approved commands from the
+broker; the broker cannot reach the bellhop or run anything on it. bellhop.toml stays the floor:
+an approval only adds a command for one caller, and the rules below still apply to it.
 
 Callers are named by Tailscale machine name. Listens on plain HTTP: put ValetKey's broker_front
 in front of it for TLS (it reports the real peer in X-Broker-Peer, trusted from loopback only).
@@ -51,6 +57,12 @@ HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", 
        "transfer-encoding", "upgrade", "host", "content-length"}
 DROP_IN = HOP | {"authorization", "cookie", "x-broker-peer", "x-broker-loopback"}
 DROP_OUT = HOP | {"server", "date", "set-cookie"}
+NOT_LISTED = "that command is not on the list"
+WORD = re.compile(r"[a-z0-9][a-z0-9:._-]{0,39}")  # a subcommand word: no option, no path, no value
+# Words that touch a tool's login. A web approval can never allow a command that has one of them;
+# only bellhop.toml, edited at this machine's console, can. Each tool may add its own (never = [...]).
+NEVER = {"login", "logout", "auth", "env", "token", "tokens", "config", "configure", "secret", "secrets",
+         "credentials"}
 
 
 def load(path):
@@ -60,9 +72,16 @@ def load(path):
     bellhop = raw.get("bellhop", {})
     cfg = {"identity": bellhop.get("identity", "tailscale"), "addresses": raw.get("address", {}),
            "listen": bellhop.get("listen", "127.0.0.1:8460"), "spool": bellhop.get("spool", "/var/lib/bellhop"),
-           "max_upload": int(bellhop.get("max_upload_mb", 50)) * 1024 * 1024, "tools": {}, "mcp": {}}
+           "max_upload": int(bellhop.get("max_upload_mb", 50)) * 1024 * 1024, "tools": {}, "mcp": {},
+           "broker": None}
     if cfg["identity"] not in ("tailscale", "address"):
         raise ValueError("bellhop.identity must be 'tailscale' or 'address'")
+    if "broker" in bellhop:  # web approvals of new commands; without it, only this file allows anything
+        b = urllib.parse.urlsplit(bellhop["broker"])
+        if not b.hostname or b.username or b.query or b.fragment or b.path not in ("", "/") or not (
+                b.scheme == "https" or (b.scheme == "http" and b.hostname in ("127.0.0.1", "localhost", "::1"))):
+            raise ValueError("bellhop.broker must be the broker's https address, without a path")
+        cfg["broker"] = b
 
     def callers(kind, name, entry):
         who = entry.get("callers")
@@ -79,9 +98,12 @@ def load(path):
             raise ValueError(f"tool.{name}: allow must list the subcommands callers may run")
         if not os.path.isabs(t.get("command", "")):
             raise ValueError(f"tool.{name}: command must be an absolute path")
+        never = t.get("never", [])
+        if not (isinstance(never, list) and all(isinstance(w, str) for w in never)):
+            raise ValueError(f"tool.{name}: never must list words")
         cfg["tools"][name] = {"command": t["command"], "allow": [a.split() for a in allow],
                               "deny": set(t.get("deny", [])), "timeout": int(t.get("timeout", 300)),
-                              "callers": callers("tool", name, t)}
+                              "never": NEVER | set(never), "callers": callers("tool", name, t)}
     for name, m in raw.get("mcp", {}).items():
         u = urllib.parse.urlsplit(m.get("upstream", ""))
         local = u.hostname in ("127.0.0.1", "localhost", "::1")
@@ -107,19 +129,72 @@ def waiting(cfg):
         return []
 
 
-def check_args(tool, args, files):
-    """Reason the call is refused, or None. The allow list is the control; the rest is a second layer."""
+def proposable(tool, words):
+    """Reason these first words of a command can never be approved on the web, or None."""
+    if not (isinstance(words, list) and 1 <= len(words) <= 4
+            and all(isinstance(w, str) and WORD.fullmatch(w) for w in words)):
+        return "name the command by its first 1 to 4 plain words, without options"
+    if any(w in tool["never"] or w in tool["deny"] for w in words):
+        return "that command can only be allowed at the bellhop's console"
+    return None
+
+
+def broker_call(cfg, method, path, body=None):
+    """(status, reply bytes) from the broker's entry service. This bellhop calls; the broker never does."""
+    b = cfg["broker"]
+    if b.scheme == "https":
+        conn = http.client.HTTPSConnection(b.hostname, b.port or 443, timeout=15, context=ssl.create_default_context())
+    else:  # tests only: load() takes http for this machine alone
+        conn = http.client.HTTPConnection(b.hostname, b.port or 80, timeout=15)
+    try:
+        conn.request(method, "/entry" + path, json.dumps(body).encode() if body is not None else None,
+                     {"Content-Type": "application/json"})
+        resp = conn.getresponse()
+        return resp.status, resp.read(1 << 16)
+    finally:
+        conn.close()
+
+
+class Approved:
+    """Commands the owner approved on the broker's page. Asked for only when a call is not on the
+    list in bellhop.toml, and kept for a minute. If the broker cannot be asked there are none."""
+    def __init__(self, cfg, clock=time.monotonic):
+        self.cfg, self.clock, self.lock, self.grants, self.next = cfg, clock, threading.Lock(), [], None
+
+    def commands(self, name, who, tool):
+        with self.lock:
+            if self.next is None or self.clock() >= self.next:
+                try:
+                    status, raw = broker_call(self.cfg, "GET", "/v1/bellhop-grants")
+                    self.grants, wait = (json.loads(raw)["grants"] if status == 200 else []), 60
+                except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+                    self.grants, wait = [], 10
+                self.next = self.clock() + wait
+            grants = self.grants if isinstance(self.grants, list) else []
+        now = time.time()
+        # Each one is checked again here, against today's rules: the broker's answer adds, it never overrides.
+        return [g["words"] for g in grants if isinstance(g, dict) and g.get("tool") == name and g.get("asker") == who
+                and isinstance(g.get("until"), int) and (g["until"] == 0 or g["until"] > now)
+                and proposable(tool, g.get("words")) is None]
+
+
+def check_args(tool, args, files, approved=()):
+    """Reason the call is refused, or None. The allow list is the control; the rest is a second layer.
+    `approved` are commands the owner allowed on the web for this caller: additions to the list."""
     if not (isinstance(args, list) and len(args) <= MAX_ARGS and all(
             isinstance(a, str) and len(a) <= MAX_ARG and "\0" not in a for a in args)):
         return "bad arguments"
     if not (isinstance(files, list) and len(files) <= MAX_PENDING and all(
             isinstance(f, str) and FILE_ID.fullmatch(f) for f in files)):
         return "bad file list"
-    if not any(args[:len(seq)] == seq for seq in tool["allow"]):
-        return "that command is not on the list"
+    listed = any(args[:len(seq)] == seq for seq in tool["allow"])
+    if not listed and not any(args[:len(seq)] == seq for seq in approved):
+        return NOT_LISTED
     for a in args:
         if a in tool["deny"] or a.split("=", 1)[0] in tool["deny"]:
             return "that option is not allowed"
+        if not listed and a in tool["never"]:  # a web approval never reaches the login, wherever the word stands
+            return "that word is only allowed by the bellhop's own list"
         if PATHY.search(re.sub(r"https?://[^\s,]*", "", a)):
             return "paths outside the job folder are not allowed"
     return None
@@ -177,6 +252,8 @@ class Handler(BrokerHandler):
             return self.run(seg[1])
         if seg[0] == "request" and method == "POST" and len(seg) == 1:
             return self.install_request()
+        if seg[0] == "propose" and method == "POST" and len(seg) == 1:
+            return self.propose()
         if seg[0] == "mcp" and len(seg) >= 2:
             return self.mcp(seg[1], parts.path[len("/mcp/" + seg[1]):], parts.query)
         self.reply("-", 404, "not found")
@@ -205,6 +282,40 @@ class Handler(BrokerHandler):
                 f.write(json.dumps(entry) + "\n")
         self.send_text(200, entry["id"])
         self.audit(self.who, "request", 200, f"{entry['kind']} id={entry['id']}")
+
+    def propose(self):
+        """Ask the owner, on the broker's approval page, to allow one more command of a listed tool for
+        this caller. Checked here first, so the page never offers what this bellhop would not run."""
+        cfg = self.server.ctx["cfg"]
+        try:
+            ask = json.loads(self.read_body(8192) or b"")
+            name, words, why = ask["tool"], ask["words"], ask["why"]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return self.reply("propose", 400, "body must be JSON with tool, words and why")
+        tool = cfg["tools"].get(name) if isinstance(name, str) else None
+        if not tool or self.who not in tool["callers"]:
+            return self.reply("propose", 403, "not allowed")
+        if not cfg["broker"]:
+            return self.reply("propose", 501, "web approvals are not set up on this bellhop; the owner adds "
+                              "commands in bellhop.toml at its console")
+        refused = proposable(tool, words)
+        if refused:
+            return self.reply("propose", 403, refused)
+        if any(words[:len(seq)] == seq for seq in tool["allow"]):
+            return self.reply("propose", 409, "that command is already on the list")
+        if not (isinstance(why, str) and 0 < len(why) <= 200 and why.isascii() and why.isprintable()):
+            return self.reply("propose", 400, "give a short reason in plain characters")
+        try:
+            status, raw = broker_call(cfg, "POST", "/v1/route-requests", {
+                "bellhop": "command", "tool": name, "words": words, "asker": self.who, "why": why})
+            rid = json.loads(raw)["id"] if status == 201 else None
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+            return self.reply("propose", 502, "the broker could not be reached")
+        if not (isinstance(rid, str) and re.fullmatch(r"[0-9a-f]{40}", rid)):
+            said = re.sub(r"[^\x20-\x7e]", "?", raw.decode(errors="replace"))[:200]
+            return self.reply("propose", 502, f"the broker did not take the request ({status}): {said}")
+        self.send_json(200, {"id": rid, "approve": f"{cfg['broker'].geturl().rstrip('/')}/entry/approve/{rid}"})
+        self.audit(self.who, "propose", 200, f"{name} id={rid[:8]}")
 
     def upload(self, query):
         ext = query.get("ext", [""])[0]
@@ -258,6 +369,9 @@ class Handler(BrokerHandler):
         except (ValueError, KeyError, TypeError, AttributeError):
             return self.reply(route, 400, "body must be JSON with an args list")
         why = check_args(tool, args, files)
+        approved = why == NOT_LISTED and self.server.ctx["cfg"]["broker"] is not None
+        if approved:
+            why = check_args(tool, args, files, self.server.ctx["approved"].commands(name, self.who, tool))
         if why:
             return self.reply(route, 403, why)
         inbox, outbox = self.box("in"), self.box("out")
@@ -293,7 +407,7 @@ class Handler(BrokerHandler):
         self.send_json(200, {"exit": done.returncode, "files": made,
                              "stdout": done.stdout[-MAX_OUTPUT:].decode(errors="replace"),
                              "stderr": done.stderr[-MAX_OUTPUT:].decode(errors="replace")})
-        self.audit(self.who, route, 200, f"exit={done.returncode}")
+        self.audit(self.who, route, 200, f"exit={done.returncode}" + (" approved on the web" if approved else ""))
 
     def mcp(self, name, rest, query):
         m = self.server.ctx["cfg"]["mcp"].get(name)
@@ -366,7 +480,7 @@ def build_server(config, bind=None, **overrides):
     cfg = load(config)
     os.makedirs(cfg["spool"], mode=0o700, exist_ok=True)
     host, _, port = (bind or cfg["listen"]).rpartition(":")
-    ctx = {"cfg": cfg, "whois": Whois()}
+    ctx = {"cfg": cfg, "whois": Whois(), "approved": Approved(cfg)}
     ctx.update(overrides)
     return BrokerServer((host, int(port)), Handler, ctx)
 

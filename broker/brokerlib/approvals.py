@@ -1,5 +1,6 @@
-"""broker-side TOTP pairing and immutable, expiring route proposals: a new bearer route, or a machine
-joining an existing route (nothing else about that route changes)."""
+"""broker-side TOTP pairing and immutable, expiring proposals: a new bearer route, a machine
+joining an existing route (nothing else about that route changes), or one more command for a
+tool on a bellhop (kept here; the bellhop fetches its list, the broker never reaches out to it)."""
 import base64
 import hmac
 import json
@@ -16,6 +17,10 @@ from . import sigv4
 from .approval_rpc import LASTS
 from .routes import (BINDING, GRANT_SUFFIXES, join_binding, load_entry_config, load_routes, proposed_api,
                      ROUTE_NAME_RE, RoutesError)
+
+
+BELLHOP_WORD = re.compile(r"[a-z0-9][a-z0-9:._-]{0,39}")  # a subcommand word: no option, no path, no value
+MAX_BELLHOP_GRANTS = 50  # per bellhop: the list must fit one reply (approval_rpc.LIMIT)
 
 
 class Refused(Exception):
@@ -43,6 +48,9 @@ class Approvals:
           );
           CREATE TABLE IF NOT EXISTS proposal (
             id TEXT PRIMARY KEY, node TEXT, spec TEXT, expires INTEGER, state TEXT, approver TEXT
+          );
+          CREATE TABLE IF NOT EXISTS bellhop_grant (
+            id TEXT PRIMARY KEY, node TEXT, tool TEXT, words TEXT, asker TEXT, until INTEGER, approver TEXT
           );
         """)
         if len(key) != 32:
@@ -120,9 +128,11 @@ class Approvals:
     def propose(self, who, spec):
         self.sweep()
         routes, _ = self.policy()
-        if who not in routes.agent_nodes:
+        if isinstance(spec, dict) and "bellhop" in spec:
+            spec = self.bellhop_spec(routes, who, spec)
+        elif who not in routes.agent_nodes:
             raise Refused(403, "only configured agent machines can propose routes")
-        if isinstance(spec, dict) and set(spec) == {"join"}:
+        elif isinstance(spec, dict) and set(spec) == {"join"}:
             spec = self.join_spec(routes, who, spec["join"])
         else:
             try:
@@ -146,6 +156,47 @@ class Approvals:
         rid = secrets.token_hex(20)
         self.db.execute("INSERT INTO proposal VALUES(?,?,?,?,?,NULL)", (rid, who, encoded, now + 900, "pending"))
         return rid
+
+    def bellhop_spec(self, routes, who, spec):
+        """What the owner approves when a bellhop asks to run one more command of a tool for one
+        agent machine. The bellhop has already checked it against its own rules, and checks again
+        on every call; the broker only keeps the owner's answer."""
+        if who not in routes.bellhop_nodes:
+            raise Refused(403, "only a configured bellhop can propose a command")
+        tool, words, asker, why = (spec.get(k) for k in ("tool", "words", "asker", "why"))
+        if (set(spec) != {"bellhop", "tool", "words", "asker", "why"} or spec["bellhop"] != "command"
+                or not all(isinstance(x, str) and ROUTE_NAME_RE.fullmatch(x) for x in (tool, asker))
+                or not isinstance(words, list) or not 1 <= len(words) <= 4
+                or not all(isinstance(w, str) and BELLHOP_WORD.fullmatch(w) for w in words)
+                or not isinstance(why, str) or not 0 < len(why) <= 200 or not (why.isascii() and why.isprintable())):
+            raise Refused(400, "expected a tool, the first 1 to 4 plain words of the command, the asking "
+                          "machine and a short reason")
+        if asker not in routes.agent_nodes:
+            raise Refused(403, "the asking machine is not a configured agent machine")
+        if any((g["tool"], g["words"], g["asker"]) == (tool, words, asker) for g in self.bellhop_grants(who)):
+            raise Refused(409, "that command is already approved for that machine")
+        return spec
+
+    def bellhop_grants(self, who=None):
+        """The approved commands of one bellhop, as that bellhop fetches them; all of them for the console."""
+        routes, _ = self.policy()
+        if who is not None and who not in routes.bellhop_nodes:
+            raise Refused(403, "only a configured bellhop can read its approved commands")
+        self.db.execute("DELETE FROM bellhop_grant WHERE until>0 AND until<=?", (int(self.clock()),))
+        rows = self.db.execute("SELECT * FROM bellhop_grant ORDER BY rowid").fetchall()
+        return [dict(id=r["id"], tool=r["tool"], words=json.loads(r["words"]), asker=r["asker"], until=r["until"],
+                     **({"node": r["node"], "approver": r["approver"]} if who is None else {}))
+                for r in rows if who in (None, r["node"]) and r["node"] in routes.bellhop_nodes
+                and r["asker"] in routes.agent_nodes]
+
+    def remove_bellhop_grant(self, rid):
+        """Console only. `rid` is the approval's ID or its first characters, if they name one approval."""
+        found = [g["id"] for g in self.bellhop_grants() if isinstance(rid, str) and len(rid) >= 6
+                 and g["id"].startswith(rid)]
+        if len(found) != 1:
+            raise Refused(404, "no single approved command with that ID")
+        self.db.execute("DELETE FROM bellhop_grant WHERE id=?", found)
+        return "Removed"
 
     def join_spec(self, routes, who, name):
         """What the owner approves when a machine joins an existing route: the route as it is now."""
@@ -210,6 +261,12 @@ class Approvals:
         for row in self.db.execute("SELECT * FROM proposal WHERE state IN ('installing','recovery')").fetchall():
             self.restore(row["id"], row["node"], json.loads(row["spec"]))
 
+    def paired(self, who):
+        owner = self.db.execute("SELECT active FROM owner WHERE name=?", (who,)).fetchone()
+        if not owner or not owner["active"]:
+            raise Refused(403, "pair this approver device from the broker console first")
+        return owner["active"]
+
     def approve(self, who, rid, code, lasts=0):
         if type(lasts) is not int or lasts not in LASTS:
             raise Refused(400, "choose how long the access lasts from the list")
@@ -221,6 +278,18 @@ class Approvals:
             raise Refused(409, "proposal can no longer be approved")
         spec, node = proposal["spec"], proposal["node"]
         routes, _ = self.policy()
+        if "bellhop" in spec:
+            # Nothing is installed and no route changes: the answer is kept, and the bellhop fetches it.
+            if (node not in routes.bellhop_nodes or spec["asker"] not in routes.agent_nodes
+                    or len(self.bellhop_grants(node)) >= MAX_BELLHOP_GRANTS):
+                raise Refused(409, "bellhop or agent policy changed, or too many commands are approved; "
+                              "proposal cannot be applied")
+            self.authenticate(who, self.seed(who, self.paired(who)), code)
+            self.db.execute("INSERT INTO bellhop_grant VALUES(?,?,?,?,?,?,?)", (
+                rid, node, spec["tool"], json.dumps(spec["words"]), spec["asker"],
+                int(self.clock()) + lasts if lasts else 0, who))
+            self.db.execute("UPDATE proposal SET state='active', approver=? WHERE id=?", (who, rid))
+            return "Command allowed" + (f" for {LASTS[lasts]}" if lasts else "")
         path, data = self.grant_file(rid, node, spec, int(self.clock()) + lasts if lasts else None)
         taken = self.granted(self.stem(node, spec))
         if "join" in spec:
@@ -232,12 +301,10 @@ class Approvals:
             route = proposed_api(spec, node)
             if node not in routes.agent_nodes or route.name in routes.api or taken:
                 raise Refused(409, "agent or route policy changed; proposal cannot be applied")
-        owner = self.db.execute("SELECT active FROM owner WHERE name=?", (who,)).fetchone()
-        if not owner or not owner["active"]:
-            raise Refused(403, "pair this approver device from the broker console first")
+        ticket = self.paired(who)
         if self.db.execute("SELECT 1 FROM proposal WHERE state IN ('installing','recovery')").fetchone():
             raise Refused(503, "previous activation requires recovery")
-        self.authenticate(who, self.seed(who, owner["active"]), code)
+        self.authenticate(who, self.seed(who, ticket), code)
         self.db.execute("UPDATE proposal SET state='installing', approver=? WHERE id=?", (who, rid))
         try:
             with tempfile.NamedTemporaryFile(dir=self.grants, delete=False) as f:

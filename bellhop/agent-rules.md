@@ -25,5 +25,8 @@ credential safety rules. Only the owner handles that login.
   do not try another way to add one.
 - Never ask for a key, and never write one into a file, a setting or an environment variable here.
 - If the bellhop refuses a subcommand or an argument, that is deliberate. Say what was refused and
-  stop; do not work around it.
+  stop; do not work around it. If the task needs a command that is "not on the list", you may ask
+  for it with `valetkey-bellhop --propose TOOL "FIRST WORDS OF THE COMMAND" WHY` and give the user
+  the approval link it prints. Only the owner approves, from their own device. Never propose a
+  command that shows, exports or changes a login.
 - A scheduled check reports any login or new tool that appears on this machine to the owner.

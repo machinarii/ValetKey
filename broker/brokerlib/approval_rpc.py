@@ -28,7 +28,7 @@ def front_key():
 
 
 def sensitive(path):
-    return path == "/v1/route-requests" or path.startswith(("/pair/", "/approve/"))
+    return path in ("/v1/route-requests", "/v1/bellhop-grants") or path.startswith(("/pair/", "/approve/"))
 
 
 def proof(key, method, path, peer):

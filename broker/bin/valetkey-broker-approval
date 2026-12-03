@@ -4,6 +4,8 @@
   valetkey-broker approval devices          your own devices on the tailnet that could be one
   valetkey-broker approval add NAME|ADDRESS  let that device enter keys (lists it in entry.toml)
   valetkey-broker approval pair NAME         an expiring link to pair its authenticator, for approving routes
+  valetkey-broker approval commands          bellhop commands approved on the web
+  valetkey-broker approval remove-command ID   withdraw one of them
 """
 import argparse
 import json
@@ -44,8 +46,9 @@ def add(text):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["pair", "add", "devices"])
-    parser.add_argument("owner", nargs="?", help="Tailscale name of the device (add also takes its address)")
+    parser.add_argument("action", choices=["pair", "add", "devices", "commands", "remove-command"])
+    parser.add_argument("owner", nargs="?", help="Tailscale name of the device (add also takes its address); "
+                        "for remove-command, the ID that commands lists")
     args = parser.parse_args()
     if os.getuid() != 0:
         sys.exit("Run from the broker console with sudo.")
@@ -53,8 +56,21 @@ def main():
         for name, (system, _) in sorted(devices(tailnet()).items()):
             print(f"{name}  {system}".rstrip())
         return
+    if args.action == "commands":
+        status, grants = request({"op": "bellhop-list"})
+        if status != 200:
+            sys.exit(grants)
+        for g in grants:
+            ends = time.strftime("until %Y-%m-%d %H:%M", time.localtime(g["until"])) if g["until"] else "until removed"
+            print(f"{g['id'][:12]}  {g['node']}: {g['tool']} {' '.join(g['words'])}  for {g['asker']}  {ends}  "
+                  f"approved from {g['approver']}")
+        print(f"{len(grants)} approved command(s)")
+        return
     if not args.owner:
-        parser.error("name the device")
+        parser.error("name the device" if args.action != "remove-command" else "give the ID from: approval commands")
+    if args.action == "remove-command":
+        status, text = request({"op": "bellhop-remove", "id": args.owner})
+        sys.exit(text if status != 200 else print(text))
     if args.action == "add":
         return add(args.owner)
     conf = load_entry_config("/etc/valetkey-broker/entry.toml")

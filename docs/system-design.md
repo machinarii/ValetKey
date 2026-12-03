@@ -47,6 +47,7 @@ ValetKey takes a different route:
 - **No runtime dependencies beyond the tools.** Python standard library only. The broker needs `bw`, `fnox`, `jq` and `tailscale`, and `install.sh broker --with-deps` installs them.
 - **A bellhop for tools with their own login.** bellhop runs listed subcommands of a command-line tool on a separate machine and returns the output. Login and token subcommands, risky options and paths into the bellhop are refused. Files travel with the command.
 - **Install requests, not installs.** An agent asked to add a tool that needs a login files a request; the owner installs it. Nothing an agent sends makes the bellhop install or run anything new.
+- **New commands by approval.** An agent can propose one more command of a listed tool. The owner approves it on the broker's page with an authenticator code, for a chosen time; the bellhop fetches the answer and still refuses anything that touches a login. [How it works](../bellhop/README.md#approving-a-new-command-on-the-web)
 - **Checks on the agent machine.** A root-owned policy can limit MCP servers to the broker and bellhop, and an hourly sweep reports logins and new tools by name.
 - **One-command installs** for all three parts: `install.sh vaultwarden`, `install.sh broker --with-deps` and `install.sh client --with-deps` bring their own Docker, Tailscale, Bitwarden CLI and fnox. Proxmox scripts can create the Vaultwarden container and the broker VM from scratch.
 

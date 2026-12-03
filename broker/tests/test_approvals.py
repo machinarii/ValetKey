@@ -194,6 +194,71 @@ class ApprovalTests(unittest.TestCase):
         with self.assertRaises(Refused):
             self.store.propose("devbox", dict(SPEC, name="other", tools="anything"))
 
+    def test_a_bellhop_command_is_approved_for_one_machine_and_fetched_by_that_bellhop(self):
+        self.routes.write_text('[security]\nagent_nodes=["devbox"]\nbellhop_nodes=["bellhop"]\n')
+        seed = self.enroll()
+        ask = dict(bellhop="command", tool="vercel", words=["firewall", "overview"], asker="devbox",
+                   why="read the firewall state")
+        for who, spec, status in (
+                ("devbox", ask, 403),  # an agent machine cannot speak for the bellhop
+                ("bellhop", dict(ask, asker="stranger"), 403),
+                ("bellhop", dict(ask, words=[]), 400), ("bellhop", dict(ask, words=["a"] * 5), 400),
+                ("bellhop", dict(ask, words=["--token"]), 400), ("bellhop", dict(ask, words=["a/b"]), 400),
+                ("bellhop", dict(ask, words="firewall"), 400), ("bellhop", dict(ask, tool="Vercel"), 400),
+                ("bellhop", dict(ask, why=""), 400), ("bellhop", dict(ask, why="x\x1b[2J"), 400),
+                ("bellhop", dict(ask, bellhop="update"), 400), ("bellhop", dict(ask, command="/bin/sh"), 400)):
+            with self.subTest(spec=spec), self.assertRaises(Refused) as refused:
+                self.store.propose(who, spec)
+            self.assertEqual(refused.exception.status, status)
+        rid = self.store.propose("bellhop", ask)
+        self.assertEqual(self.store.propose("bellhop", ask), rid)  # asked twice: one proposal
+        review = self.store.review("laptop", rid)
+        self.assertEqual((review["node"], review["spec"], review["state"]), ("bellhop", ask, "pending"))
+        self.assertEqual(self.store.bellhop_grants("bellhop"), [])  # nothing is allowed by asking
+        with self.assertRaises(Refused):
+            self.store.approve("laptop", rid, "000000", 3600)
+        self.now += 30
+        self.assertEqual(self.store.approve("laptop", rid, totp(seed, self.now // 30), 3600), "Command allowed for 1 hour")
+        self.install.assert_not_called()  # no route changes and nothing is installed
+        self.assertEqual(list((self.root / "approved-routes.d").iterdir()), [])
+        grant = dict(id=rid, tool="vercel", words=["firewall", "overview"], asker="devbox", until=self.now + 3600)
+        self.assertEqual(self.store.bellhop_grants("bellhop"), [grant])
+        self.assertEqual(self.store.bellhop_grants(), [dict(grant, node="bellhop", approver="laptop")])
+        for who in ("devbox", "laptop", "stranger"):  # only the bellhop reads its list
+            with self.assertRaises(Refused):
+                self.store.bellhop_grants(who)
+        with self.assertRaises(Refused) as refused:
+            self.store.propose("bellhop", ask)
+        self.assertEqual(refused.exception.status, 409)
+
+        bellhop, agent, owner = Mock(), Mock(), Mock()
+        bellhop.identity.return_value, agent.identity.return_value = ("bellhop", True), ("devbox", True)
+        owner.identity.return_value = ("laptop", False)
+        fetch = dict(op="bellhop-grants", peer="127.0.0.1")
+        self.assertEqual(approval_worker.dispatch(self.store, bellhop, fetch, False), [grant])
+        for identity, msg, admin in ((agent, fetch, False), (owner, dict(op="bellhop-list"), False),
+                                     (owner, dict(op="bellhop-remove", id=rid), False)):
+            with self.assertRaises(Refused):
+                approval_worker.dispatch(self.store, identity, msg, admin)
+        self.assertEqual(len(approval_worker.dispatch(self.store, None, dict(op="bellhop-list"), True)), 1)
+
+        self.now += 3600  # the approval ends by itself
+        self.assertEqual(self.store.bellhop_grants("bellhop"), [])
+        rid = self.store.propose("bellhop", ask)
+        self.now += 30
+        self.assertEqual(self.store.approve("laptop", rid, totp(seed, self.now // 30)), "Command allowed")
+        self.now += 10 ** 8
+        self.assertEqual(self.store.bellhop_grants("bellhop")[0]["until"], 0)
+        self.routes.write_text('[security]\nagent_nodes=[]\nbellhop_nodes=["bellhop"]\n')
+        self.assertEqual(self.store.bellhop_grants("bellhop"), [])  # the machine is no longer an agent machine
+        self.routes.write_text('[security]\nagent_nodes=["devbox"]\nbellhop_nodes=["bellhop"]\n')
+        for bad in ("", rid[:5], "f" * 40, None):
+            with self.assertRaises(Refused):
+                self.store.remove_bellhop_grant(bad)
+        self.assertEqual(approval_worker.dispatch(self.store, None, dict(op="bellhop-remove", id=rid[:12]), True),
+                         "Removed")
+        self.assertEqual(self.store.bellhop_grants("bellhop"), [])
+
     def test_join_refused_when_the_route_changed_before_approval(self):
         route = ('[security]\nagent_nodes=["devbox","kls5"]\n[api.motion]\norg="local"\nitem="motion-api-key"\n'
                  'upstream="https://motion.example.com"\nauth="Bearer {}"\nmethods=["POST"]\npaths=["/graphql"]\n'

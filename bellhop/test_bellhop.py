@@ -4,6 +4,7 @@ Run from the repository root:  python3 -m unittest bellhop/test_bellhop.py
 """
 import hashlib
 import http.client
+import http.server
 import importlib.util
 import io
 import json
@@ -36,6 +37,30 @@ def serve(server):
     return "http://127.0.0.1:%d" % server.server_address[1]
 
 
+class FakeBroker(http.server.BaseHTTPRequestHandler):
+    """Stands in for the broker's entry service: takes proposals, hands out the approved commands."""
+    grants, asked, fetches, up = [], [], 0, True
+
+    def log_message(self, *a):
+        pass
+
+    def answer(self, status, obj):
+        data = json.dumps(obj).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        FakeBroker.asked.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+        self.answer(201, {"id": "ab" * 20})
+
+    def do_GET(self):
+        FakeBroker.fetches += 1
+        self.answer(200 if FakeBroker.up else 503, {"grants": FakeBroker.grants} if self.path ==
+                    "/entry/v1/bellhop-grants" else {})
+
+
 class Bellhop(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -48,6 +73,8 @@ class Bellhop(unittest.TestCase):
             f.write(MCP_KEY + "\n")
         cls.mcp = fakemcp.make_server(("127.0.0.1", 0), MCP_KEY)
         mcp_url = serve(cls.mcp)
+        cls.broker = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeBroker)
+        cls.broker_url = serve(cls.broker)
         cls.config = os.path.join(cls.tmp, "bellhop.toml")
         with open(cls.config, "w") as f:
             f.write(f"""
@@ -55,6 +82,7 @@ class Bellhop(unittest.TestCase):
 identity = "address"
 spool = "{cls.tmp}/spool"
 max_upload_mb = 1
+broker = "{cls.broker_url}"
 [address]
 "127.0.0.1" = "agent"
 [tool.fakefield]
@@ -62,6 +90,7 @@ command = "{HERE}/fakes/fakefield"
 callers = ["agent"]
 allow = ["whoami", "upload", "make", "fail"]
 deny = ["--debug"]
+never = ["export"]
 [tool.private]
 command = "{HERE}/fakes/fakefield"
 callers = ["someone-else"]
@@ -81,7 +110,7 @@ callers = ["someone-else"]
 
     @classmethod
     def tearDownClass(cls):
-        for server in (cls.bellhop, cls.mcp):
+        for server in (cls.bellhop, cls.mcp, cls.broker):
             server.shutdown()
             server.server_close()
         os.environ["HOME"] = cls.home or "/"
@@ -155,6 +184,111 @@ callers = ["someone-else"]
         conn.close()
         self.assertEqual(self.http("PUT", "/file?ext=../x", b"x")[0], 400)
         self.assertEqual(self.http("GET", "/file/..%2F..%2Fbellhop.toml")[0], 404)
+
+    def approve(self, *grants, up=True):
+        """What the broker would answer from now on; the bellhop asks again at its next uncertain call."""
+        FakeBroker.grants, FakeBroker.up = [dict(until=0, **g) for g in grants], up
+        self.bellhop.ctx["approved"].next = None
+
+    def tearDown(self):
+        self.approve()  # no test leaves an approval behind
+
+    def test_a_command_approved_on_the_web_runs_for_the_asking_machine_only(self):
+        mine = dict(tool="fakefield", words=["status"], asker="agent")
+        self.approve()
+        fetched = FakeBroker.fetches
+        self.assertEqual(self.run_tool("fakefield", ["whoami"])[0], 200)
+        self.assertEqual(FakeBroker.fetches, fetched)  # a listed command never asks the broker
+        self.assertEqual(self.run_tool("fakefield", ["status"]), (403, "that command is not on the list\n"))
+
+        self.approve(mine)
+        status, out = self.run_tool("fakefield", ["status", "--json"])
+        self.assertEqual((status, out["exit"]), (200, 2))  # it ran (the fake tool knows no status)
+        self.assertIn("POST /run/fakefield 200 exit=2 approved on the web", self.audit.getvalue())
+        fetched = FakeBroker.fetches
+        self.assertEqual(self.run_tool("fakefield", ["status"])[0], 200)
+        self.assertEqual(FakeBroker.fetches, fetched)  # the list is kept for a minute
+        # The rules in bellhop.toml still hold for an approved command.
+        for args, why in ((["status", "--debug"], "that option is not allowed"),
+                          (["status", "/etc/passwd"], "paths outside the job folder are not allowed"),
+                          (["status", "token"], "that word is only allowed by the bellhop's own list"),
+                          (["status", "export"], "that word is only allowed by the bellhop's own list"),
+                          (["stat"], "that command is not on the list")):
+            with self.subTest(args=args):
+                self.assertEqual(self.run_tool("fakefield", args), (403, why + "\n"))
+
+        # What the broker says is checked again here: it cannot allow what the page could never offer.
+        for what, grant in {"another machine's approval": dict(mine, asker="someone-else"),
+                            "another tool's approval": dict(mine, tool="private"),
+                            "an approval that ended": dict(mine, until=1),
+                            "an approval without an end time": dict(mine, until=None),
+                            "words with an option": dict(mine, words=["status", "--all"]),
+                            "no words": dict(mine, words=[]), "not a grant": "status"}.items():
+            with self.subTest(what):
+                FakeBroker.grants, self.bellhop.ctx["approved"].next = [grant], None
+                self.assertEqual(self.run_tool("fakefield", ["status"])[0], 403)
+        for words in (["auth"], ["auth", "token"], ["export"]):  # the login stays out of reach
+            self.approve(dict(mine, words=words))
+            status, text = self.run_tool("fakefield", words if len(words) > 1 else words + ["token"])
+            self.assertEqual(status, 403)
+            self.assertNotIn(LOGIN, text)
+        self.approve(mine, up=False)  # the broker cannot be asked: only bellhop.toml counts
+        self.assertEqual(self.run_tool("fakefield", ["status"])[0], 403)
+        self.assertEqual(self.run_tool("fakefield", ["whoami"])[0], 200)
+
+    def test_a_proposal_is_checked_here_before_the_owner_sees_it(self):
+        def propose(tool="fakefield", words=("status",), why="see the job state"):
+            status, body = self.http("POST", "/propose", json.dumps(
+                {"tool": tool, "words": list(words) if isinstance(words, tuple) else words, "why": why}).encode())
+            return status, body.decode()
+
+        FakeBroker.asked.clear()
+        status, body = propose()
+        self.assertEqual((status, json.loads(body)), (200, {
+            "id": "ab" * 20, "approve": self.broker_url + "/entry/approve/" + "ab" * 20}))
+        self.assertEqual(FakeBroker.asked, [("/entry/v1/route-requests", {
+            "bellhop": "command", "tool": "fakefield", "words": ["status"], "asker": "agent", "why": "see the job state"})])
+        self.assertIn("agent propose POST /propose 200 fakefield id=abababab", self.audit.getvalue())
+        for what, kwargs, status in (
+                ("touches the login", dict(words=("auth", "token")), 403),
+                ("a word this tool never allows", dict(words=("data", "export")), 403),
+                ("a blocked option", dict(words=("--debug",)), 403),
+                ("an option", dict(words=("status", "--all")), 403),
+                ("a path", dict(words=("status", "/etc")), 403),
+                ("too many words", dict(words=("a", "b", "c", "d", "e")), 403),
+                ("no words", dict(words=()), 403),
+                ("not a list", dict(words="status"), 403),
+                ("already listed", dict(words=("whoami",)), 409),
+                ("another caller's tool", dict(tool="private"), 403),
+                ("no such tool", dict(tool="nosuch"), 403),
+                ("no reason", dict(why=""), 400),
+                ("control characters in the reason", dict(why="x\x1b[2J"), 400)):
+            with self.subTest(what):
+                self.assertEqual(propose(**kwargs)[0], status)
+        self.assertEqual(len(FakeBroker.asked), 1)  # none of those reached the broker
+        self.assertEqual(self.http("POST", "/propose", b"not json")[0], 400)
+
+        cfg = self.bellhop.ctx["cfg"]
+        saved, cfg["broker"] = cfg["broker"], None  # web approvals not set up: the console is the only way
+        try:
+            self.assertEqual(propose()[0], 501)
+            self.approve(dict(tool="fakefield", words=["status"], asker="agent"))
+            self.assertEqual(self.run_tool("fakefield", ["status"])[0], 403)
+        finally:
+            cfg["broker"] = saved
+
+        link = os.path.join(self.tmp, "named", "valetkey-bellhop")
+        os.makedirs(os.path.dirname(link))
+        os.symlink(os.path.join(HERE, "bellhop"), link)
+        env = {"BELLHOP_URL": self.url, "PATH": "/usr/bin:/bin", "HOME": self.tmp}
+        done = subprocess.run([link, "--propose", "fakefield", "status", "see", "the", "job", "state"], env=env,
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(self.broker_url + "/entry/approve/" + "ab" * 20, done.stdout)
+        refused = subprocess.run([link, "--propose", "fakefield", "auth token", "please"], env=env,
+                                 capture_output=True, text=True, timeout=30)
+        self.assertEqual(refused.returncode, 126)
+        self.assertIn("only be allowed at the bellhop's console", refused.stderr)
 
     def test_unknown_caller_gets_nothing(self):
         cfg = self.bellhop.ctx["cfg"]
@@ -360,6 +494,9 @@ class Config(unittest.TestCase):
             "mcp over plain http to another machine": '[mcp.x]\nupstream="http://example.com/mcp"\ncallers=["a"]',
             "mcp header without a key file": '[mcp.x]\nupstream="https://example.com/mcp"\nheader="X"\ncallers=["a"]',
             "unknown identity mode": '[bellhop]\nidentity="trust-me"',
+            "broker over plain http": '[bellhop]\nbroker="http://broker.example.ts.net"',
+            "broker address with a path": '[bellhop]\nbroker="https://broker.example.ts.net/entry"',
+            "never list that is not a list": '[tool.x]\ncommand="/bin/true"\ncallers=["a"]\nallow=["go"]\nnever="x"',
         }
         for what, text in bad.items():
             with self.subTest(what):

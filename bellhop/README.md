@@ -49,6 +49,57 @@ repository for caller identity and request handling.
 The `allow` list is the real control. The path rule is a second layer: do not list a tool or
 subcommand whose purpose is to read a file you name.
 
+## Approving a new command on the web
+
+When the bellhop refuses a command that is not on a tool's `allow` list, the agent can ask for
+it, and the owner can approve it on the broker's approval page instead of editing `bellhop.toml`
+at the console. It works the way a [route approval](../docs/route-approval.md) does.
+
+1. The agent files the proposal: the tool, the first words of the command and a reason.
+
+   ```sh
+   valetkey-bellhop --propose vercel "firewall overview" "read the firewall state for the audit"
+   ```
+
+   The bellhop checks it against its own rules first, then hands it to the broker and prints the
+   approval link. Nothing is allowed by asking.
+2. The owner opens the link on an approver device. The page shows the tool, the command, the
+   machine that asked and the reason. The owner enters an authenticator code and picks how long
+   it lasts, from one hour to "until I remove it".
+3. The bellhop fetches its approved commands from the broker when a call is not on its own list,
+   and keeps them for a minute. The broker cannot reach the bellhop or run anything on it.
+
+To turn it on:
+
+- On the bellhop, set `broker = "https://broker.<tailnet>.ts.net"` under `[bellhop]` and restart
+  it. Without that line the bellhop asks nobody and only `bellhop.toml` allows anything.
+- On the broker, add the bellhop's machine name to `[security] bellhop_nodes` in `routes.toml`
+  and run `sudo valetkey-broker routes install`.
+- In the tailnet policy, let `tag:bellhop` reach `tag:broker` on `tcp:443`.
+
+What a web approval can never do:
+
+- **Touch the login.** No command with one of these words can be proposed, approved or run
+  through an approval: `login`, `logout`, `auth`, `env`, `token`, `tokens`, `config`, `configure`,
+  `secret`, `secrets`, `credentials`, and the words a tool lists under `never`. A call that was
+  allowed by an approval is refused if one of these words appears anywhere in it.
+- **Loosen the other rules.** Refused options (`deny`) and the no-paths rule apply to every
+  approved command.
+- **Replace the list.** `bellhop.toml` is the floor and is changed only at the console. An
+  approval adds one command, for the one machine that asked.
+- **Name an option or a path.** A proposal is one to four plain words.
+
+The bellhop checks every approval again each time it uses one, against the rules it has that
+day. So a broker that answered wrongly could add commands of tools already listed, for callers
+already listed, and nothing beyond the points above.
+
+The owner sees and withdraws approvals at the broker console:
+
+```sh
+sudo valetkey-broker approval commands             # what is approved, for whom, until when
+sudo valetkey-broker approval remove-command ID    # withdraw one; the bellhop follows within a minute
+```
+
 ## Use
 
 bellhop machine: copy `server.py` and `broker/brokerlib` to one folder, write `/etc/bellhop/bellhop.toml`
@@ -105,7 +156,8 @@ them with cautious allow lists. It signs nothing in; it prints the sign-in steps
 pattern for your own tools.
 
 In the tailnet policy, add `"tag:bellhop": ["autogroup:admin"]` to `tagOwners` and one grant from
-`tag:agent` to `tag:bellhop` on `tcp:443`. Nothing else should reach the bellhop.
+`tag:agent` to `tag:bellhop` on `tcp:443`. Nothing else should reach the bellhop. The bellhop
+itself reaches the broker only if you use [web approvals](#approving-a-new-command-on-the-web).
 
 ## Adding a tool or MCP server
 
@@ -177,5 +229,9 @@ bellhop/testvm/setup.sh delete
   cannot create a login for it, and the sweep reports the new program.
 - **A tool that runs project code with a key cannot be made safe this way.** Tests and dev
   servers run code the agent wrote, and that code can print the key wherever it runs.
+- **A web approval is as wide as its words.** Approving `project` allows every command that
+  starts with `project`. Approve the longest prefix that does the job, and prefer a time limit.
+- **If the broker cannot be reached, approved commands stop** until it answers again. Commands
+  in `bellhop.toml` keep working.
 - **`identity = "address"` trusts the source address.** It is for test networks without
   Tailscale. Do not use it on a network you share.
