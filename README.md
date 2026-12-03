@@ -85,8 +85,11 @@ Codex and/or T3 Code, and does not replace it.
 2. **Tools with their own login:** the bellhop runs approved commands and returns their
    results.
 3. **New keys:** an agent requests the item by name, and you enter the key on your **approver
-   device**, a phone or workstation where you can also approve requested routes. Keep agents off this
-   device. Use the broker's entry page in your browser or a hidden prompt in your terminal.
+   device**, where you can also approve requested routes. Recommended: your phone, the computer
+   you work from, or both. The computer you work from is the one where you give agents their
+   instructions, for example in T3 Code connected to the agent machines. The agents themselves run
+   elsewhere: keep them off this device. Use the broker's entry page in your browser or a hidden
+   prompt in your terminal.
 4. **Models:** Claude Code and Codex can use their subscriptions or API credits. For API billing,
    ValetKey keeps the Anthropic, OpenAI or OpenRouter key on the broker. Memory capture with
    **claude-mem is optional**.
@@ -136,7 +139,7 @@ brokered API routes. [Secure setup](docs/secure-setup.md)
    valetkey-agent-setup
    ```
 
-   On the **approver machine** (a trusted workstation without agents, where you enter keys):
+   On the **approver machine** (the computer you work from, with no agents running on it, where you enter keys):
 
    ```sh
    brew install valetkey-approver
@@ -249,7 +252,7 @@ Pi (arm64) is also not a tested path yet.
 | **broker** | Debian 12+ or Ubuntu 24.04+ with systemd 250+ and Python 3.11+. The installer adds the Bitwarden CLI, [fnox](https://fnox.jdx.dev), `jq`, `git`, `gpg` and `qrencode`. |
 | **bellhop** | Debian 12+ or Ubuntu 24.04+ with systemd and Python 3.11+, plus the MCPs/tools you want it to run. |
 | **agent machine** | macOS or Linux with Python 3.9+ and your agent, such as Claude Code or Codex. On macOS, [Homebrew](https://brew.sh) to install ValetKey. |
-| **approver machine** | A phone or workstation no agent runs on, with a browser and an authenticator app (TOTP) for approving routes. For the terminal prompt instead of the browser: macOS or Linux with Python 3.9+. |
+| **approver machine** | Recommended: your phone, the computer you work from, or both. You may direct agents from it (for example in T3 Code connected to the agent machines), but no agent runs on it. Needs a browser and an authenticator app (TOTP) for approving routes. For the terminal prompt instead of the browser: macOS or Linux with Python 3.9+. |
 | **trusted server** (optional) | Linux with Python 3.9+ and [fnox](https://fnox.jdx.dev), for an application that must hold a key itself. No agent runs on it. |
 
 Every machine/server needs to be on [Tailscale](https://tailscale.com), on one tailnet with MagicDNS and
