@@ -107,7 +107,7 @@ The pages you use on your approver machine, shown on a phone. The service in the
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/phone-flow-dark.gif">
-    <img src="docs/images/phone-flow-light.gif" width="320" alt="A phone walks through four steps in a loop. One: on the entry page, the request trackboard-api-key, asked by the machine devbox, gets its value pasted in and Store secret is pressed. Two: the Key stored page says the key is in the vault and that no route uses it yet. Three: the route approval page shows the machine devbox, the key local/trackboard-api-key and the address the call goes to, then the route, method, path and a limit to read-only tools; access is set to last 7 days and a six-digit authenticator code is typed. Four: the page says the route is active for 7 days.">
+    <img src="docs/images/phone-flow-light.gif" width="320" alt="A phone walks through four steps in a loop. One: on the entry page, the request trackboard-api-key, asked by the machine devbox, gets its value pasted in and Store secret is pressed. Two: the Key stored page says the key is in the vault and that no route uses it yet. Three: the route approval page shows the machine devbox, the key local/trackboard-api-key and the address the call goes to, then the route, method, path and a limit to read-only tools; access is set to last 7 days and a six-digit authenticator code is typed. Four: a tick is drawn and the page says access is approved, for 7 days.">
   </picture>
 </p>
 

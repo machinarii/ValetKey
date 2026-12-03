@@ -5,7 +5,7 @@
 The pages come from the real page code: the entry page, the page shown after a key is stored, the
 route approval page (served by an entry service started the way its tests start it, with a stand-in
 approval worker) and the page after approval. No vault, no network, no real name. Development only."""
-import datetime, sys, tempfile, time
+import datetime, re, sys, tempfile, time
 from pathlib import Path
 from unittest import mock
 sys.path.insert(0, ".")
@@ -41,7 +41,12 @@ spec = {"name": "trackboard", "org": "local", "item": "trackboard-api-key", "ups
         "methods": ["POST"], "paths": ["/mcp"], "tools": "read-only"}
 t.srv.ctx["approval_rpc"] = mock.Mock(return_value=(200, {"node": "devbox", "spec": spec, "state": "pending", "expires": t.now + 840}))
 path = "/approve/" + "b" * 40
-(out / "3-approve.html").write_bytes(t.req(path, peer=T.OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, T.OWNER_IP)})[2])
+review = t.req(path, peer=T.OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, T.OWNER_IP)})[2]
+(out / "3-approve.html").write_bytes(review)
+form = {"token": re.search(rb'name="token" value="([0-9a-f]+)"', review)[1].decode(), "code": "482915", "lasts": "604800"}
+t.srv.ctx["approval_rpc"].return_value = (200, "Access approved\n`devbox` can use the route `trackboard` for 7 days.\n"
+                                          "The key stays on the broker.")
+(out / "4-active.html").write_bytes(t.req(path, "POST", peer=T.OWNER_IP, form=form,
+                                          headers={rpc.HEADER: rpc.proof(key, "POST", path, T.OWNER_IP)})[2])
 t.doCleanups()
-(out / "4-active.html").write_text(page("Approve API access", '<p class="result">Route active for 7 days</p>'))
 print("wrote", sorted(p.name for p in out.glob("*.html")))

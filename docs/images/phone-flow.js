@@ -71,7 +71,12 @@ const fs = require('fs');
   await busy();
 
   await caption(4, 'The agent can use the key, never see it');
-  await go('4-active.html'); await shot(3600);
+  await go('4-active.html');
+  // the seal's drawing, frame by frame: the animations are held and moved by hand, so the frames do not depend on timing
+  for (const ms of [0, 110, 220, 330, 440, 550, 660, 2000]) {
+    await view.evaluate(t => document.getAnimations().forEach(a => { a.pause(); a.currentTime = t; }), ms);
+    await shot(ms < 2000 ? 110 : 3600);
+  }
   fs.writeFileSync(`${out}/frames.txt`, list.join('\n') + '\n' + list[list.length - 1].split('\n')[0] + '\n');
   console.log(n, 'frames');
   await browser.close();

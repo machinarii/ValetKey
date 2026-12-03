@@ -68,7 +68,7 @@ class ApprovalTests(unittest.TestCase):
         with self.assertRaises(Refused):
             self.store.approve("laptop", rid, totp(seed, self.now // 30))
         self.now += 30
-        self.assertEqual(self.store.approve("laptop", rid, totp(seed, self.now // 30)), "Route active")
+        self.assertEqual(self.store.approve("laptop", rid, totp(seed, self.now // 30)).split("\n")[0], "Access approved")
         self.assertEqual(self.store.review("laptop", rid)["state"], "active")
         self.store.approve("laptop", rid, "000000")
         self.install.assert_called_once()
@@ -96,7 +96,7 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual((shown["join"], shown["nodes"], shown["auth"], shown["upstream"]),
                          ("motion", ["devbox"], "Basic {}", "https://motion.example.com"))
         self.now += 30
-        self.assertEqual(self.store.approve("laptop", rid, totp(seed, self.now // 30)), "Route active")
+        self.assertEqual(self.store.approve("laptop", rid, totp(seed, self.now // 30)).split("\n")[0], "Access approved")
         self.assertTrue((self.root / "approved-routes.d" / "motion+kls5.json").exists())
         self.assertEqual(self.install.call_args[0][0], "local")
         joined = load_routes(self.routes).api["motion"]
@@ -120,7 +120,7 @@ class ApprovalTests(unittest.TestCase):
                 self.store.approve("laptop", rid, totp(seed, self.now // 30), bad)
             self.assertEqual(exc.exception.status, 400)
         self.assertEqual(self.store.approve("laptop", rid, totp(seed, self.now // 30), 3600),
-                         "Route active for 1 hour")
+                         "Access approved\n`devbox` can use the route `reports` for 1 hour.\nThe key stays on the broker.")
         self.assertEqual([f.name for f in grants.iterdir()], ["reports.grant"])  # an older version never reads it
         end = self.now + 3600
         route = load_routes(self.routes, self.now).api["reports"]
@@ -133,7 +133,7 @@ class ApprovalTests(unittest.TestCase):
         again = self.store.propose("devbox", SPEC)  # the ended grant is removed
         self.assertEqual(list(grants.iterdir()), [])
         self.now += 30
-        self.assertEqual(self.store.approve("laptop", again, totp(seed, self.now // 30)), "Route active")
+        self.assertEqual(self.store.approve("laptop", again, totp(seed, self.now // 30)).split("\n")[0], "Access approved")
         self.assertEqual(load_routes(self.routes, self.now + 10 ** 9).api["reports"].until, {})
 
     def test_a_join_limited_in_time_ends_for_that_machine_only(self):
@@ -241,7 +241,7 @@ class ApprovalTests(unittest.TestCase):
         with self.assertRaises(Refused):
             self.store.approve("laptop", rid, "000000", 3600)
         self.now += 30
-        self.assertEqual(self.store.approve("laptop", rid, totp(seed, self.now // 30), 3600), "Command allowed for 1 hour")
+        self.assertEqual(self.store.approve("laptop", rid, totp(seed, self.now // 30), 3600), "Command allowed\n`devbox` can run `vercel firewall overview` on the bellhop for 1 hour.")
         self.install.assert_not_called()  # no route changes and nothing is installed
         self.assertEqual(list((self.root / "approved-routes.d").iterdir()), [])
         grant = dict(id=rid, tool="vercel", words=["firewall", "overview"], asker="devbox", until=self.now + 3600)
@@ -269,7 +269,7 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual(self.store.bellhop_grants("bellhop"), [])
         rid = self.store.propose("bellhop", ask)
         self.now += 30
-        self.assertEqual(self.store.approve("laptop", rid, totp(seed, self.now // 30)), "Command allowed")
+        self.assertEqual(self.store.approve("laptop", rid, totp(seed, self.now // 30)).split(" on the bellhop ")[1], "until you remove it.")
         self.now += 10 ** 8
         self.assertEqual(self.store.bellhop_grants("bellhop")[0]["until"], 0)
         self.routes.write_text('[security]\nagent_nodes=[]\nbellhop_nodes=["bellhop"]\n')
@@ -307,7 +307,7 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual(self.store.review("laptop", rid)["spec"], ask)
         self.assertEqual(self.store.bellhop_updates("bellhop"), [])
         self.assertEqual(self.store.approve("laptop", rid, totp(seed, self.now // 30)),
-                         "Update approved. The bellhop installs it within the hour.")
+                         "Update approved\nThe bellhop installs it within the hour. Nothing more to do.")
         self.install.assert_not_called()
         update = dict(id=rid, tool="vercel", source="npm:vercel", version="66.6.0")
         self.assertEqual((self.store.bellhop_updates("bellhop"), self.store.pending("laptop")), ([update], []))
@@ -354,7 +354,7 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual(self.store.pending("laptop"), [dict(id=rid, node="-", spec={
             "mcp": "buffer", "first": True, "total": 2, "added": 2, "removed": 0, "can_change": 1})])
         self.now += 86400  # it waits on the entry page: nobody hands this link over
-        self.assertIn("Tool list approved", self.store.approve("laptop", rid, totp(seed, self.now // 30)))
+        self.assertIn("Tools approved\n", self.store.approve("laptop", rid, totp(seed, self.now // 30)))
         self.install.assert_not_called()  # the read service reads the list when asked: nothing restarts
         self.assertEqual(self.store.tool_pin("buffer"), tools)
         self.assertEqual([f.name for f in (self.root / "approved-routes.d").iterdir()], ["buffer.tools"])
@@ -398,7 +398,7 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual(refused.exception.status, 403)
         owner = Mock(identity=Mock(return_value=("laptop", False)))
         self.assertEqual(approval_worker.dispatch(self.store, owner, dict(op="reject", peer="127.0.0.1", id=rid), False),
-                         "Request rejected")  # no code: a no opens nothing
+                         "Request rejected\nNothing was opened. The same request is refused until this link would have expired.")  # no code: a no opens nothing
         self.assertEqual((self.store.review("laptop", rid)["state"], self.store.pending("laptop")), ("rejected", []))
         self.install.assert_not_called()
         self.assertEqual(list((self.root / "approved-routes.d").glob("*")), [])

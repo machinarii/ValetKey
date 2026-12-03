@@ -227,9 +227,12 @@ class BrokerEntryTest(unittest.TestCase):
         ctx["approval_rpc"].return_value = (200, "synthetic-uri")
         token = re.search(rb'name="token" value="([0-9a-f]+)"', body)[1].decode()
         self.assertEqual(signed(OWNER_IP, "POST", form={"code": "123456"})[0], 403)
-        ctx["approval_rpc"].return_value = (200, "Authenticator paired")
+        ctx["approval_rpc"].return_value = (200, "Authenticator paired\nThis device can now approve requests.")
         result = signed(OWNER_IP, "POST", form={"code": "123456", "token": token})
-        self.assertIn(b"Authenticator paired", result[2])
+        # The whole page is the answer: the result is the heading, under a drawn tick, with one way on.
+        self.assertIn(b'<main class="seal">\n<h1>Authenticator paired</h1>', result[2])
+        self.assertIn(b'<svg class="mark" viewBox', result[2])
+        self.assertIn(b'<p>This device can now approve requests.</p><a class="button" href="/entry/">Done</a>', result[2])
         ctx["approval_rpc"].assert_called_with(dict(peer=OWNER_IP, op="pair-confirm", id=rid, code="123456"))
         self.assertNotIn(rid, self.audit.getvalue())
         self.assertNotIn("123456", self.audit.getvalue())
@@ -295,10 +298,12 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertNotIn("Broker adds the key", page)
         # Reject is the same form with the button's own name: no code goes to the worker.
         token = re.search(r'name="token" value="([0-9a-f]+)"', page)[1]
-        ctx["approval_rpc"].return_value = (200, "Request rejected")
+        ctx["approval_rpc"].return_value = (200, "Request rejected\nNothing was opened by `<b>`.")
         result = self.req(path, "POST", peer=OWNER_IP, form={"reject": "1", "token": token, "code": "", "lasts": "0"},
                           headers={rpc.HEADER: rpc.proof(key, "POST", path, OWNER_IP)})
-        self.assertIn(b"Request rejected", result[2])
+        self.assertIn(b"<h1>Request rejected</h1>", result[2])
+        self.assertIn(b'<svg class="mark no" viewBox', result[2])  # a no gets no tick
+        self.assertIn(b'<p>Nothing was opened by <b class="id">&lt;b&gt;</b>.</p>', result[2])  # names are escaped
         ctx["approval_rpc"].assert_called_with(dict(peer=OWNER_IP, op="reject", id="c" * 40))
         ctx["approval_rpc"].return_value = (200, {"node": "bellhop", "spec": spec, "state": "rejected"})
         page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
@@ -439,7 +444,9 @@ class BrokerEntryTest(unittest.TestCase):
             self.assertEqual(call(path, OWNER_IP, "POST", form=dict(form, lasts=bad))[0], 400, bad)
         response = call(path, OWNER_IP, "POST", form=dict(form, lasts="3600"))
         self.assertEqual(response[0], 200)
-        self.assertIn(b"Route active for 1 hour", response[2])
+        self.assertIn(b'<h1>Access approved</h1>', response[2])
+        self.assertIn(b'<p><b class="id">devbox</b> can use the route <b class="id">reports</b> for 1 hour.</p>', response[2])
+        self.assertIn(b'<p class="hint">The key stays on the broker.</p>', response[2])
         route = load_routes(routes, self.now).api["reports"]
         self.assertEqual((route.upstream, route.until), (SPEC["upstream"], {"*": int(self.now) + 3600}))
         install.assert_called_once()

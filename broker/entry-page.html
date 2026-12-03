@@ -9,10 +9,10 @@
   /* --gap: the one space between cards, down the page and side by side. */
   :root { color-scheme: light dark; --gap: 16px; --field: #fff; --fg: #1d1d1f; --bg: #f5f5f7; --card: #fff; --muted: #6e6e73;
           --line: #d2d2d7; --accent: #fbc94a; --warn: #9a5b00; --ok: #1a7f37;
-          --warn-bg: #fdf3e1; --bad: #b42318; --logo-key: #c98a00; --key-bg: #fff5cf; --focus: #1d1d1f; }
+          --warn-bg: #fdf3e1; --ok-bg: #e6f4ea; --bad: #b42318; --logo-key: #c98a00; --key-bg: #fff5cf; --focus: #1d1d1f; }
   @media (prefers-color-scheme: dark) {
     :root { --fg: #f5f5f7; --bg: #1c1c1e; --card: #2c2c2e; --muted: #a1a1a6; --line: #48484a;
-            --warn: #f0b04a; --ok: #4ac26b; --warn-bg: #3a2e1a; --bad: #ff8a80; --logo-key: #fbc94a; --key-bg: #3b3212; --focus: #fbc94a; --field: #ebebf0; }
+            --warn: #f0b04a; --ok: #4ac26b; --warn-bg: #3a2e1a; --ok-bg: #1d3324; --bad: #ff8a80; --logo-key: #fbc94a; --key-bg: #3b3212; --focus: #fbc94a; --field: #ebebf0; }
   }
   body { margin: 0; background: var(--bg); color: var(--fg);
          font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
@@ -56,6 +56,28 @@
           margin: 8px 0; font-size: 0.875rem; }
   .result { background: var(--card); border-left: 4px solid var(--ok); border-radius: 8px;
             padding: 10px 14px; font-weight: 600; word-break: break-word; }
+  /* After an approval, a rejection or a pairing the whole page is the answer: a drawn mark, the
+     result as the heading, one sentence and one button, centred in the window (51px: the top bar). */
+  main.seal { display: flex; flex-direction: column; align-items: center; justify-content: center;
+              box-sizing: border-box; min-height: calc(100vh - 51px); min-height: calc(100svh - 51px);
+              padding-bottom: 12vh; text-align: center; }
+  main.seal h1 { margin: 16px 0 8px; }
+  main.seal p { max-width: 22rem; margin: 0; text-wrap: balance; }
+  main.seal a.button { align-self: stretch; margin-top: 28px; }
+  main.seal .hint { margin-top: 12px; }
+  @media (min-width: 600px) { main.seal a.button { align-self: center; } }
+  .mark { order: -1; width: 84px; height: 84px; fill: none; stroke: var(--ok); stroke-width: 1.4;
+          stroke-linecap: round; stroke-linejoin: round; }
+  .mark circle { fill: var(--ok-bg); }
+  .mark.no { stroke: var(--muted); }
+  .mark.no circle { fill: none; }
+  /* The seal is struck once: the ring closes from the top, then the tick is drawn. The words do not wait. */
+  .mark circle { stroke-dasharray: 63; transform-box: fill-box; transform-origin: center; transform: rotate(-90deg);
+                 animation: ring 0.55s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+  .mark path { stroke-dasharray: 20; animation: stroke 0.4s cubic-bezier(0.16, 1, 0.3, 1) 0.35s backwards; }
+  @keyframes ring { from { stroke-dashoffset: 63; fill-opacity: 0; } }
+  @keyframes stroke { from { stroke-dashoffset: 20; } }
+  @media (prefers-reduced-motion: reduce) { .mark circle, .mark path { animation: none; } }
   /* A refusal: red, with its code first ("Error 403: …"). */
   .result.bad { border-left-color: var(--bad); color: var(--bad); }
   label { display: block; margin: 10px 0 4px; }
@@ -183,6 +205,11 @@
   .flow .to { position: relative; width: 2px; height: 18px; margin: 0 0 4px 24px; background: var(--muted); }
   .flow .to::after { content: ""; position: absolute; left: -4px; bottom: -1px; border: 5px solid transparent;
                      border-bottom: 0; border-top-color: var(--muted); }
+  /* The arrows brighten one after the other, in the direction the call would travel. */
+  .flow .to { animation: travel 2.4s ease-in-out infinite; }
+  .flow .to ~ .to { animation-delay: 0.6s; }
+  @keyframes travel { 0%, 100% { opacity: 0.35; } 40% { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .flow .to { animation: none; } }
   /* Approval and pairing. The form is a card at every width: its labels look like the table's, a
      line parts how long access lasts from the code that confirms it, the controls fill the card
      and the time left sits under the button. From 600px the card keeps a short width. From 900px

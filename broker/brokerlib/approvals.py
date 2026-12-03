@@ -34,6 +34,10 @@ MAX_PINNED, PINNED_TOOL = 300, re.compile(r"[A-Za-z0-9_.:/-]{1,64}")
 BROKER = "-"  # the proposer of a tool list: the broker's own daily check, not a machine
 
 
+def how_long(lasts):
+    return f"for {LASTS[lasts]}" if lasts else "until you remove it"
+
+
 def tool_diff(old, new):
     """What changed between the approved tool list and the one the server gives now."""
     old = old or {}
@@ -134,7 +138,7 @@ class Approvals:
             return f"otpauth://totp/{label}?secret={secret}&issuer=ValetKey&algorithm=SHA1&digits=6&period=30"
         self.authenticate(who, seed, code)
         self.db.execute("UPDATE owner SET active=ticket, ticket=NULL WHERE name=?", (who,))
-        return "Authenticator paired"
+        return "Authenticator paired\nThis device can now approve requests with its six-digit code."
 
     def granted(self, stem):
         return any((self.grants / (stem + suffix)).exists() for suffix in GRANT_SUFFIXES)
@@ -375,15 +379,17 @@ class Approvals:
         if self.review(who, rid)["state"] != "pending":
             raise Refused(409, "proposal can no longer be rejected")
         self.db.execute("UPDATE proposal SET state='rejected' WHERE id=? AND state='pending'", (rid,))
-        return "Request rejected"
+        return "Request rejected\nNothing was opened. The same request is refused until this link would have expired."
 
+    # What the page shows after a yes or a no: the result, a sentence under it, and for a route a
+    # last line. Names between backticks are set as names on the page.
     def approve(self, who, rid, code, lasts=0):
         if type(lasts) is not int or lasts not in LASTS:
             raise Refused(400, "choose how long the access lasts from the list")
         self.sweep()
         proposal = self.review(who, rid)
         if proposal["state"] == "active":
-            return "Route already active"
+            return "Already approved\nNothing changed. This access was already active."
         if proposal["state"] != "pending":
             raise Refused(409, "proposal can no longer be approved")
         spec, node = proposal["spec"], proposal["node"]
@@ -404,7 +410,8 @@ class Approvals:
             os.replace(f.name, path)
             self.sync_grants()
             self.db.execute("UPDATE proposal SET state='active', approver=? WHERE id=?", (who, rid))
-            return "Tool list approved. A tool this server adds later is refused until you approve it."
+            return ("Tools approved\nThe agent can use the tools you checked. A tool this server adds later is "
+                    "refused until you approve it.")
         if "bellhop" in spec:
             # Nothing is installed and no route changes: the answer is kept, and the bellhop fetches it.
             update = spec["bellhop"] == "update"  # an update is for the bellhop itself: no asking machine
@@ -417,12 +424,13 @@ class Approvals:
                 self.db.execute("INSERT INTO bellhop_update VALUES(?,?,?,?,?,?,?)", (
                     rid, node, spec["tool"], spec["source"], spec["to"], int(self.clock()) + UPDATE_WAITS, who))
                 self.db.execute("UPDATE proposal SET state='active', approver=? WHERE id=?", (who, rid))
-                return "Update approved. The bellhop installs it within the hour."
+                return "Update approved\nThe bellhop installs it within the hour. Nothing more to do."
             self.db.execute("INSERT INTO bellhop_grant VALUES(?,?,?,?,?,?,?)", (
                 rid, node, spec["tool"], json.dumps(spec["words"]), spec["asker"],
                 int(self.clock()) + lasts if lasts else 0, who))
             self.db.execute("UPDATE proposal SET state='active', approver=? WHERE id=?", (who, rid))
-            return "Command allowed" + (f" for {LASTS[lasts]}" if lasts else "")
+            return (f"Command allowed\n`{spec['asker']}` can run `{' '.join([spec['tool'], *spec['words']])}` "
+                    f"on the bellhop {how_long(lasts)}.")
         path, data = self.grant_file(rid, node, spec, int(self.clock()) + lasts if lasts else None)
         taken = self.granted(self.stem(node, spec))
         if "join" in spec:
@@ -458,4 +466,5 @@ class Approvals:
             self.restore(rid, node, spec)
             raise
         self.db.execute("UPDATE proposal SET state='active' WHERE id=?", (rid,))
-        return "Route active" + (f" for {LASTS[lasts]}" if lasts else "")
+        return (f"Access approved\n`{node}` can use the route `{route.name}` {how_long(lasts)}.\n"
+                "The key stays on the broker.")

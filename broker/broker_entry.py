@@ -561,7 +561,7 @@ class Handler(BrokerHandler):
     def approval_page(self, who, kind, rid):
         ctx = self.server.ctx
         token = hmac.digest(ctx["page_token"].encode(), f"{who}/{kind}/{rid}".encode(), "sha256").hex()
-        pairing, command = kind == "pair", False
+        pairing, command, main = kind == "pair", False, "<main>"
         title = "Pair your authenticator" if pairing else "Approve API access"
         if self.command == "POST":
             form = self.body(who, "approval", "application/x-www-form-urlencoded", 1024)
@@ -576,7 +576,15 @@ class Handler(BrokerHandler):
                                    **({} if pairing else {"lasts": int(lasts) if lasts.isdecimal() and len(lasts) < 9 else -1}))
             if result is None:
                 return
-            card = f'<p class="result">{html.escape(result)}</p>'
+            # The whole page is the answer: a drawn mark, the result as the heading, one sentence, one button.
+            title, line, hint = (html.escape(str(result)).split("\n") + ["", ""])[:3]
+            no = form.get("reject") and not pairing
+            names = re.sub(r"`([^`]+)`", r'<b class="id">\1</b>', line)
+            main = '<main class="seal">'
+            card = (f'<svg class="mark{" no" if no else ""}" viewBox="0 0 24 24" aria-hidden="true">'
+                    f'<circle cx="12" cy="12" r="10"/><path d="{"M8.5 8.5l7 7m0-7l-7 7" if no else "M7.5 12.5l3 3 6-7"}"/>'
+                    f'</svg><p>{names}</p><a class="button" href="{html.escape(ctx["prefix"])}/">Done</a>'
+                    + (f'<p class="hint">{hint}</p>' if hint else ""))
         elif self.command == "GET":
             data = self.approval_call(who, op="pair-view" if pairing else "review", id=rid)
             if data is None:
@@ -751,7 +759,8 @@ class Handler(BrokerHandler):
                             'formnovalidate>Reject</button>') + '</form></div>')
         else:
             return self.deny(who, "approval", 405, "GET or POST required")
-        page = ctx["template"].replace("Credential entry", title).replace("{{result}}", "").replace("{{pending}}", card)
+        page = ctx["template"].replace("Credential entry", title).replace("<main>", main).replace(
+            "{{result}}", "").replace("{{pending}}", card)
         self.send_bytes(200, page.encode(), "text/html; charset=utf-8")
         self.audit(who, kind, 200)
 
