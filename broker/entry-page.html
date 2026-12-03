@@ -6,7 +6,8 @@
 <meta name="referrer" content="no-referrer">
 <title>Credential entry</title>
 <style>
-  :root { color-scheme: light dark; --fg: #1d1d1f; --bg: #f5f5f7; --card: #fff; --muted: #6e6e73;
+  /* --gap: the one space between cards, down the page and side by side. */
+  :root { color-scheme: light dark; --gap: 16px; --fg: #1d1d1f; --bg: #f5f5f7; --card: #fff; --muted: #6e6e73;
           --line: #d2d2d7; --accent: #fbc94a; --warn: #9a5b00; --ok: #1a7f37;
           --warn-bg: #fdf3e1; --ok-bg: #e6f4ea; --bad: #b42318; --bad-bg: #fdecea; --logo-key: #c98a00; }
   @media (prefers-color-scheme: dark) {
@@ -37,7 +38,7 @@
   h2 { font-size: 1.25rem; margin: 1.75rem 0 0.5rem; }
   ul { list-style: none; padding: 0; margin: 0; }
   li { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
-       padding: 16px; margin: 0 0 12px; }
+       padding: 16px; margin: 0 0 var(--gap); }
   .intro { color: var(--muted); margin: -0.5rem 0 0; }
   .head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
   .name { font-weight: 600; font-size: 1.05rem; font-family: ui-monospace, Menlo, monospace;
@@ -99,9 +100,9 @@
   .id, code { font-family: ui-monospace, Menlo, monospace; overflow-wrap: anywhere; }
   .id { font-weight: 600; }
   .check { color: var(--warn); background: var(--warn-bg); border-radius: 8px; padding: 10px 14px;
-           margin: 0 0 16px; }
+           margin: 0 0 var(--gap); }
   .spec { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
-          padding: 0 16px; margin: 0 0 20px; }
+          padding: 0 16px; margin: 0 0 var(--gap); }
   .spec div { padding: 12px 0; border-top: 1px solid var(--line); }
   .spec div:first-child { border-top: 0; }
   .spec dt { color: var(--muted); font-size: 0.875rem; }
@@ -168,7 +169,7 @@
   }
   /* Route approval opens with a small diagram: the machine that calls, the key the broker adds,
      and where the call goes. Boxes stack, and sit in a row on the wide two-column page. */
-  .flow { display: flex; flex-direction: column; margin: 0 0 16px; padding: 16px; background: var(--card);
+  .flow { display: flex; flex-direction: column; margin: 0 0 var(--gap); padding: 16px; background: var(--card);
           border: 1px solid var(--line); border-radius: 12px; }
   .flow > div { min-width: 0; padding: 8px 14px; background: var(--bg); border: 1px solid var(--line);
                 border-radius: 10px; }
@@ -195,8 +196,8 @@
     @media (min-width: 900px) {
       main:has(> .approve), body:has(.approve) .top div { max-width: 60rem; }
       .approve { display: grid; grid-template-columns: minmax(0, 1fr) 23rem;
-                 grid-template-areas: "lead lead" "what form"; column-gap: 32px; align-items: start; }
-      .approve > :first-child { grid-area: lead; margin: 0 0 20px; }
+                 grid-template-areas: "lead lead" "what form"; gap: var(--gap); align-items: start; }
+      .approve > :first-child { grid-area: lead; margin: 0; }
       .approve > p:first-child { font-size: 1.25rem; max-width: 46rem; }
       .approve > .spec, .approve > img { grid-area: what; margin: 0; }
       .approve > form { grid-area: form; position: sticky; top: 64px; max-width: none; }
