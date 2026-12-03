@@ -188,8 +188,8 @@ class Entry:
         err = validate(name, org, project, field)
         if err:
             return 400, err
-        if encode not in ("", "basic") or (encode and field != "password"):
-            return 400, "encode must be basic, for a single-line key"
+        if encode not in ("", "basic", "basic-pair") or (encode and field != "password"):
+            return 400, "encode must be basic or basic-pair, for a single-line key"
         if sign_in:
             err = "a sign-in stores a single token, as it is" if (encode or field != "password") else \
                 self.oauth.resource_problem(sign_in)
@@ -327,6 +327,10 @@ class Entry:
                 return err or cerr
             if req.encode == "basic":  # HTTP Basic with the key as user name and no password
                 value = base64.b64encode((value + ":").encode()).decode()
+            elif req.encode == "basic-pair":  # HTTP Basic with a user name and a password
+                if not value.partition(":")[0] or ":" not in value:
+                    return "enter the user name, a colon and the password, as in name:password"
+                value = base64.b64encode(value.encode()).decode()
             backup = f"{req.name}-backup-{time.strftime('%Y%m%d', time.localtime(self.clock()))}"
             session = None
             try:
@@ -1231,7 +1235,9 @@ def render_lists(ctx, result="", rid=""):
         where = ((f"Asked by {r.requester}" if r.requester else "Requested") + f" for the {r.org} org"
                  + (f", project {r.project}" if r.project else "") + "."
                  + (" Multi-line value." if r.field == "notes" else "")
-                 + (" Paste the key as it is; it is stored for Basic auth." if r.encode == "basic" else ""))
+                 + (" Paste the key as it is; it is stored for Basic auth." if r.encode == "basic" else
+                    " Enter the user name, a colon and the password (name:password); it is stored for Basic auth."
+                    if r.encode == "basic-pair" else ""))
         flags = ""
         twin = next((o.name for o in pending if o.id != r.id and o.org == r.org
                      and (o.name == r.name or one_segment_apart(o.name, r.name))), None)

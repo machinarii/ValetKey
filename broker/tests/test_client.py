@@ -335,6 +335,8 @@ class BrokerTests(ClientCase):
                       "--auth", "basic")
         posts = [x[2] for x in self.srv.log if x[0] == "POST"]
         self.assertEqual((posts[0]["encode"], posts[1]["auth"]), ("basic", "basic"))
+        self.run_tool("broker", "request", "tickets-api-basic", "--org", "local", "--purpose", "p", "--encode", "basic-pair")
+        self.assertEqual([x[2] for x in self.srv.log if x[0] == "POST"][-1]["encode"], "basic-pair")
 
     def test_a_route_request_can_name_a_header_a_query_parameter_and_more_keys(self):
         args = ("broker", "request-route", "voice", "--org", "local", "--item", "voice-api-key", "--upstream",

@@ -708,6 +708,21 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertEqual(self.submit(r["id"], "k-123456\n")[0], 200)
         self.assertEqual(self.items_named("motion-api-basic")[0]["login"]["password"],
                          base64.b64encode(b"k-123456:").decode())
+        # A user name and a password: entered as name:password, stored as one Basic credential.
+        status, _, body = self.req("/v1/requests", "POST", {"name": "tickets-api-basic", "org": "local",
+                                                             "project": None, "purpose": "p", "replace": False,
+                                                             "encode": "basic-pair"})
+        r = json.loads(body)
+        self.assertEqual((status, r["encode"]), (201, "basic-pair"))
+        self.assertIn("name:password", self.req("/", peer=OWNER_IP)[2].decode())
+        for bad in ("only-a-password\n", ":no-name\n"):
+            status, _, body = self.submit(r["id"], bad)
+            self.assertNotEqual(status, 200)
+            self.assertIn(b"name:password", body)
+        self.assertEqual(self.items_named("tickets-api-basic"), [])
+        self.assertEqual(self.submit(r["id"], "me@example.com:tok:en-123\n")[0], 200)  # the password may hold a colon
+        self.assertEqual(self.items_named("tickets-api-basic")[0]["login"]["password"],
+                         base64.b64encode(b"me@example.com:tok:en-123").decode())
 
     def test_local_notes_item(self):
         self.start()

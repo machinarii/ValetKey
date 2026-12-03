@@ -33,7 +33,9 @@ class EntryRequest:
     requester: str = ""  # machine that asked; empty in older state files
     access: dict = field(default_factory=dict)  # what the stored key opens; see access_check
     oauth: str = ""  # address of a service the owner signs in to, instead of pasting a key
-    encode: str = ""  # "basic": the owner pastes the key, the vault gets base64("<key>:") for Basic auth
+    # "basic": the owner pastes the key, the vault gets base64("<key>:") for Basic auth.
+    # "basic-pair": the owner enters name:password, the vault gets base64 of that.
+    encode: str = ""
 
 
 def new_id():

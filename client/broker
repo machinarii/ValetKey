@@ -529,8 +529,9 @@ def add_client_commands(sub):
     r.add_argument("--purpose", required=True, help="which service uses it and for what; never the key itself")
     r.add_argument("--notes", action="store_true", help="the value has several lines (a certificate, a JSON key file)")
     r.add_argument("--replace", action="store_true", help="replace a value that is already stored, when the owner agreed to")
-    r.add_argument("--encode", choices=["basic"], help="the service uses HTTP Basic: the owner pastes the key "
-                   "and the vault stores base64 of the key and a colon")
+    r.add_argument("--encode", choices=["basic", "basic-pair"], help="the service uses HTTP Basic. basic: the "
+                   "owner pastes the key and the vault stores base64 of the key and a colon. basic-pair: the "
+                   "service wants a user name and a password; the owner enters name:password")
     r.add_argument("--oauth", metavar="ADDRESS", help="the service has no key to paste: the owner signs in "
                    "at this https address (an MCP server with OAuth) and the broker keeps and renews the token")
     r.set_defaults(fn=cmd_request)

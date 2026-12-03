@@ -13,6 +13,21 @@ The ordinary route. `--auth bearer` is the default and sends `Authorization: Bea
 `--auth basic` sends a stored Basic credential. In `routes.toml` the `auth` line holds any form
 with one `{}`, for example `"token {}"` or `"Bot {}"`.
 
+## A user name and a password (HTTP Basic)
+
+Some services take the key as the user name of HTTP Basic, with no password: ask for the item
+with `--encode basic` and the owner pastes the bare key. Others want a user name and a password,
+for example an account's email address and an API token: ask with `--encode basic-pair`.
+
+```sh
+valetkey-broker request tickets-api-basic --org local --purpose "ticket API" --encode basic-pair
+valetkey-broker request-route tickets --org local --item tickets-api-basic --auth basic \
+  --upstream https://tickets.example.com --method GET --path /rest/api
+```
+
+The owner enters `name:password` in the one field (the password may itself hold a colon). The
+vault stores the pair already encoded, and the route sends it as `Authorization: Basic …`.
+
 ## A fixed key in a header of its own
 
 Many services name their own header: `xi-api-key`, `X-API-Key`, `x-goog-api-key`, `api-key`.
