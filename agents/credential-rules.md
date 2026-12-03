@@ -115,6 +115,8 @@ For a broker-managed credential, follow these steps.
    For a new fixed bearer API route, run `valetkey-broker request-route --help` and submit the provider's
    origin, required methods and narrow path prefixes from the consuming agent. Give the owner
    the approval link. Only the owner scans pairing QR codes and enters authenticator codes.
+   If the broker answers "the owner rejected this request", stop and tell the user. Do not file
+   it again under another name or with other paths.
 7. If upstream authentication fails, report the item name and failure status. An owner can
    authorize replacement with `--replace`. Agents must never fetch backups or change a route
    to a backup themselves. Backup use belongs to a trusted server/operator, with verification.

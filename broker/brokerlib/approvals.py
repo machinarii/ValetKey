@@ -171,8 +171,10 @@ class Approvals:
         self.db.execute("DELETE FROM proposal WHERE expires<=? AND state NOT IN ('installing','recovery')",
                         (now,))
         encoded = json.dumps(spec, sort_keys=True)
-        row = self.db.execute("SELECT id FROM proposal WHERE node=? AND spec=? AND state='pending'",
-                              (who, encoded)).fetchone()
+        row = self.db.execute("SELECT id, state FROM proposal WHERE node=? AND spec=? AND state IN "
+                              "('pending','rejected')", (who, encoded)).fetchone()
+        if row and row["state"] == "rejected":  # held until the rejected request would have run out
+            raise Refused(403, "the owner rejected this request")
         if row:
             return row["id"]
         if self.db.execute("SELECT count(*) FROM proposal WHERE node=?", (who,)).fetchone()[0] >= 20:
@@ -363,6 +365,14 @@ class Approvals:
         if not owner or not owner["active"]:
             raise Refused(403, "pair this approver device from the broker console first")
         return owner["active"]
+
+    def reject(self, who, rid):
+        """The owner says no. It takes no code, since a no opens nothing. The same request from the
+        same machine is refused until this one would have run out, so it is not simply asked again."""
+        if self.review(who, rid)["state"] != "pending":
+            raise Refused(409, "proposal can no longer be rejected")
+        self.db.execute("UPDATE proposal SET state='rejected' WHERE id=? AND state='pending'", (rid,))
+        return "Request rejected"
 
     def approve(self, who, rid, code, lasts=0):
         if type(lasts) is not int or lasts not in LASTS:

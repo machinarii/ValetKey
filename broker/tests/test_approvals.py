@@ -367,6 +367,29 @@ class ApprovalTests(unittest.TestCase):
             self.store.approve("laptop", rid4, totp(seed, self.now // 30))
         self.assertEqual((refused.exception.status, self.store.tool_pin("buffer")), (409, newer))
 
+    def test_the_owner_can_reject_a_request_and_it_is_not_asked_again(self):
+        seed = self.enroll()
+        rid = self.store.propose("devbox", SPEC)
+        with self.assertRaises(Refused) as refused:  # only an approver device decides
+            self.store.reject("devbox", rid)
+        self.assertEqual(refused.exception.status, 403)
+        owner = Mock(identity=Mock(return_value=("laptop", False)))
+        self.assertEqual(approval_worker.dispatch(self.store, owner, dict(op="reject", peer="127.0.0.1", id=rid), False),
+                         "Request rejected")  # no code: a no opens nothing
+        self.assertEqual((self.store.review("laptop", rid)["state"], self.store.pending("laptop")), ("rejected", []))
+        self.install.assert_not_called()
+        self.assertEqual(list((self.root / "approved-routes.d").glob("*")), [])
+        for call in (lambda: self.store.approve("laptop", rid, totp(seed, self.now // 30)),
+                     lambda: self.store.reject("laptop", rid)):
+            with self.assertRaises(Refused) as refused:  # decided: neither a yes nor a second no
+                call()
+            self.assertEqual(refused.exception.status, 409)
+        with self.assertRaises(Refused) as refused:  # the same request is not simply filed again
+            self.store.propose("devbox", SPEC)
+        self.assertEqual((refused.exception.status, str(refused.exception)), (403, "the owner rejected this request"))
+        self.now += 901  # once it would have run out, it can be asked for again
+        self.assertNotEqual(self.store.propose("devbox", SPEC), rid)
+
     def test_join_refused_when_the_route_changed_before_approval(self):
         route = ('[security]\nagent_nodes=["devbox","kls5"]\n[api.motion]\norg="local"\nitem="motion-api-key"\n'
                  'upstream="https://motion.example.com"\nauth="Bearer {}"\nmethods=["POST"]\npaths=["/graphql"]\n'

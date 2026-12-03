@@ -60,6 +60,8 @@ def dispatch(store, identity, msg, admin):
         return {"uri": store.pair(who, rid), "expires": store.pairing_expires(who, rid)}
     if op == "review":
         return store.review(who, rid)
+    if op == "reject":
+        return store.reject(who, rid)
     if not isinstance(msg.get("code"), str):
         raise Refused(400, "code required")
     if op == "pair-confirm":

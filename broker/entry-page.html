@@ -195,6 +195,7 @@
   .approve > form select + label { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
   .approve > form select, .approve > form button.wide, .approve > form .code-boxes { width: 100%; max-width: none; }
   .approve > form button.wide { margin: 16px 0 0; }
+  .approve > form button.quiet { margin-top: 8px; }
   .approve > form .deadline { order: 1; text-align: center; }
   @media (min-width: 600px) { .approve > form { max-width: 24rem; } }
   @supports selector(:has(*)) {
@@ -316,7 +317,8 @@
   }
   document.addEventListener('submit', function (e) {
     var form = e.target, code = form.querySelector('input.code[type=hidden]');
-    if (code && !/^\d{6}$/.test(code.value)) {  // a hidden field is not checked by the browser
+    var named = e.submitter && e.submitter.name;  // Reject: sent as the button's own name, and needs no code
+    if (code && !named && !/^\d{6}$/.test(code.value)) {  // a hidden field is not checked by the browser
       e.preventDefault();
       var all = form.querySelectorAll('.code-boxes input');
       (Array.prototype.filter.call(all, function (b) { return !b.value; })[0] || all[0]).focus();
@@ -328,7 +330,7 @@
     if (working) working.hidden = false;
     var button = e.submitter || form.querySelector('button.submit, button.wide, button[type=submit]');
     if (!button) return;
-    button.disabled = true;
+    if (!named) button.disabled = true;  // a disabled button's name is not sent
     button.lastChild.textContent = 'Saving…';  // the last child is the label; a spinner comes before it
   });
 </script>

@@ -219,6 +219,7 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertNotIn(b"synthetic-uri", body)
         ctx["qr_png"].assert_called_once_with("synthetic-uri")
         self.assertNotIn(b'class="timer"', body)  # a worker that sends no time limit: no countdown
+        self.assertNotIn(b'name="reject"', body)  # pairing starts at the console: there is nothing to reject
         ctx["approval_rpc"].return_value = (200, {"uri": "synthetic-uri", "expires": self.now + 420})
         body = signed(OWNER_IP)[2]
         self.assertIn(b'data-left="420" data-lead="Expires in " data-over="This link has expired">Expires in 7:00</span>', body)
@@ -273,9 +274,21 @@ class BrokerEntryTest(unittest.TestCase):
         page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
         for text in ("Approve a bellhop command", "<code>vercel firewall overview</code>", "no other machine",
                      "read &lt;the&gt; firewall state", "anything that touches the login", "Approve this command",
-                     'name="lasts"', 'name="code"'):
+                     'name="lasts"', 'name="code"', 'name="reject" value="1" formnovalidate>Reject</button>'):
             self.assertIn(text, page)
         self.assertNotIn("broker adds the key", page)
+        # Reject is the same form with the button's own name: no code goes to the worker.
+        token = re.search(r'name="token" value="([0-9a-f]+)"', page)[1]
+        ctx["approval_rpc"].return_value = (200, "Request rejected")
+        result = self.req(path, "POST", peer=OWNER_IP, form={"reject": "1", "token": token, "code": "", "lasts": "0"},
+                          headers={rpc.HEADER: rpc.proof(key, "POST", path, OWNER_IP)})
+        self.assertIn(b"Request rejected", result[2])
+        ctx["approval_rpc"].assert_called_with(dict(peer=OWNER_IP, op="reject", id="c" * 40))
+        ctx["approval_rpc"].return_value = (200, {"node": "bellhop", "spec": spec, "state": "rejected"})
+        page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
+        self.assertIn('<span class="pill bad">Rejected</span>', page)
+        self.assertNotIn('name="code"', page)  # decided: no form
+        ctx["approval_rpc"] = mock.Mock(return_value=(200, {"node": "bellhop", "spec": spec, "state": "pending"}))
 
         update = {"bellhop": "update", "tool": "vercel", "source": "npm:vercel", "from": "66.5.0", "to": "66.6.0",
                   "released": "2026-11-20"}

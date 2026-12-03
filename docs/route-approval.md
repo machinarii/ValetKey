@@ -50,6 +50,14 @@ AWS takes a signature on every request, not a fixed key. Ask for the route with
 role. The approval page says "AWS signature made by the broker as the role …". See
 [AWS services (SigV4)](aws-sigv4.md).
 
+### Rejecting a request
+
+Every approval page has a **Reject** button under the approve button. It needs no authenticator
+code, since a no opens nothing. The request leaves the waiting list, and its page says "Rejected".
+The same request from the same machine is refused with "the owner rejected this request" until
+the rejected one would have run out: 15 minutes for a route, a join or a bellhop command, a week
+for a tool update or an MCP tool list. A request that differs in any detail is a new request.
+
 ### Bellhop commands
 
 The same page approves one more command for a tool on the [bellhop](../bellhop/README.md#approving-a-new-command-on-the-web):

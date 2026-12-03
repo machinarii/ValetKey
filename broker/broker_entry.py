@@ -545,9 +545,10 @@ class Handler(BrokerHandler):
             if not hmac.compare_digest(form.get("token", "").encode(), token.encode()):
                 return self.deny(who, "approval", 403, "reload the review page")
             lasts = form.get("lasts", "0")
-            result = self.approval_call(who, op="pair-confirm" if pairing else "approve", id=rid,
-                                        code=form.get("code", ""),
-                                        **({} if pairing else {"lasts": int(lasts) if lasts.isdecimal() and len(lasts) < 9 else -1}))
+            result = self.approval_call(who, op="reject", id=rid) if form.get("reject") and not pairing else \
+                self.approval_call(who, op="pair-confirm" if pairing else "approve", id=rid,
+                                   code=form.get("code", ""),
+                                   **({} if pairing else {"lasts": int(lasts) if lasts.isdecimal() and len(lasts) < 9 else -1}))
             if result is None:
                 return
             card = f'<p class="result">{html.escape(result)}</p>'
@@ -581,7 +582,7 @@ class Handler(BrokerHandler):
                                    for k, v in tools.items()) or '<span class="hint">None</span>'
                 card = f'<p class="lead">{e(sentence)}</p>'
                 pill = {"pending": ("pending", "Waiting for approval"), "active": ("active", "Approved")}.get(
-                    state, ("", state.capitalize()))
+                    state, ("bad" if state == "rejected" else "", state.capitalize()))
                 rows = [("Route", f'<code>{e(spec["mcp"])}</code>'), ("Server", f'<code>{e(spec["upstream"])}</code>'),
                         ("Tools now" if diff["first"] else "Added", chips(diff["added"])),
                         *([] if diff["first"] else [
@@ -608,7 +609,7 @@ class Handler(BrokerHandler):
                         f'<div class="adds"><span class="hint">would become</span><b class="id">{e(spec["to"])}</b>'
                         '</div></div>')
                 pill = {"pending": ("pending", "Waiting for approval"), "active": ("active", "Approved")}.get(
-                    state, ("", state.capitalize()))
+                    state, ("bad" if state == "rejected" else "", state.capitalize()))
                 rows = [("Tool", f'<code>{e(spec["tool"])}</code>'),
                         ("Source", f'<code>{e(spec["source"])}</code><br><span class="hint">set in bellhop.toml at the '
                          "bellhop's console. The bellhop installs exactly this release from there, and nothing else."
@@ -633,7 +634,7 @@ class Handler(BrokerHandler):
                         '</div><span class="to"></span>'
                         f'<div><span class="hint">to run</span><b class="id">{e(line)}</b></div></div>')
                 pill = {"pending": ("pending", "Waiting for approval"), "active": ("active", "Allowed")}.get(
-                    state, ("", state.capitalize()))
+                    state, ("bad" if state == "rejected" else "", state.capitalize()))
                 rows = [("Tool", f'<code>{e(spec["tool"])}</code>'),
                         ("Command", f'<code>{e(line)}</code><br><span class="hint">and whatever follows these words. '
                          "The bellhop still refuses its blocked options, paths outside the job folder and "
@@ -662,7 +663,7 @@ class Handler(BrokerHandler):
                         f'<div><span class="hint">and sends the call to</span><b class="id">{e(spec["upstream"])}</b>'
                         '</div></div>')
                 pill = {"pending": ("pending", "Waiting for approval"), "active": ("active", "Active")}.get(
-                    state, ("", state.capitalize()))
+                    state, ("bad" if state == "rejected" else "", state.capitalize()))
                 rows = [("Route", f'<code>{e(spec.get("join") or spec["name"])}</code>'),
                         ("Methods", "".join(f'<span class="chip">{e(m)}</span>' for m in spec["methods"])),
                         ("Paths", "".join(f"<code>{e(p)}</code><br>" for p in spec["paths"])
@@ -711,7 +712,10 @@ class Handler(BrokerHandler):
                          '<input id="code" class="code" type="password" '
                          'inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" '
                          f'name="code" required><button class="wide" type="submit" aria-live="polite">'
-                         f'<span class="spin" aria-hidden="true"></span>{button}</button></form></div>')
+                         f'<span class="spin" aria-hidden="true"></span>{button}</button>'
+                         # Saying no takes no code: formnovalidate lets it through with the code empty.
+                         + ("" if pairing else '<button class="wide quiet" type="submit" name="reject" value="1" '
+                            'formnovalidate>Reject</button>') + '</form></div>')
         else:
             return self.deny(who, "approval", 405, "GET or POST required")
         page = ctx["template"].replace("Credential entry", title).replace("{{result}}", "").replace("{{pending}}", card)
