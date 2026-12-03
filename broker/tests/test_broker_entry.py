@@ -286,21 +286,58 @@ class BrokerEntryTest(unittest.TestCase):
             self.assertIn(text, page)
         self.assertNotIn('name="lasts"', page)  # an update is one act, not access that lasts
 
-        # Nobody hands the owner a link for an update: the entry page lists what waits.
+        tools = {"mcp": "buffer", "org": "local", "upstream": "https://mcp.buffer.example",
+                 "tools": {"create_post": "change", "delete_post": "delete", "get_stats": "read"}}
+        diff = {"first": False, "total": 3, "added": {"delete_post": "delete", "get_stats": "read"},
+                "removed": ["list_<posts>"], "changed": {"create_post": "change"}}
+        ctx["approval_rpc"] = mock.Mock(return_value=(200, {"node": "-", "spec": tools, "state": "pending", "diff": diff}))
+        page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
+        for text in ("Approve an MCP server&#x27;s tools" if False else "Approve an MCP server's tools",
+                     "added 2 tools, 2 of which can change data, and removed 1", "<code>buffer</code>",
+                     '<span class="chip">delete_post</span><span class="hint">Can change or delete (or not labelled)',
+                     '<span class="chip">get_stats</span><span class="hint">Read only', "Label changed",
+                     "list_&lt;posts&gt;", "refused until you approve it here", "Approve this tool list"):
+            self.assertIn(text, page)
+        self.assertNotIn('name="lasts"', page)
+        first = dict(diff, first=True, added=tools["tools"], removed=[], changed={})
+        ctx["approval_rpc"].return_value = (200, {"node": "-", "spec": tools, "state": "pending", "diff": first})
+        page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
+        self.assertIn("lists 3 tools", page)
+        self.assertNotIn("Label changed", page)
+
+        # The read service's daily look comes in over loopback with the shared secret, and goes to the worker.
+        seen = {"route": "buffer", "org": "local", "tools": tools["tools"]}
+        ctx["approval_rpc"] = mock.Mock(return_value=(200, "a" * 40))
+        self.assertEqual(self.req("/v1/mcp-tools", "POST", seen, peer=AGENT_IP)[0], 403)
+        self.assertEqual(self.req("/v1/mcp-tools", "POST", seen, peer=None, headers={"X-Broker-Loopback": "wrong"})[0], 403)
+        ctx["approval_rpc"].assert_not_called()
+        self.assertEqual(self.req("/v1/mcp-tools", "POST", seen, peer=None, headers={"X-Broker-Loopback": SECRET})[0], 204)
+        ctx["approval_rpc"].assert_called_with(dict(op="tools-seen", **seen), timeout=10)
+        ctx["approval_rpc"] = mock.Mock(side_effect=OSError)  # nobody paired yet: no worker
+        self.assertEqual(self.req("/v1/mcp-tools", "POST", seen, peer=None, headers={"X-Broker-Loopback": SECRET})[0], 503)
+
+        # Nobody hands the owner a link for an update or a tool list: the entry page lists what waits.
         waiting = [{"id": "e" * 40, "node": "bellhop", "spec": update},
-                   {"id": "f" * 40, "node": "bellhop", "spec": spec}]
+                   {"id": "f" * 40, "node": "bellhop", "spec": spec},
+                   {"id": "1" * 40, "node": "-", "spec": {"mcp": "buffer", "first": False, "total": 3, "added": 2,
+                                                          "removed": 1, "can_change": 1}},
+                   {"id": "2" * 40, "node": "-", "spec": {"mcp": "notes", "first": True, "total": 9, "added": 9,
+                                                          "removed": 0, "can_change": 4}}]
         ctx["approval_rpc"] = mock.Mock(return_value=(200, waiting))
         page = self.req("/", peer=OWNER_IP)[2].decode()
-        for text in ("Bellhop: waiting for your approval", "bellhop: update vercel 66.5.0 to 66.6.0",
+        for text in ("route buffer: 2 tools added, 1 removed, 1 can change data",
+                     "route notes: 9 tools to approve, 4 can change data"):
+            self.assertIn(text, page)
+        for text in ("Waiting for your approval", "bellhop: update vercel 66.5.0 to 66.6.0",
                      "bellhop: devbox asks to run vercel firewall overview", f'/approve/{"e" * 40}">Review'):
             self.assertIn(text, page)
         ctx["approval_rpc"].assert_called_with(dict(peer=OWNER_IP, op="pending"), timeout=3)
         for answer in ((200, []), (403, "approver device required"), (200, "not a list")):
             ctx["approval_rpc"] = mock.Mock(return_value=answer)
-            self.assertNotIn("Bellhop: waiting", self.req("/", peer=OWNER_IP)[2].decode())
+            self.assertNotIn("Waiting for your approval", self.req("/", peer=OWNER_IP)[2].decode())
         ctx["approval_rpc"] = mock.Mock(side_effect=OSError)  # no worker: the page still loads
         status, _, body = self.req("/", peer=OWNER_IP)
-        self.assertEqual((status, b"Bellhop: waiting" in body), (200, False))
+        self.assertEqual((status, b"Waiting for your approval" in body), (200, False))
 
         grants = [{"id": "d" * 40, "tool": "vercel", "words": ["firewall", "overview"], "asker": "devbox", "until": 0}]
         grants = {"grants": grants, "updates": []}

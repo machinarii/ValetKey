@@ -6,7 +6,7 @@ from pathlib import Path
 import socket
 
 SOCKET = "/run/valetkey-broker-approval/worker.sock"
-LIMIT = 16384
+LIMIT = 65536  # one line; an MCP server's tool list, with what changed in it, must fit
 
 
 HEADER = "X-Broker-Approval-Front"

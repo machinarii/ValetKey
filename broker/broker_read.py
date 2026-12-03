@@ -380,33 +380,13 @@ class Handler(BrokerHandler):
         return None
 
     def read_only_tools(self, r):
-        """Names the MCP server itself labels read-only, asked the way a forwarded call goes
-        (fnox swaps the placeholder for the key). Empty when the list cannot be had."""
+        """Names the MCP server itself labels read-only. Empty when the list cannot be had."""
         ctx = self.server.ctx
         known = ctx["tools"].get(r.name)
         if known and ctx["clock"]() - known[0] < TOOLS_TTL:
             return known[1]
-        up = urllib.parse.urlsplit(r.upstream)
-        aws = None
-        if sigv4.scope(r.auth):  # nothing for fnox to swap: the list is asked signed, as the route's role
-            try:
-                aws = ctx["aws"].creds(r.name, r.auth, ctx["cache"].peek(r.item))[:3]
-            except (BwError, ValueError, sigv4.Refused, OSError, http.client.HTTPException):
-                return set()
-
-        def connect(host):
-            if ctx["upstream_scheme"] == "http":  # tests only
-                return http.client.HTTPConnection(host, up.port or 80, timeout=access_check.TIMEOUT)
-            if aws:
-                return http.client.HTTPSConnection(host, up.port or 443, timeout=access_check.TIMEOUT,
-                                                   context=ssl.create_default_context(cafile=SYSTEM_CAS))
-            conn = upstream_conn(host, up.port or 443)
-            conn.timeout = access_check.TIMEOUT
-            return conn
-        path = next((p for p in r.paths if access_check.looks_like_mcp(r, p)), r.paths[0])
-        try:
-            listed = access_check.Session(r, path, placeholder(r.name), connect, aws).tools()["tools"]
-        except (access_check.Refused, access_check.NotMcp, OSError, http.client.HTTPException, ValueError):
+        listed = list_tools(ctx, r)
+        if listed is None:
             return set()  # not remembered: the next call asks again
         names = {t["name"] for t in listed if t["group"] == "read"}
         ctx["tools"][r.name] = (ctx["clock"](), names)
@@ -422,24 +402,28 @@ class Handler(BrokerHandler):
         if not all(isinstance(m, dict) for m in msgs):
             self.deny(who, r.name, 400, "this route takes MCP (JSON-RPC) requests only", "not JSON-RPC")
             return True
-        allowed = None
+        allowed, pin = None, pinned(self.server.ctx, r.name)
         for m in msgs:
             if m.get("method") != "tools/call":
                 continue
-            if allowed is None:
+            if allowed is None and r.tools is not None:
                 allowed = self.read_only_tools(r) if r.tools == "read-only" else set(r.tools)
             name = m["params"].get("name") if isinstance(m.get("params"), dict) else None
-            if isinstance(name, str) and name in allowed:
+            new = pin is not None and name not in pin  # not on the list the owner approved for this server
+            if isinstance(name, str) and not new and (allowed is None or name in allowed):
                 continue
             shown = re.sub(r"[^\w.:/-]", "?", name if isinstance(name, str) else "")[:60]
             rid = m.get("id")
+            why = ("is new on this server since the owner last approved its tools; it waits for the owner on the "
+                   "broker's entry page")
             if len(msgs) > 1 or isinstance(rid, bool) or not isinstance(rid, (str, int, float)):
-                self.deny(who, r.name, 403, "the owner has not allowed that tool on this route",
-                          f"tool refused: {shown}")
+                self.deny(who, r.name, 403, "that tool " + why if new else
+                          "the owner has not allowed that tool on this route", f"tool refused: {shown}")
             else:  # an MCP client shows the model a JSON-RPC error, not an HTTP one
                 self.send_json(200, {"jsonrpc": "2.0", "id": rid, "error": {
-                    "code": -32602, "message": f"ValetKey: the owner has not allowed the tool '{shown}' on "
-                    "this route" + (" (only tools its server labels read-only)" if r.tools == "read-only" else "")}})
+                    "code": -32602, "message": f"ValetKey: the tool '{shown}' {why}" if new else
+                    f"ValetKey: the owner has not allowed the tool '{shown}' on this route"
+                    + (" (only tools its server labels read-only)" if r.tools == "read-only" else "")}})
                 self.audit(who, r.name, 200, f"tool refused: {shown}")
             return True
         return False
@@ -465,7 +449,7 @@ class Handler(BrokerHandler):
         if body is None:
             self.close_connection = True
             return self.deny(who, route, 413, "body too large")
-        if r.tools is not None and body and self.tool_refused(who, r, body):
+        if (r.tools is not None or pinned(ctx, r.name) is not None) and body and self.tool_refused(who, r, body):
             return
         token = self.oauth_token(r) if r.oauth else None
         if r.oauth and token is None:
@@ -620,6 +604,7 @@ def build_server(args, **overrides):
         "clock": clock,
         "renewing": threading.Lock(),
         "tools": {},  # route -> (when asked, the tools its server labels read-only)
+        "pins": os.path.join(os.path.dirname(os.path.abspath(args.routes)), "approved-routes.d"),
         "aws": sigv4.Roles(lambda host: http.client.HTTPSConnection(  # AWS's token service, for AWS routes
             host, 443, timeout=access_check.TIMEOUT, context=ssl.create_default_context(cafile=SYSTEM_CAS))),
         "now": time.time,  # approvals end by the calendar, not by this service's uptime
@@ -631,9 +616,80 @@ def build_server(args, **overrides):
     return BrokerServer((args.bind, args.port), Handler, ctx)
 
 
+def pinned(ctx, name):
+    """The tool names the owner approved for this route's MCP server, or None if the owner never
+    approved a list. Read when asked, so an approval needs no restart."""
+    try:
+        with open(os.path.join(ctx["pins"], name + ".tools"), "rb") as f:
+            return set(json.load(f)["tools"])
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return set()  # a damaged approval allows no tool, rather than every tool
+
+
+def list_tools(ctx, r):
+    """The tools the route's MCP server lists now, as access_check describes them, asked the way a
+    forwarded call goes (fnox swaps the placeholder for the key). None when the list cannot be had."""
+    up = urllib.parse.urlsplit(r.upstream)
+    aws = None
+    if sigv4.scope(r.auth):  # nothing for fnox to swap: the list is asked signed, as the route's role
+        try:
+            aws = ctx["aws"].creds(r.name, r.auth, ctx["cache"].peek(r.item))[:3]
+        except (BwError, ValueError, sigv4.Refused, OSError, http.client.HTTPException):
+            return None
+
+    def connect(host):
+        if ctx["upstream_scheme"] == "http":  # tests only
+            return http.client.HTTPConnection(host, up.port or 80, timeout=access_check.TIMEOUT)
+        if aws:
+            return http.client.HTTPSConnection(host, up.port or 443, timeout=access_check.TIMEOUT,
+                                               context=ssl.create_default_context(cafile=SYSTEM_CAS))
+        conn = upstream_conn(host, up.port or 443)
+        conn.timeout = access_check.TIMEOUT
+        return conn
+    path = next((p for p in r.paths if access_check.looks_like_mcp(r, p)), r.paths[0])
+    try:
+        return access_check.Session(r, path, placeholder(r.name), connect, aws).tools()["tools"]
+    except (access_check.Refused, access_check.NotMcp, OSError, http.client.HTTPException, ValueError):
+        return None
+
+
+def report_tools(ctx):
+    """Tell valetkey-broker-entry which tools each MCP route's server lists now. The approval worker
+    compares that with the list the owner approved and asks the owner about a difference."""
+    for r in list(ctx["routes"].api.values()):
+        # shortcut: a sign-in (OAuth) route is not listed here, its token is fetched per request; add when needed
+        if r.model or r.oauth or "POST" not in r.methods or not any(
+                access_check.looks_like_mcp(r, p) for p in r.paths):
+            continue
+        listed = list_tools(ctx, r)
+        if listed is None:
+            continue
+        req = urllib.request.Request(
+            ctx["entry_url"].rstrip("/") + "/v1/mcp-tools", method="POST",
+            data=json.dumps({"route": r.name, "org": r.org, "tools": {t["name"]: t["group"] for t in listed}}).encode(),
+            headers={"X-Broker-Loopback": ctx["loopback_secret"], "Content-Type": "application/json"})
+        try:
+            NO_PROXY.open(req, timeout=20).close()
+        except Exception:
+            pass  # tomorrow's look tries again
+
+
+def watch_tools(ctx, sleep=time.sleep):
+    sleep(300)  # after start, once the other services are up
+    while True:
+        try:
+            report_tools(ctx)
+        except Exception as e:
+            print(f"tool lists not checked: {type(e).__name__}", flush=True)
+        sleep(86400)
+
+
 def main(argv=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)
     srv = build_server(args)
+    threading.Thread(target=watch_tools, args=(srv.ctx,), daemon=True).start()
     r = srv.ctx["routes"]
     host, port = srv.server_address[:2]
     print(f"valetkey-broker-{args.org} listening on {host}:{port}: {len(r.api)} api, {len(r.values)} value, "

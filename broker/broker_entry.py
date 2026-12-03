@@ -459,6 +459,8 @@ class Handler(BrokerHandler):
             return self.mark(path[len("/v1/"):])
         if path == "/v1/oauth-refresh":
             return self.mark("oauth-refresh")
+        if path == "/v1/mcp-tools":
+            return self.tools_seen()
         who = ctx["whois"].machine(peer_ip(self))
         if not who:
             return self.deny(who, "entry", 403, "unknown caller")
@@ -565,6 +567,32 @@ class Handler(BrokerHandler):
                 card = ('<p>Scan this QR code with your authenticator. Then enter its six-digit code '
                         'to confirm pairing.</p><img alt="Authenticator pairing QR code" '
                         f'src="data:image/png;base64,{image}">')
+            elif "mcp" in data["spec"]:
+                spec, state, e, diff = data["spec"], data["state"], html.escape, data["diff"]
+                show_form, command, title = state == "pending", "tools", "Approve an MCP server's tools"
+                risky = sum(v != "read" for v in {**diff["added"], **diff["changed"]}.values())
+                sentence = (f'The server behind route {spec["mcp"]} lists {diff["total"]} tools.' if diff["first"] else
+                            f'The server behind route {spec["mcp"]} added {len(diff["added"])} tools, {risky} of '
+                            f'which can change data, and removed {len(diff["removed"])}.')
+                names = dict(GROUPS)
+
+                def chips(tools):
+                    return "".join(f'<span class="chip">{e(k)}</span><span class="hint">{e(names[v])}</span><br>'
+                                   for k, v in tools.items()) or '<span class="hint">None</span>'
+                card = f'<p class="lead">{e(sentence)}</p>'
+                pill = {"pending": ("pending", "Waiting for approval"), "active": ("active", "Approved")}.get(
+                    state, ("", state.capitalize()))
+                rows = [("Route", f'<code>{e(spec["mcp"])}</code>'), ("Server", f'<code>{e(spec["upstream"])}</code>'),
+                        ("Tools now" if diff["first"] else "Added", chips(diff["added"])),
+                        *([] if diff["first"] else [
+                            ("Label changed", chips(diff["changed"])),
+                            ("Removed", "".join(f'<span class="chip">{e(k)}</span>' for k in diff["removed"])
+                             or '<span class="hint">None</span>')]),
+                        ("After it", '<span class="hint">Calls to a tool this server adds later are refused until '
+                         "you approve it here. The labels are the server's own.</span>"),
+                        ("Status", f'<span class="pill {pill[0]}">{e(pill[1])}</span>')]
+                card += ('<dl class="spec">' + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in rows)
+                         + "</dl>")
             elif data["spec"].get("bellhop") == "update":
                 spec, state, e = data["spec"], data["state"], html.escape
                 show_form, command, title = state == "pending", "update", "Approve a tool update"
@@ -656,9 +684,13 @@ class Handler(BrokerHandler):
                          + "</dl>")
             if show_form:
                 button = ("Confirm pairing" if pairing else "Approve this update" if command == "update" else
+                          "Approve this tool list" if command == "tools" else
                           "Approve this command" if command else "Approve this route")
                 # One wrapper for the request and the form: on a wide screen they sit side by side.
-                intro = ("" if pairing else '<p class="intro">A newer release of a tool on the bellhop has been '
+                intro = ("" if pairing else '<p class="intro">The broker looks at each MCP server\'s tools once a '
+                         'day. This server\'s list is new or has changed. Check it, then approve with your '
+                         'authenticator code.</p>' if command == "tools" else
+                         '<p class="intro">A newer release of a tool on the bellhop has been '
                          'out for a few days. The bellhop installs it only if you approve, with your authenticator '
                          'code.</p>' if command == "update" else
                          '<p class="intro">An agent machine asks to run one more command of a '
@@ -671,7 +703,7 @@ class Handler(BrokerHandler):
                          f'<input type="hidden" name="token" value="{token}">'
                          + (f'<p class="deadline">{timer(expires - ctx["clock"](), "This link expires in ", "This link has expired")}</p>'
                             if expires else "") +
-                         ("" if pairing or command == "update" else
+                         ("" if pairing or command in ("update", "tools") else
                           '<label for="lasts">Access lasts</label><select id="lasts" name="lasts">'
                           + "".join(f'<option value="{n}">{html.escape(text[0].upper() + text[1:])}</option>'
                                     for n, text in approval_rpc.LASTS.items()) + "</select>") +
@@ -725,6 +757,26 @@ class Handler(BrokerHandler):
         return form
 
     # --- loopback marks ---
+
+    def tools_seen(self):
+        """The read service's daily look at an MCP server's tools, handed on to the approval worker."""
+        ctx = self.server.ctx
+        given = self.headers.get("X-Broker-Loopback", "")
+        if not hmac.compare_digest(given.encode(), ctx["loopback_secret"].encode()):
+            return self.deny("loopback", "mcp-tools", 403, "not allowed")
+        if self.only("POST", "loopback", "mcp-tools"):
+            return
+        b = self.json_body("loopback", "mcp-tools")
+        if b is None:
+            return
+        try:
+            status, rid = ctx["approval_rpc"](dict(op="tools-seen", org=b.get("org"), route=b.get("route"),
+                                                   tools=b.get("tools")), timeout=10)
+        except (ValueError, OSError):
+            status, rid = 503, None  # no approval worker: nobody is paired, so nothing can be approved yet
+        self.send_empty(204 if status == 200 else status)
+        self.audit("loopback", "mcp-tools", 204 if status == 200 else status,
+                   f"{b.get('org')}/{b.get('route')}" + (" proposed" if status == 200 and rid else ""))
 
     def mark(self, kind):
         ctx = self.server.ctx
@@ -1007,12 +1059,17 @@ class Handler(BrokerHandler):
         if status == 200 and isinstance(waiting, list) and waiting:
             def line(p):
                 s = p["spec"]
-                what = (f'update {s["tool"]} {s["from"]} to {s["to"]}' if s["bellhop"] == "update" else
-                        f'{s["asker"]} asks to run {" ".join([s["tool"], *s["words"]])}')
+                if "mcp" in s:
+                    what = (f'{s["total"]} tools to approve' if s["first"] else
+                            f'{s["added"]} tools added, {s["removed"]} removed') + f', {s["can_change"]} can change data'
+                    p = dict(p, node="route " + s["mcp"])
+                else:
+                    what = (f'update {s["tool"]} {s["from"]} to {s["to"]}' if s["bellhop"] == "update" else
+                            f'{s["asker"]} asks to run {" ".join([s["tool"], *s["words"]])}')
                 return (f'<li><div class="head"><span class="name">{html.escape(p["node"])}: {html.escape(what)}'
                         f'</span><a class="back" href="{html.escape(ctx["prefix"])}/approve/{p["id"]}">Review</a>'
                         '</div></li>')
-            lists = "<h2>Bellhop: waiting for your approval</h2><ul>" + "".join(map(line, waiting)) + "</ul>" + lists
+            lists = "<h2>Waiting for your approval</h2><ul>" + "".join(map(line, waiting)) + "</ul>" + lists
         parts = {"pending": lists, "result": (
             result_note(result) if result and not placed else "")}
         text = re.sub(r"\{\{(pending|result)\}\}", lambda m: parts[m.group(1)], ctx["template"])

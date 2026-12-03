@@ -39,6 +39,8 @@ def dispatch(store, identity, msg, admin):
         if op == "bellhop-list":
             return store.bellhop_grants()
         return store.remove_bellhop_grant(msg["id"]) if op == "bellhop-remove" else store.open_pairing(msg["owner"])
+    if op == "tools-seen":  # from the entry service, which checked that the read service sent it
+        return store.tools_seen(msg["org"], msg["route"], msg["tools"])
     peer = str(ipaddress.ip_address(msg["peer"]))
     who, tagged = identity.identity(peer)
     if not who:

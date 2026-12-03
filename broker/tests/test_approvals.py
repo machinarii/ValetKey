@@ -309,6 +309,64 @@ class ApprovalTests(unittest.TestCase):
         self.now += 7 * 86400  # an approved update is kept a week for the bellhop to fetch
         self.assertEqual(self.store.bellhop_updates("bellhop"), [])
 
+    def test_an_mcp_servers_tool_list_binds_only_once_the_owner_approves_it(self):
+        api = ('[security]\nagent_nodes=["devbox"]\n[api.buffer]\norg="local"\nitem="buffer-api-key"\n'
+               'upstream="https://mcp.buffer.example"\nauth="Bearer {}"\nmethods=["POST"]\npaths=["/mcp"]\n'
+               'nodes=["devbox"]\n')
+        self.routes.write_text(api)
+        seed = self.enroll()
+        tools = {"list_posts": "read", "create_post": "change"}
+        for org, name, listed in (("local", "nosuch", tools), ("infra", "buffer", tools), ("local", "buffer", ["x"]),
+                                  ("local", "buffer", {"x": "admin"}), ("local", "buffer", {"a b": "read"}),
+                                  ("local", "buffer", {f"t{i}": "read" for i in range(301)}), ("local", None, tools)):
+            with self.subTest(name=name, listed=str(listed)[:30]), self.assertRaises(Refused):
+                self.store.tools_seen(org, name, listed)
+        rid = self.store.tools_seen("local", "buffer", tools)
+        self.assertEqual(self.store.tools_seen("local", "buffer", tools), rid)  # the daily look asks once
+        self.assertIsNone(self.store.tool_pin("buffer"))  # seeing a list pins nothing
+        review = self.store.review("laptop", rid)
+        self.assertEqual((review["node"], review["diff"]), ("-", {
+            "first": True, "total": 2, "added": {"create_post": "change", "list_posts": "read"}, "removed": [],
+            "changed": {}}))
+        self.assertEqual(self.store.pending("laptop"), [dict(id=rid, node="-", spec={
+            "mcp": "buffer", "first": True, "total": 2, "added": 2, "removed": 0, "can_change": 1})])
+        self.now += 86400  # it waits on the entry page: nobody hands this link over
+        self.assertIn("Tool list approved", self.store.approve("laptop", rid, totp(seed, self.now // 30)))
+        self.install.assert_not_called()  # the read service reads the list when asked: nothing restarts
+        self.assertEqual(self.store.tool_pin("buffer"), tools)
+        self.assertEqual([f.name for f in (self.root / "approved-routes.d").iterdir()], ["buffer.tools"])
+        self.assertEqual(load_routes(self.routes, self.now).api["buffer"].nodes, ["devbox"])  # not read as a grant
+        self.assertIsNone(self.store.tools_seen("local", "buffer", tools))  # unchanged: no question
+
+        new = {"create_post": "read", "delete_post": "delete", "get_stats": "read"}
+        rid2 = self.store.tools_seen("local", "buffer", new)
+        self.assertEqual(self.store.review("laptop", rid2)["diff"], {
+            "first": False, "total": 3, "added": {"delete_post": "delete", "get_stats": "read"},
+            "removed": ["list_posts"], "changed": {"create_post": "read"}})
+        self.assertEqual(self.store.pending("laptop")[0]["spec"], {
+            "mcp": "buffer", "first": False, "total": 3, "added": 2, "removed": 1, "can_change": 1})
+        self.assertEqual(self.store.tool_pin("buffer"), tools)  # still the approved list
+        newer = dict(new, export_all="read")  # the list moves on before the owner answers
+        rid3 = approval_worker.dispatch(self.store, None, dict(op="tools-seen", org="local", route="buffer",
+                                                               tools=newer), False)
+        with self.assertRaises(Refused):
+            self.store.review("laptop", rid2)  # the older question is void
+        self.assertEqual(len(self.store.pending("laptop")), 1)
+        self.now += 30
+        with self.assertRaises(Refused):
+            self.store.approve("laptop", rid3, "000000")
+        self.assertEqual(self.store.tool_pin("buffer"), tools)
+        self.now += 30
+        self.store.approve("laptop", rid3, totp(seed, self.now // 30))
+        self.assertEqual(self.store.tool_pin("buffer"), newer)
+
+        rid4 = self.store.tools_seen("local", "buffer", tools)
+        self.routes.write_text(api.replace("mcp.buffer.example", "mcp.other.example"))
+        self.now += 30
+        with self.assertRaises(Refused) as refused:  # the route now points elsewhere
+            self.store.approve("laptop", rid4, totp(seed, self.now // 30))
+        self.assertEqual((refused.exception.status, self.store.tool_pin("buffer")), (409, newer))
+
     def test_join_refused_when_the_route_changed_before_approval(self):
         route = ('[security]\nagent_nodes=["devbox","kls5"]\n[api.motion]\norg="local"\nitem="motion-api-key"\n'
                  'upstream="https://motion.example.com"\nauth="Bearer {}"\nmethods=["POST"]\npaths=["/graphql"]\n'

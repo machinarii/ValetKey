@@ -59,7 +59,7 @@ fetches it. List and withdraw them with `sudo valetkey-broker approval commands`
 `sudo valetkey-broker approval remove-command ID`.
 
 A newer release of a tool on the bellhop is approved here too. The bellhop proposes it by
-itself, so it is listed on the entry page under "Bellhop: waiting for your approval" for a week.
+itself, so it is listed on the entry page under "Waiting for your approval" for a week.
 See [Tool updates](../bellhop/README.md#tool-updates).
 
 ## Join a route another machine already uses
@@ -100,6 +100,40 @@ The broker reads each request before it forwards it. A call to another tool gets
 names the tool, and the audit line says `tool refused: <name>`. A request that is not JSON-RPC, or
 that repeats a key, is refused. The machine still sees the full tool list; the limit is on calling.
 The read-only labels are the server's own word, so for a service you do not trust, name the tools.
+
+## When an MCP server changes its tools
+
+A service can add a tool to its MCP server at any time, and a route that is not limited then
+lets the machine call it. You can make the broker hold new tools back until you have seen them.
+
+1. Once a day (and five minutes after it starts) the broker asks each MCP route's server for its
+   tool list.
+2. A list you have not approved shows on the entry page under "Waiting for your approval", for
+   example `route notes: 9 tools to approve, 4 can change data`. No agent hands you this link.
+3. The approval page shows the tools with the server's own labels: read only, or can change or
+   delete. For a later change it shows what was added, what was removed and which labels changed.
+   You approve with an authenticator code.
+4. From then on the broker refuses a call to any tool that is not on the approved list. The MCP
+   error says the tool is new and waits for you, and the audit line says `tool refused: <name>`.
+
+Nothing is held back on a route until you approve its first list, so routes work as before until
+then. Approving takes effect at once, with no restart. A `--tools` limit on the route still
+applies on top. To stop holding tools back on a route, delete its list at the broker console:
+
+```sh
+sudo rm /etc/valetkey-broker/approved-routes.d/notes.tools
+```
+
+Limits:
+
+- A new tool can be called until the next daily look only if you have not approved a list yet.
+  After a first approval it is refused from the moment the server adds it.
+- The list is tool names. A tool that keeps its name but changes what it does, its description or
+  its label is not refused; a changed label is shown to you at the next look.
+- A server with more than 300 tools, or a tool name longer than 64 characters or with unusual
+  characters, is not offered for approval.
+- Routes that sign in with OAuth are not looked at.
+- A proposal waits a week. A newer list replaces the one that waits.
 
 ## Access that ends by itself
 

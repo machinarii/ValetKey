@@ -1,7 +1,7 @@
 """broker-side TOTP pairing and immutable, expiring proposals: a new bearer route, a machine
 joining an existing route (nothing else about that route changes), or one more command for a
 tool on a bellhop, or a newer release of such a tool (both kept here; the bellhop fetches its
-list, the broker never reaches out to it)."""
+list, the broker never reaches out to it), or the tool list of an MCP server behind a route."""
 import base64
 import datetime
 import hmac
@@ -27,6 +27,19 @@ MAX_BELLHOP_GRANTS = 50  # per bellhop: the list must fit one reply (approval_rp
 UPDATE_SOURCE = re.compile(r"npm:(@[a-z0-9][a-z0-9._-]{0,60}/)?[a-z0-9][a-z0-9._-]{0,60}")
 UPDATE_VERSION = re.compile(r"[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}")
 UPDATE_WAITS = 7 * 86400  # an update proposal comes from a timer, not from someone who hands over a link
+# An MCP server's tool list: at most this many tools, each with a plain name and one of the
+# three groups access_check sorts tools into.
+MAX_PINNED, PINNED_TOOL = 300, re.compile(r"[A-Za-z0-9_.:/-]{1,64}")
+BROKER = "-"  # the proposer of a tool list: the broker's own daily check, not a machine
+
+
+def tool_diff(old, new):
+    """What changed between the approved tool list and the one the server gives now."""
+    old = old or {}
+    return {"first": not old, "total": len(new),
+            "added": {k: v for k, v in sorted(new.items()) if k not in old},
+            "removed": sorted(k for k in old if k not in new),
+            "changed": {k: v for k, v in sorted(new.items()) if k in old and old[k] != v}}
 
 
 class Refused(Exception):
@@ -137,7 +150,9 @@ class Approvals:
     def propose(self, who, spec):
         self.sweep()
         routes, _ = self.policy()
-        if isinstance(spec, dict) and "bellhop" in spec:
+        if who == BROKER:
+            pass  # tools_seen built and checked it
+        elif isinstance(spec, dict) and "bellhop" in spec:
             spec = self.bellhop_spec(routes, who, spec)
         elif who not in routes.agent_nodes:
             raise Refused(403, "only configured agent machines can propose routes")
@@ -163,9 +178,34 @@ class Approvals:
         if self.db.execute("SELECT count(*) FROM proposal WHERE node=?", (who,)).fetchone()[0] >= 20:
             raise Refused(429, "too many recent proposals")
         rid = secrets.token_hex(20)
-        waits = UPDATE_WAITS if spec.get("bellhop") == "update" else 900
+        waits = UPDATE_WAITS if spec.get("bellhop") == "update" or "mcp" in spec else 900
         self.db.execute("INSERT INTO proposal VALUES(?,?,?,?,?,NULL)", (rid, who, encoded, now + waits, "pending"))
         return rid
+
+    def tool_pin(self, name):
+        """The tool list the owner approved for a route's MCP server ({name: group}), or None."""
+        try:
+            return json.loads((self.grants / (name + ".tools")).read_bytes())["tools"]
+        except FileNotFoundError:
+            return None
+
+    def tools_seen(self, org, name, tools):
+        """The read service's daily look at a route's MCP server. A list that differs from the
+        approved one (or a first list) becomes a proposal for the owner; the same list does not."""
+        routes, _ = self.policy()
+        route = routes.api.get(name) if isinstance(name, str) else None
+        if (not route or route.org != org or route.model or not isinstance(tools, dict) or len(tools) > MAX_PINNED
+                or not all(isinstance(k, str) and PINNED_TOOL.fullmatch(k) and v in ("read", "change", "delete")
+                           for k, v in tools.items())):
+            raise Refused(400, "expected an API route and the tools its server lists")
+        for row in self.db.execute("SELECT id, spec FROM proposal WHERE node=? AND state='pending'",
+                                   (BROKER,)).fetchall():
+            old = json.loads(row["spec"])
+            if old.get("mcp") == name and old["tools"] != tools:  # the list moved on: the older question is void
+                self.db.execute("DELETE FROM proposal WHERE id=?", (row["id"],))
+        if tools == self.tool_pin(name):
+            return None
+        return self.propose(BROKER, {"mcp": name, "org": org, "upstream": route.upstream, "tools": tools})
 
     def bellhop_spec(self, routes, who, spec):
         """What the owner approves when a bellhop asks to run one more command of a tool for one
@@ -224,7 +264,13 @@ class Approvals:
         rows = self.db.execute("SELECT * FROM proposal WHERE state='pending' AND expires>? ORDER BY rowid DESC",
                                (int(self.clock()),)).fetchall()
         found = [dict(id=r["id"], node=r["node"], spec=json.loads(r["spec"])) for r in rows]
-        return [p for p in found if "bellhop" in p["spec"]][:20]
+        for p in found:  # a tool list can be long: the page gets the count of what changed, not the list
+            if "mcp" in p["spec"]:
+                diff = tool_diff(self.tool_pin(p["spec"]["mcp"]), p["spec"]["tools"])
+                p["spec"] = {"mcp": p["spec"]["mcp"], "first": diff["first"], "total": diff["total"],
+                             "added": len(diff["added"]), "removed": len(diff["removed"]),
+                             "can_change": sum(v != "read" for v in {**diff["added"], **diff["changed"]}.values())}
+        return [p for p in found if "bellhop" in p["spec"] or "mcp" in p["spec"]][:20]
 
     def bellhop_grants(self, who=None):
         """The approved commands of one bellhop, as that bellhop fetches them; all of them for the console."""
@@ -264,7 +310,9 @@ class Approvals:
         row = self.db.execute("SELECT * FROM proposal WHERE id=?", (rid,)).fetchone()
         if not row or row["expires"] <= self.clock():
             raise Refused(404, "approval link expired or unavailable")
-        return dict(node=row["node"], spec=json.loads(row["spec"]), state=row["state"], expires=row["expires"])
+        spec = json.loads(row["spec"])
+        return dict(node=row["node"], spec=spec, state=row["state"], expires=row["expires"],
+                    **({"diff": tool_diff(self.tool_pin(spec["mcp"]), spec["tools"])} if "mcp" in spec else {}))
 
     @staticmethod
     def stem(node, spec):
@@ -327,6 +375,23 @@ class Approvals:
             raise Refused(409, "proposal can no longer be approved")
         spec, node = proposal["spec"], proposal["node"]
         routes, _ = self.policy()
+        if "mcp" in spec:
+            # From now on the read service refuses a call to any tool of this server that is not on
+            # this list. It reads the file when asked, so nothing is installed or restarted.
+            route = routes.api.get(spec["mcp"])
+            if node != BROKER or not route or (route.org, route.upstream) != (spec["org"], spec["upstream"]):
+                raise Refused(409, "route changed; proposal cannot be applied")
+            self.authenticate(who, self.seed(who, self.paired(who)), code)
+            path = self.grants / (spec["mcp"] + ".tools")
+            with tempfile.NamedTemporaryFile(dir=self.grants, delete=False) as f:
+                f.write(json.dumps({"request": rid, "tools": spec["tools"]}, sort_keys=True).encode())
+                f.flush()
+                os.fchmod(f.fileno(), 0o644)
+                os.fsync(f.fileno())
+            os.replace(f.name, path)
+            self.sync_grants()
+            self.db.execute("UPDATE proposal SET state='active', approver=? WHERE id=?", (who, rid))
+            return "Tool list approved. A tool this server adds later is refused until you approve it."
         if "bellhop" in spec:
             # Nothing is installed and no route changes: the answer is kept, and the bellhop fetches it.
             update = spec["bellhop"] == "update"  # an update is for the bellhop itself: no asking machine

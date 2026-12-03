@@ -736,6 +736,62 @@ class BrokerReadTest(unittest.TestCase):
                                    data=json.dumps(msg).encode() if raw is None else raw)
         return status, body
 
+    def test_a_tool_added_after_the_owners_approval_is_refused_and_the_list_is_reported(self):
+        calls, told = [], []
+        route = self.mcp_upstream(calls)
+        ctx = self.srv.ctx
+        os.makedirs(ctx["pins"], exist_ok=True)
+        pin = os.path.join(ctx["pins"], "stripe-shop.tools")
+        self.assertEqual(self.rpc("tools/call", "delete_page")[0], 200)  # no approved list: nothing is held back
+        self.assertEqual(calls[-1][:2], ("tools/call", "delete_page"))
+
+        with open(pin, "w") as f:  # the owner approved the server's list when it had one tool
+            json.dump({"request": "a" * 40, "tools": {"search": "read"}}, f)
+        sent = len(calls)
+        status, body = self.rpc("tools/call", "delete_page")
+        self.assertEqual((status, len(calls)), (200, sent))  # answered here, not forwarded
+        self.assertIn("is new on this server since the owner last approved its tools", json.loads(body)["error"]["message"])
+        self.assertTrue(self.audit_has("POST /stripe-shop/v1/mcp 200 tool refused: delete_page"))
+        self.assertEqual(self.rpc("tools/call", "search")[0], 200)
+        self.assertEqual(calls[-1][:2], ("tools/call", "search"))
+        self.assertEqual(self.rpc("tools/list")[0], 200)  # listing stays open: the agent sees what waits
+        self.assertEqual(self.rpc("tools/call", raw=b'{"method":"tools/call","method":"x"}')[0], 400)  # no twin keys
+        route.tools = ["delete_page"]  # the route's own limit and the approved list both apply
+        self.assertIn("is new on this server", json.loads(self.rpc("tools/call", "delete_page")[1])["error"]["message"])
+        self.assertIn("has not allowed the tool 'search'", json.loads(self.rpc("tools/call", "search")[1])["error"]["message"])
+        route.tools = None
+        with open(pin, "w") as f:
+            f.write("not json")  # a damaged approval allows no tool, rather than every tool
+        sent = len(calls)
+        self.rpc("tools/call", "search")
+        self.assertEqual(len(calls), sent)
+        os.unlink(pin)
+
+        class Entry(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                told.append((self.path, self.headers.get("X-Broker-Loopback"),
+                             json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+                self.send_response(204)
+                self.end_headers()
+
+        entry = serve(Entry)
+        self.addCleanup(entry.server_close)
+        self.addCleanup(entry.shutdown)
+        ctx["entry_url"] = f"http://127.0.0.1:{entry.server_address[1]}"
+        broker_read.report_tools(ctx)
+        self.assertEqual(told, [])  # not an MCP route by its paths: never asked
+        route.paths = ["/v1/mcp"]
+        broker_read.report_tools(ctx)
+        self.assertEqual(told, [("/v1/mcp-tools", SECRET, {
+            "route": "stripe-shop", "org": "local", "tools": {"search": "read", "delete_page": "delete"}})])
+        self.assertNotIn("fnox-ph", json.dumps(told))
+        route.oauth = True  # a sign-in route is not looked at here
+        broker_read.report_tools(ctx)
+        self.assertEqual(len(told), 1)
+
     def test_route_limited_to_named_tools_refuses_the_others_before_forwarding(self):
         calls = []
         self.mcp_upstream(calls).tools = ["search"]

@@ -115,7 +115,7 @@ turned on, the bellhop can tell you when a newer release exists and install it o
 
 2. Every hour `updates.py` (run as root by `bellhop-update.timer`) compares the installed version
    with the newest release. A release that has been out for three days (`update_wait_days`) is
-   proposed to the broker. It shows on the entry page under "Bellhop: waiting for your approval",
+   proposed to the broker. It shows on the entry page under "Waiting for your approval",
    since no agent is there to hand you a link. The proposal waits a week.
 3. The approval page shows the tool, the installed and the new version, the release date and a
    link to the release. You approve with an authenticator code.
