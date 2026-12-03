@@ -308,9 +308,11 @@ def cmd_request(a):
 
 def auth_kind(s):
     if s in ("bearer", "basic", "oauth") or re.fullmatch(
-            r"sigv4:[a-z0-9-]+/[a-z0-9-]+@arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+", s):
+            r"sigv4:[a-z0-9-]+/[a-z0-9-]+@arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+"
+            r"|client-credentials:https://\S+|google:[A-Za-z0-9._:/,-]+|github-app:[A-Za-z0-9]+/[0-9]+", s):
         return s
-    raise argparse.ArgumentTypeError("use bearer, basic, oauth or sigv4:REGION/SERVICE@ROLE_ARN")
+    raise argparse.ArgumentTypeError("use bearer, basic, oauth, sigv4:REGION/SERVICE@ROLE_ARN, "
+                                     "client-credentials:TOKEN_URL, google:SCOPE or github-app:APP/INSTALLATION")
 
 
 def header_item(s):
@@ -549,12 +551,16 @@ def add_client_commands(sub):
     route.add_argument("--also", type=header_item, action="append", metavar="HEADER=ITEM",
                        help="the service takes a second key: another stored item, sent in this header; "
                        "give it again for each one")
-    route.add_argument("--auth", type=auth_kind, metavar="bearer|basic|oauth|sigv4:REGION/SERVICE@ROLE_ARN",
+    route.add_argument("--auth", type=auth_kind, metavar="bearer|basic|oauth|sigv4:…|client-credentials:…|google:…|github-app:…",
                        help="how the key goes in the Authorization header; bearer unless given. "
                        "basic: the item holds base64 of the key and a colon (see valetkey-broker request --encode basic); "
                        "oauth: the item is the owner's sign-in (see valetkey-broker request --oauth); "
                        "sigv4:REGION/SERVICE@ROLE_ARN: an AWS service; the broker signs each request as that IAM "
-                       "role, and the item holds <access key ID>:<secret access key> of a user who may assume it")
+                       "role, and the item holds <access key ID>:<secret access key> of a user who may assume it. "
+                       "The broker fetches a short-lived token itself for: client-credentials:TOKEN_URL (the item "
+                       "holds <client ID>:<client secret>; add ?scope=… or ?audience=… to the URL if the service "
+                       "wants one), google:SCOPE[,SCOPE] (the item's notes hold a service account key file) and "
+                       "github-app:APP_ID/INSTALLATION_ID (the item's notes hold the app's private key)")
     route.add_argument("--tools", metavar="read-only|NAME,NAME",
                        help="for an MCP server: the only tools this route may call, or read-only for "
                        "the tools the server labels read-only")

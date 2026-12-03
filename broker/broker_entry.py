@@ -35,7 +35,7 @@ from pathlib import Path
 DEFAULT_COLLECTIONS = {"local": "local-broker-collection", "infra": "infra-broker-collection"}
 
 if __package__:
-    from .brokerlib import access_check, approval_rpc, oauth, sigv4
+    from .brokerlib import access_check, approval_rpc, minted, oauth, sigv4
     from .brokerlib import routes as routes_mod
     from .brokerlib.bwclient import Bw, BwError, value_of
     from .brokerlib.httpbase import BrokerHandler, BrokerServer
@@ -44,7 +44,7 @@ if __package__:
     from .broker_read import read_env_file
 else:  # installed as a script next to brokerlib/
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from brokerlib import access_check, approval_rpc, oauth, sigv4
+    from brokerlib import access_check, approval_rpc, minted, oauth, sigv4
     from brokerlib import routes as routes_mod
     from brokerlib.bwclient import Bw, BwError, value_of
     from brokerlib.httpbase import BrokerHandler, BrokerServer
@@ -1110,6 +1110,8 @@ def auth_label(header, auth, query="", prefix=""):
     if aws:
         return (f"AWS signature made by the broker as the role {sigv4.role(auth)} ({aws[1]} in {aws[0]}); "
                 "the stored key only fetches that role and is never sent to the service")
+    if minted.scope(auth):
+        return minted.label(auth)
     if header.lower() == "authorization":
         scheme = auth.replace("{}", "").strip()
         return {"Bearer": "Bearer token", "Basic": "Basic (stored value)", "": "Authorization header"}.get(

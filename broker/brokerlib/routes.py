@@ -8,7 +8,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import sigv4
+from . import minted, sigv4
 
 ORGS = ("local", "infra")
 NAME_RE = re.compile(r"\A[a-z0-9]+(-[a-z0-9]+)*\Z")
@@ -87,8 +87,8 @@ class ApiRoute:
     def direct(self):
         """The read service adds the credential itself and connects straight to the service.
         fnox does the rest: it swaps one fixed value into one header, on port 443."""
-        return bool(self.oauth or sigv4.scope(self.auth) or self.query or self.prefix or self.also or self.ca
-                    or self.own_port)
+        return bool(self.oauth or sigv4.scope(self.auth) or minted.scope(self.auth) or self.query
+                    or self.prefix or self.also or self.ca or self.own_port)
 
     @property
     def own(self):
@@ -106,8 +106,9 @@ class ApiRoute:
         elif self.query:  # the caller's own parameter of that name is dropped
             kept = [p for p in query.split("&") if p and urllib.parse.unquote_plus(p.partition("=")[0]) != self.query]
             query = "&".join([*kept, self.query + "=" + urllib.parse.quote(value, safe="")])
-        else:
-            headers = {**headers, self.auth_header: self.auth.format(value)}
+        else:  # a token the broker fetched goes out as a Bearer token
+            form = "Bearer {}" if minted.scope(self.auth) else self.auth
+            headers = {**headers, self.auth_header: form.format(value)}
         return base + rest + ("?" + query if query else ""), headers
 
     def allows(self, node, now):
@@ -270,10 +271,10 @@ def proposed_api(spec, node):
     # sigv4:<region>/<service>@<role ARN> is an AWS route: the broker signs each request as that
     # role (see sigv4.py).
     kind = spec.get("auth", "bearer")
-    aws = sigv4.scope(kind)
-    auth = kind if aws else {"bearer": "Bearer {}", "basic": "Basic {}", "oauth": "Bearer {}"}.get(kind)
+    aws, mint = sigv4.scope(kind), minted.scope(kind)
+    auth = kind if aws or mint else {"bearer": "Bearer {}", "basic": "Basic {}", "oauth": "Bearer {}"}.get(kind)
     if auth is None:
-        raise RoutesError("auth must be bearer, basic, oauth or sigv4:<region>/<service>@<role ARN>")
+        raise RoutesError("auth must be bearer, basic, oauth, sigv4:<region>/<service>@<role ARN>, client-credentials:<token URL>, google:<scopes> or github-app:<app>/<installation>")
     if aws and aws[1] in sigv4.NOT_PROPOSED:
         raise RoutesError("that AWS service hands out credentials or stored secrets; only the owner can add such a route")
     # A key in a header of its own, or in a query parameter, is sent as it is stored.
@@ -283,9 +284,12 @@ def proposed_api(spec, node):
         if "auth" in spec:
             raise RoutesError("a key in a header of its own or in a query parameter takes no auth")
         auth = "{}"
-    elif also and (aws or kind == "oauth"):
+    elif also and (aws or mint or kind == "oauth"):
         raise RoutesError("more keys go with a fixed key only")
     name, org, item, origin = (spec[k] for k in ("name", "org", "item", "upstream"))
+    if mint and not (isinstance(origin, str) and minted.may_propose(kind, origin)):
+        raise RoutesError("that kind of token goes to its own service only, and not to one that hands out "
+                          "credentials; only the owner can add such a route")
     if not all(isinstance(x, str) for x in (name, org, item, origin, node)):
         raise RoutesError("invalid route fields")
     if not ROUTE_NAME_RE.fullmatch(name) or name in RESERVED_ROUTES or org not in ORGS:
@@ -304,8 +308,8 @@ def proposed_api(spec, node):
             not isinstance(p, str) or not re.fullmatch(r"/[a-zA-Z0-9_~./-]{1,255}", p)
             or canonical_api_path(p) != p for p in paths):
         raise RoutesError("use explicit canonical path prefixes")
-    return ApiRoute(name, org, item, origin, auth, sorted(set(methods)), sorted(set(paths)), [node],
-                    tools=tool_limit(spec.get("tools")), oauth=spec.get("auth") == "oauth",
+    return ApiRoute(name, org, minted.item_ref(auth, item), origin, auth, sorted(set(methods)), sorted(set(paths)),
+                    [node], tools=tool_limit(spec.get("tools")), oauth=spec.get("auth") == "oauth",
                     auth_header=header, query=query, also=also)
 
 
@@ -329,7 +333,7 @@ def spec_binding(spec):
 
 def new_kind(spec):
     """True for a proposed route that versions before 0.7 cannot load (see GRANT_SUFFIXES)."""
-    return any(k in spec for k in ("auth_header", "query", "also"))
+    return any(k in spec for k in ("auth_header", "query", "also")) or bool(minted.scope(spec.get("auth")))
 
 
 # Fixed upstream origins and protocols for API-billed model traffic.
@@ -367,7 +371,8 @@ def model_route(name, entry):
 #   .json    a plain route or join
 #   .grant   one with an end ("until"), a tool list or an OAuth sign-in
 #   .grant2  an AWS route
-#   .grant3  a key in a header of its own or in a query parameter, or more than one key
+#   .grant3  a key in a header of its own or in a query parameter, more than one key, or a
+#            token the broker fetches
 GRANT_SUFFIXES = (".json", ".grant", ".grant2", ".grant3")
 
 
@@ -420,13 +425,17 @@ def load_routes(path, now=None):
         except RoutesError as exc:
             _fail("api", name, str(exc))
         auth = e.get("auth", "{}" if query or prefix else None)
-        if not sigv4.scope(auth) and (not isinstance(auth, str) or auth.count("{}") != 1
-                                      or any(c in auth.replace("{}", "") for c in "{}\r\n")):
-            _fail("api", name, "auth must be a string containing {}, or sigv4:<region>/<service>@<role ARN>")
+        fetched = sigv4.scope(auth) or minted.scope(auth)
+        if not fetched and (not isinstance(auth, str) or auth.count("{}") != 1
+                            or any(c in auth.replace("{}", "") for c in "{}\r\n")):
+            _fail("api", name, "auth must be a string containing {}, sigv4:<region>/<service>@<role ARN>, "
+                  "client-credentials:<token URL>, google:<scopes> or github-app:<app>/<installation>")
         if (query or prefix) and auth != "{}":
             _fail("api", name, "auth has no meaning with query or prefix: the key is sent as it is stored")
-        if (sigv4.scope(auth) or e.get("oauth")) and (also or query or prefix or header != "Authorization"):
+        if (fetched or e.get("oauth")) and (also or query or prefix or header != "Authorization"):
             _fail("api", name, "header, query, prefix and also go with a fixed key only")
+        if minted.scope(auth) and e.get("oauth"):
+            _fail("api", name, "oauth is the owner's sign-in; it does not go with a token the broker fetches")
         ca = e.get("ca", "")
         if not isinstance(ca, str) or (ca and not (os.path.isabs(ca) and os.path.isfile(ca))):
             _fail("api", name, "ca must be the full path of a certificate file that exists")
@@ -442,7 +451,7 @@ def load_routes(path, now=None):
             _fail("api", name, str(exc))
         if not isinstance(e.get("oauth", False), bool):
             _fail("api", name, "oauth must be true or false")
-        routes.api[name] = ApiRoute(name, org, _item("api", name, e), upstream, auth,
+        routes.api[name] = ApiRoute(name, org, minted.item_ref(auth, _item("api", name, e)), upstream, auth,
                                     methods, paths, nodes, tools=tools, oauth=e.get("oauth", False),
                                     auth_header=header, query=query, prefix=prefix, also=also, ca=ca,
                                     own_port=up.port not in (None, 443))

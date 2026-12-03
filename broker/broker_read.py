@@ -31,13 +31,13 @@ import urllib.parse
 import urllib.request
 
 if __package__:
-    from .brokerlib import access_check, oauth, routes as routes_mod, sigv4
+    from .brokerlib import access_check, minted, oauth, routes as routes_mod, sigv4
     from .brokerlib.bwclient import Bw, BwError, ItemCache, split_ref
     from .brokerlib.httpbase import BrokerHandler, BrokerServer
     from .brokerlib.identity import Whois, peer_ip
 else:  # installed as a script next to brokerlib/
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from brokerlib import access_check, oauth, routes as routes_mod, sigv4
+    from brokerlib import access_check, minted, oauth, routes as routes_mod, sigv4
     from brokerlib.bwclient import Bw, BwError, ItemCache, split_ref
     from brokerlib.httpbase import BrokerHandler, BrokerServer
     from brokerlib.identity import Whois, peer_ip
@@ -490,8 +490,26 @@ class Handler(BrokerHandler):
                                     "the owner must let the stored key's user assume that role"), "role refused")
             except (OSError, http.client.HTTPException):
                 return self.deny(who, route, 502, "could not reach AWS for this route's role", "role unavailable")
+        mint = minted.scope(r.auth)
+        if mint:  # the stored item only fetches a short-lived token; that token is what is sent
+            try:
+                token = ctx["minted"].token(r.name, r.auth, ctx["cache"].peek(r.item))
+            except BwError:
+                return self.deny(who, route, 503, "bw-error", "bw-error")
+            except ValueError as e:
+                return self.deny(who, route, 502, f"the stored item is missing or is {e}; ask the owner to "
+                                 "replace it", "bad key form")
+            except minted.Refused as e:
+                if e.bad_key:
+                    post_mark(ctx["entry_url"], ctx["loopback_secret"], "suspect", split_ref(r.item)[0], r.org)
+                return self.deny(who, route, 502, f"the token service gave this route no token ({e.code}); "
+                                 + ("it refused the stored item: ask the owner to replace it" if e.bad_key else
+                                    "the owner must check what the stored item is allowed to do"), "token refused")
+            except (OSError, http.client.HTTPException):
+                return self.deny(who, route, 502, "could not reach the token service for this route",
+                                 "token unavailable")
         held = {}
-        if r.direct and not r.oauth and not aws:  # fixed values that fnox cannot place
+        if r.direct and not r.oauth and not aws and not mint:  # fixed values that fnox cannot place
             try:
                 held = held_keys(ctx, r)
             except BwError:
@@ -533,7 +551,8 @@ class Handler(BrokerHandler):
             return self.deny(who, route, 502, "unexpected model provider redirect")
         item = split_ref(r.item)[0]
         # An AWS route's refusal says nothing about the stored key: the role did not allow the action.
-        if resp.status in (401, 403) and not aws:
+        # The same goes for a token the broker fetched: the token service accepted the stored item.
+        if resp.status in (401, 403) and not aws and not mint:
             post_mark(ctx["entry_url"], ctx["loopback_secret"], "suspect", item, r.org)
         elif 200 <= resp.status < 300:
             post_mark(ctx["entry_url"], ctx["loopback_secret"], "unsuspect", item, r.org)
@@ -638,6 +657,8 @@ def build_server(args, **overrides):
         "pins": os.path.join(os.path.dirname(os.path.abspath(args.routes)), "approved-routes.d"),
         "aws": sigv4.Roles(lambda host: http.client.HTTPSConnection(  # AWS's token service, for AWS routes
             host, 443, timeout=access_check.TIMEOUT, context=ssl.create_default_context(cafile=SYSTEM_CAS))),
+        "minted": minted.Tokens(lambda host: http.client.HTTPSConnection(  # the other token services
+            host, 443, timeout=access_check.TIMEOUT, context=ssl.create_default_context(cafile=SYSTEM_CAS))),
         "now": time.time,  # approvals end by the calendar, not by this service's uptime
         "loopback_secret": secret,
         "entry_url": args.entry_url,
@@ -667,11 +688,13 @@ def list_tools(ctx, r):
     try:
         if sigv4.scope(r.auth):  # nothing for fnox to swap: the list is asked signed, as the route's role
             aws = ctx["aws"].creds(r.name, r.auth, ctx["cache"].peek(r.item))[:3]
+        elif minted.scope(r.auth):
+            held = {None: ctx["minted"].token(r.name, r.auth, ctx["cache"].peek(r.item))}
         elif r.direct:
             held = held_keys(ctx, r)
             if None in held.values():
                 return None
-    except (BwError, ValueError, sigv4.Refused, OSError, http.client.HTTPException):
+    except (BwError, ValueError, sigv4.Refused, minted.Refused, OSError, http.client.HTTPException):
         return None
 
     def connect(host):

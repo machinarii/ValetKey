@@ -15,6 +15,8 @@
 #   auth     the header's form, e.g. "Bearer {}"; "sigv4:<region>/<service>@<role ARN>" for an AWS
 #            service: the broker signs each request as that IAM role, which it gets with an item
 #            holding <access key ID>:<secret access key> of a user who may only assume the role
+#            "client-credentials:<token URL>", "google:<scopes>" or "github-app:<app>/<installation>":
+#            the broker fetches a short-lived token with the item and sends that
 #   paths    path prefixes allowed under the route, e.g. "/v1/" (fnox gets "/v1/**")
 #   header   optional: the header the key goes in, e.g. "xi-api-key" with auth = "{}"
 #   also     optional: more keys, each in its own header: { DD-APPLICATION-KEY = "dd-app-key" }

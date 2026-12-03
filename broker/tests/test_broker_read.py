@@ -698,6 +698,80 @@ also = {{{{ DD-APPLICATION-KEY = "dd-app-key" }}}}
         self.assertEqual((seen[-1][1]["dd-api-key"], seen[-1][1]["dd-application-key"]),
                          (["synthetic-dd-api-0123456789"], ["synthetic-dd-app-0123456789"]))
 
+    def test_a_route_sends_a_token_the_broker_fetched_and_never_the_stored_item(self):
+        from broker.brokerlib import minted
+        from broker.tests.test_minted import TokenService
+        seen, marks = [], []
+
+        class Upstream(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                seen.append(self.headers.get("Authorization"))
+                body = ("you sent " + seen[-1]).encode()
+                self.send_response(403 if self.path.endswith("/forbidden") else 200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        class Entry(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                marks.append((self.path, json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))))
+                self.send_response(204)
+                self.end_headers()
+
+        up, entry = serve(Upstream), serve(Entry)
+        for s in (up, entry):
+            self.addCleanup(s.server_close)
+            self.addCleanup(s.shutdown)
+        self.state(base_items() + [item("30", "graph-client", "org-local", ["c-local"], pw="app-id:app-secret-0123456789")])
+        self.start(org="local", machine="devbox", upstream_port=up.server_address[1],
+                   entry_url=f"http://127.0.0.1:{entry.server_address[1]}", routes=ROUTES + """
+[api.graph]
+org = "local"
+item = "graph-client"
+upstream = "https://127.0.0.1"
+auth = "client-credentials:https://login.example.com/tenant/token?scope=x"
+methods = ["GET"]
+paths = ["/v1"]
+nodes = ["devbox"]
+""")
+        ctx = self.srv.ctx
+        ctx["routes"].trusted_value_nodes, ctx["routes"].agent_nodes = [], ["devbox"]
+        ctx["routes"].api["graph"].upstream = f"https://127.0.0.1:{up.server_address[1]}"
+        service = TokenService(doc={"access_token": "synthetic-access-token-1", "expires_in": 3600})
+        ctx["minted"] = minted.Tokens(service, now=lambda: 1000)
+
+        status, _, body = self.get("/graph/v1/me", headers={"Authorization": "Bearer from-the-agent"})
+        self.assertEqual((status, seen), (200, ["Bearer synthetic-access-token-1"]))
+        self.assertEqual(body, b"you sent Bearer " + b"*" * len("synthetic-access-token-1"))  # an echo is masked
+        self.assertEqual(self.get("/graph/v1/me")[0], 200)
+        self.assertEqual(len(service.asked), 1)  # the token is kept, not fetched per call
+        self.assertNotIn("app-secret", self.audit.getvalue() + repr(seen))
+        # The service's own refusal says nothing about the stored item: it is not marked for replacement.
+        self.assertEqual(self.get("/graph/v1/forbidden")[0], 403)
+        time.sleep(0.2)
+        self.assertEqual([m for m in marks if m[0] == "/v1/suspect"], [])
+
+        # The token service refuses the stored item: nothing reaches the service, and the item is marked.
+        sent = len(seen)
+        self.state(base_items() + [item("30", "graph-client", "org-local", ["c-local"], pw="app-id:rotated-away-0123456789")])
+        ctx["cache"].invalidate()
+        service.status, service.doc = 401, {"error": "invalid_client"}
+        status, _, body = self.get("/graph/v1/me")
+        self.assertEqual((status, len(seen)), (502, sent))
+        self.assertIn(b"gave this route no token (invalid_client); it refused the stored item", body)
+        self.assertTrue(wait_for(lambda: ("/v1/suspect", {"name": "graph-client", "org": "local"}) in marks))
+        self.state(base_items() + [item("30", "graph-client", "org-local", ["c-local"], pw="no-colon-here")])
+        ctx["cache"].invalidate()
+        status, _, body = self.get("/graph/v1/me")
+        self.assertEqual(status, 502)
+        self.assertIn(b"the stored item is missing or is not <client ID>:<client secret>; ask the owner", body)
+
     def test_hider_masks_every_form_across_chunks_without_delay(self):
         import base64
         key = "synthetic-key-0123456789"

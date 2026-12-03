@@ -252,6 +252,9 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertEqual(broker_entry.auth_label("X-Api-Key", "{}"), "X-Api-Key header")
         self.assertEqual(broker_entry.auth_label("Authorization", "Bearer {}"), "Bearer token")
         self.assertEqual(broker_entry.auth_label("Authorization", "{}", "key"), "the query parameter key of the address")
+        self.assertEqual(broker_entry.auth_label("Authorization", "github-app:12345/678"),
+                         "Bearer token the broker fetches from GitHub for installation 678 of the app 12345; "
+                         "the app's private key itself is never sent")
         self.assertEqual(broker_entry.auth_label("Authorization", "{}", "", "/bot{}"), "part of the address: /bot<key>")
         own = {"name": "monitor", "org": "local", "item": "dd-api-key", "upstream": "https://api.example.com",
                "auth_header": "DD-API-KEY", "also": {"DD-APPLICATION-KEY": "dd-app-key"}, "methods": ["GET"],

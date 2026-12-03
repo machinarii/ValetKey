@@ -208,6 +208,12 @@ class ApprovalTests(unittest.TestCase):
         self.now += 30
         self.store.approve("laptop", join, totp(seed, self.now // 30))
         self.assertEqual(load_routes(self.routes, self.now).api["monitor"].nodes, ["devbox", "kls5"])
+        rid = self.store.propose("devbox", dict(SPEC, name="repos", upstream="https://api.github.com",
+                                                auth="github-app:12345/678"))  # a token the broker fetches
+        self.now += 30
+        self.store.approve("laptop", rid, totp(seed, self.now // 30))
+        self.assertEqual(sorted(f.name for f in (self.root / "approved-routes.d").glob("repos.*")), ["repos.grant3"])
+        self.assertEqual(load_routes(self.routes, self.now).api["repos"].item, SPEC["item"] + "/notes")
         grant = self.root / "approved-routes.d" / "monitor+kls5.json"
         self.assertEqual(json.loads(grant.read_text())["bind"]["also"], {"DD-APPLICATION-KEY": "dd-app-key"})
 

@@ -169,6 +169,36 @@ class LoadRoutesTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(routes.RoutesError):
                 routes.proposed_api(dict(spec, **bad), "devbox")
 
+    def test_a_route_can_use_a_token_the_broker_fetches(self):
+        api = ('[api.x]\norg = "local"\nupstream = "https://graph.example.com"\nmethods = ["GET"]\npaths = ["/v1"]\n'
+               'nodes = ["devbox"]\n')
+        client = "client-credentials:https://login.example.com/t/oauth2/token?scope=api%3A%2F%2Fx%2F.default"
+        r = self.load_text(api + f'item = "graph-client"\nauth = "{client}"\n').api["x"]
+        self.assertEqual((r.item, r.direct, r.place("TOK", "/v1/me", "", {})),
+                         ("graph-client", True, ("/v1/me", {"Authorization": "Bearer TOK"})))
+        self.assertEqual(routes.join_binding(r)["auth"], client)  # a join is tied to the token address and scope
+        google = "google:https://www.googleapis.com/auth/devstorage.read_only"
+        self.assertEqual(self.load_text(api + f'item = "gcp-key"\nauth = "{google}"\n').api["x"].item, "gcp-key/notes")
+        self.assertEqual(self.load_text(api + f'item = "gcp-key/notes"\nauth = "{google}"\n').api["x"].item, "gcp-key/notes")
+        for bad in (f'item = "k"\nauth = "{client}"\noauth = true\n', f'item = "k"\nauth = "{client}"\nquery = "t"\n',
+                    f'item = "k"\nauth = "{google}"\nheader = "X-Key"\n', 'item = "k"\nauth = "google:"\n',
+                    'item = "k"\nauth = "client-credentials:http://login.example.com/t"\n'):
+            with self.subTest(bad=bad), self.assertRaises(routes.RoutesError):
+                self.load_text(api + bad)
+        spec = dict(name="x", org="local", item="gcp-key", upstream="https://storage.googleapis.com",
+                    methods=["GET"], paths=["/storage/v1"], auth=google)
+        proposed = routes.proposed_api(spec, "devbox")
+        self.assertEqual((proposed.item, proposed.auth, routes.new_kind(spec)), ("gcp-key/notes", google, True))
+        app = dict(spec, upstream="https://api.github.com", paths=["/repos/acme"], auth="github-app:12345/678")
+        self.assertEqual(routes.proposed_api(app, "devbox").item, "gcp-key/notes")
+        self.assertEqual(routes.proposed_api(dict(spec, upstream="https://graph.example.com", auth=client), "devbox").item, "gcp-key")
+        # An agent cannot send a kind's tokens to another service, or to one that hands out credentials.
+        for bad in (dict(upstream="https://evil.example.com"), dict(upstream="https://iamcredentials.googleapis.com"),
+                    dict(app, upstream="https://uploads.example.com"), dict(auth=google, also={"X-Two": "other-key"}),
+                    dict(auth=google, query="key"), dict(auth="google:")):
+            with self.subTest(bad=bad), self.assertRaises(routes.RoutesError):
+                routes.proposed_api(dict(spec, **bad), "devbox")
+
     def test_bellhop_machines_are_named_apart_from_agents_and_owners(self):
         loaded = self.load_text('[security]\nagent_nodes = ["devbox"]\nbellhop_nodes = ["bellhop"]\n')
         self.assertEqual((loaded.bellhop_nodes, loaded.for_org("local").bellhop_nodes), (["bellhop"], ["bellhop"]))

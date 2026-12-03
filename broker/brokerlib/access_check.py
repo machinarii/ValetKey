@@ -13,7 +13,7 @@ import re
 import ssl
 import urllib.parse
 
-from . import sigv4
+from . import minted, sigv4
 
 TIMEOUT = 8
 MAX_BODY = 2 << 20
@@ -36,7 +36,8 @@ def check(routes, org, item, value, connect=https):
     """{"routes": [...]}: every [api.*] route of org that uses item, each with its probe result."""
     out = []
     for r in sorted(routes.api.values(), key=lambda r: r.name):
-        if r.org != org or item not in (r.item, *r.also.values()):
+        if r.org != org or item not in (r.item, *r.also.values(),
+                                        *([r.item[:-len("/notes")]] if minted.in_notes(r.auth) else [])):
             continue
         entry = {"name": r.name, "nodes": list(r.nodes), "upstream": r.upstream,
                  "methods": list(r.methods), "paths": list(r.paths)}
@@ -62,10 +63,21 @@ def probe(route, value, connect):
                     + ("It refused the key." if e.bad_key else "The key's user must be allowed to assume that role.")}
         except (OSError, http.client.HTTPException):
             return {"check": "error", "detail": "Could not reach AWS to check the key."}
+    fetched = False
+    if minted.scope(route.auth):  # the item's one job is to fetch the route's token: ask for one
+        try:
+            value, fetched = minted.mint(route.auth, value, connect)[0], True
+        except ValueError as e:
+            return {"check": "refused", "detail": f"The stored value is {e}."}
+        except minted.Refused as e:
+            return {"check": "refused", "detail": f"The token service gave no token ({e.code})."}
+        except (OSError, http.client.HTTPException):
+            return {"check": "error", "detail": "Could not reach the token service to check the key."}
     paths = [p for p in route.paths if looks_like_mcp(route, p)]
     if "POST" not in route.methods or not paths:
-        return {"check": "not-tested", "detail": ("AWS accepted the key and gave the route's role. " if aws else "")
-                + "Not an MCP server, so " + ("nothing more" if aws else "the key") + " was tested here."}
+        return {"check": "not-tested", "detail": ("AWS accepted the key and gave the route's role. " if aws else
+                                                  "The token service accepted the key and gave a token. " if fetched else "")
+                + "Not an MCP server, so " + ("nothing more" if aws or fetched else "the key") + " was tested here."}
     try:
         return redact(Session(route, paths[0], value, connect, aws).tools(), value)
     except Refused as e:

@@ -123,6 +123,26 @@ class AccessCheckTests(unittest.TestCase):
             lab.own_port = True
             self.assertEqual(self.run_check(lab)["routes"][0]["check"], "not-tested")
 
+    def test_a_token_the_broker_fetches_is_asked_for_and_used_for_the_tools(self):
+        from broker.tests.test_minted import TokenService
+        fetched = route()
+        fetched.auth = "client-credentials:https://login.example.com/token"
+        service = TokenService(doc={"access_token": KEY, "expires_in": 600})  # the fake server knows this one token
+        connect = lambda host: service(host) if host == "login.example.com" else self.connect(host)  # noqa: E731
+        rs = Routes()
+        rs.api[fetched.name] = fetched
+        [r] = access_check.check(rs, "local", "dns-api-key", "app-id:app-secret", connect=connect)["routes"]
+        self.assertEqual((r["check"], len(r["tools"]), len(service.asked)), ("ok", 4, 1))
+        self.assertNotIn("app-secret", json.dumps(r))
+        [r] = access_check.check(rs, "local", "dns-api-key", "no colon", connect=connect)["routes"]
+        self.assertEqual((r["check"], r["detail"]), ("refused", "The stored value is not <client ID>:<client secret>."))
+        service.status = 401
+        [r] = access_check.check(rs, "local", "dns-api-key", "app-id:app-secret", connect=connect)["routes"]
+        self.assertEqual(r["check"], "refused")
+        fetched.auth, fetched.item, fetched.methods = "github-app:12345/678", "dns-api-key/notes", ["GET"]
+        [r] = access_check.check(rs, "local", "dns-api-key", "not a key", connect=connect)["routes"]  # found by its item's name
+        self.assertEqual((r["check"], r["detail"]), ("refused", "The stored value is not a PEM private key."))
+
     def test_refused_key(self):
         [r] = self.run_check(route(), value="wrong-key-000000")["routes"]
         self.assertEqual(r["check"], "refused")

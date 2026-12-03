@@ -126,10 +126,80 @@ nodes    = ["devbox"]
 The name in `upstream` must be one the certificate is issued for. The broker must be able to
 reach the address: check its firewall and the tailnet policy.
 
+## A token the broker fetches
+
+Some services give no key that can be sent as it is. They give a secret that must first be
+exchanged for a token that lasts about an hour. The broker does the exchange, keeps the token
+until shortly before it ends, and sends it as `Authorization: Bearer <token>`. The stored secret
+goes to the token service only: never to the route's service, and never to the agent.
+
+Three kinds exist. Each is named in the route's `--auth` (or `auth =` in `routes.toml`).
+
+### A client ID and a client secret (OAuth client credentials)
+
+For an app registration that acts as itself, with no person signing in: Microsoft Graph and
+Azure, Auth0, PayPal, Spotify and many more.
+
+```sh
+valetkey-broker request graph-client --org local --purpose "directory API, app registration"
+valetkey-broker request-route directory --org local --item graph-client \
+  --auth "client-credentials:https://login.example.com/TENANT/oauth2/v2.0/token?scope=https%3A%2F%2Fapi.example.com%2F.default" \
+  --upstream https://api.example.com --method GET --path /v1.0/users
+```
+
+The owner enters `<client ID>:<client secret>` as one value. The address after
+`client-credentials:` is the service's token address. If the service wants a `scope`, an
+`audience` or a `resource`, add it after a `?`, escaped as in any address; those three are the
+only additions. The broker sends the pair in a Basic header, as the standard asks.
+
+### A Google service account
+
+```sh
+valetkey-broker request gcp-agent-key --org local --notes --purpose "storage, read only"
+valetkey-broker request-route storage --org local --item gcp-agent-key \
+  --auth google:https://www.googleapis.com/auth/devstorage.read_only \
+  --upstream https://storage.googleapis.com --method GET --path /storage/v1
+```
+
+The owner pastes the service account's JSON key file into the request's field for several
+lines. Separate several scopes with commas. The broker signs a short assertion with the key and
+asks Google for a token; it always asks Google's own token address, whatever the file names.
+What the agent can do is what the service account's roles and these scopes allow: keep both
+narrow.
+
+### A GitHub App
+
+```sh
+valetkey-broker request repos-app-key --org local --notes --purpose "GitHub App for the build agent"
+valetkey-broker request-route repos --org local --item repos-app-key \
+  --auth github-app:APP_ID/INSTALLATION_ID \
+  --upstream https://api.github.com --method GET --path /repos/acme
+```
+
+The owner pastes the app's private key (the `.pem` file GitHub gave). The app ID, or the app's
+client ID, and the installation ID are not secrets. The token has the permissions the
+installation was given.
+
+### Limits of fetched tokens
+
+- An agent can propose a Google route only to a `*.googleapis.com` address and a GitHub App
+  route only to `api.github.com`, and never to a service that hands out credentials (IAM,
+  service account credentials, Secret Manager). The owner can write any route in `routes.toml`.
+- A refusal by the service itself (`401` or `403`) does not mark the stored item for
+  replacement: the token service accepted it. A refusal by the token service does.
+- The token goes out as a Bearer token. Git over HTTPS with a GitHub App's token is not
+  covered; use a [fixed token for git](git-through-the-broker.md).
+- Keys must be RSA. Services that sign each request with an elliptic-curve key (App Store
+  Connect, for example) are not covered.
+- Signing uses Python's standard library. It is not constant-time, which is acceptable here:
+  the broker signs only its own short assertions, a few times an hour.
+- Tested against synthetic token services and with signatures checked by OpenSSL, not against
+  the real services.
+
 ## How these are sent
 
 fnox swaps a fixed key into one header on port 443, and the read service never sees the value.
 For everything else on this page except a header of its own (two keys, a key in the address,
-another port, a certificate file), the read service reads the value from the vault, adds it and
-connects straight to the service. The entry page's check of a new key does not test routes with
+another port, a certificate file, a token the broker fetches), the read service reads the value
+from the vault, adds it or exchanges it, and connects straight to the service. The entry page's check of a new key does not test routes with
 two keys or on your own network.

@@ -354,6 +354,10 @@ class BrokerTests(ClientCase):
             with self.subTest(bad=bad):
                 self.assertNotEqual(self.run_tool(*args, *bad).returncode, 0)
         self.assertEqual(len(self.srv.log), sent)  # refused here, nothing asked of the broker
+        for auth in ("client-credentials:https://login.example.com/t/token?scope=x", "github-app:12345/678",
+                     "google:https://www.googleapis.com/auth/cloud-platform"):
+            self.assertEqual(self.run_tool(*args, "--auth", auth).returncode, 0, auth)
+            self.assertEqual(self.srv.log[-1][2]["auth"], auth)
 
     def test_an_aws_route_request_names_region_service_and_role(self):
         args = ("broker", "request-route", "aws", "--org", "local", "--item", "aws-mcp-key", "--upstream",
