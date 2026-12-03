@@ -196,6 +196,14 @@ installation was given.
 - Tested against synthetic token services and with signatures checked by OpenSSL, not against
   the real services.
 
+## A sign-in with your own account (OAuth)
+
+For a service with no key at all, where a person signs in: most remote MCP servers. The request
+names the service's address with `--oauth`, the owner signs in on the entry page, and the route
+uses `--auth oauth`. The broker keeps the token and renews it. A service that wants an app
+registered by hand, or a client metadata document, works too: the owner enters the app's client
+ID on the entry page. See [Services you sign in to](oauth-sign-in.md).
+
 ## How these are sent
 
 fnox swaps a fixed key into one header on port 443, and the read service never sees the value.

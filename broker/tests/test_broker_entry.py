@@ -467,7 +467,7 @@ class BrokerEntryTest(unittest.TestCase):
         link = re.search(r'<a class="button" href="/entry(/oauth/start/%s\?sig=[0-9a-f]{64})">Sign in</a>' % rid, page)
         self.assertTrue(link, page[-3000:])
         self.assertIn("You sign in at <b class=\"id\">127.0.0.1</b>", page)
-        self.assertNotIn(f'name="id" value="{rid}"', page)  # no value field for it
+        self.assertNotIn('name="value"', page)  # no value field for it
         self.assertEqual(self.req(link[1], peer=AGENT_IP)[0], 403)
         self.assertEqual(self.req(f"/oauth/start/{rid}?sig={'0' * 64}", peer=OWNER_IP)[0], 403)
         status, headers, _ = self.req(link[1], peer=OWNER_IP)
@@ -509,6 +509,9 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertEqual(json.loads(renew("no-such-item")[2]), {"result": "not a sign-in"})
 
     def test_a_sign_in_that_cannot_start_says_why_on_the_page(self):
+        self.no_registration()
+
+    def no_registration(self):
         from broker.brokerlib import oauth
         from broker.tests.fake_oauth import FakeOAuth, local_fetch
         fake = FakeOAuth(register=False)
@@ -523,6 +526,58 @@ class BrokerEntryTest(unittest.TestCase):
         page = self.req(headers["Location"].removeprefix("/entry"), peer=OWNER_IP)[2].decode()
         self.assertIn("this service wants an app registered by hand", page)
         self.assertEqual(self.items_named("notes-oauth"), [])
+        return fake, rid, page
+
+    def test_the_owner_signs_in_with_an_app_registered_by_hand(self):
+        fake, rid, page = self.no_registration()
+        fake.app, ctx, token = ("my-app", "s3cr3t-value"), self.srv.ctx, self.page_token()
+        # the form is open under the request that needs it, with the address to register
+        self.assertIn('<details class="tools" open><summary>Use an app you registered</summary>', page)
+        self.assertIn("<code>https://broker.test.ts.net/entry/oauth/callback</code>", page)
+        app = {"id": rid, "token": token, "client_id": " my-app ", "client_secret": "s3cr3t-value", "scope": "read"}
+        self.assertEqual(self.req("/oauth-app", "POST", peer=AGENT_IP, form=app)[0], 403)
+        self.assertEqual(self.req("/oauth-app", "POST", peer=OWNER_IP, form=dict(app, token="x"))[0], 403)
+        self.assertEqual(self.req("/oauth-app", "POST", peer=OWNER_IP, form=dict(app, id="r_aaaaaaaaaa"))[0], 409)
+        status, headers, _ = self.req("/oauth-app", "POST", peer=OWNER_IP, form=dict(app, client_id="two words"))
+        self.assertIn("Error+400", headers["Location"])
+        self.assertEqual(ctx["oauth_apps"], {})
+        status, headers, _ = self.req("/oauth-app", "POST", peer=OWNER_IP, form=app)
+        self.assertEqual(status, 303)
+        page = self.req(headers["Location"].removeprefix("/entry"), peer=OWNER_IP)[2].decode()
+        self.assertIn('Signs in with your app <b class="id">my-app</b>', page)
+        self.assertIn("App noted. Press Sign in within ten minutes.", page)
+        self.assertNotIn("s3cr3t-value", page + headers["Location"])
+
+        def sign_in(rid):
+            start = f"/oauth/start/{rid}?sig={broker_entry.oauth_sig(ctx, rid)}"
+            status, headers, _ = self.req(start, peer=OWNER_IP)
+            self.assertEqual((status, headers["Location"].split("?")[0]), (303, fake.base + "/authorize"), headers)
+            self.assertNotIn("s3cr3t-value", headers["Location"])
+            back = urllib.parse.urlsplit(fake.sign_in(headers["Location"]))
+            return self.req("/oauth/callback?" + back.query, peer=OWNER_IP)[1]["Location"]
+        self.assertEqual(sign_in(rid), f"/entry/access/{rid}")
+        stored = self.items_named("notes-oauth")[0]
+        state = json.loads(stored["notes"])
+        self.assertEqual(({stored["login"]["password"]}, state["own"], state["client_id"], state["scope"]),
+                         (fake.access, True, "my-app", "read"))
+        self.assertEqual(ctx["oauth_apps"], {})  # forgotten once the sign-in is stored
+        self.assertNotIn("s3cr3t-value", self.audit.getvalue())
+        # signing in again uses the app stored with the earlier sign-in, for the same service only
+        again = json.loads(self.req("/v1/requests", "POST", {"name": "notes-oauth", "org": "local", "purpose": "p",
+                                                             "oauth": fake.base + "/mcp", "replace": True})[2])["id"]
+        self.assertEqual(sign_in(again), f"/entry/access/{again}")
+        self.assertEqual({self.items_named("notes-oauth")[0]["login"]["password"]} & fake.access, fake.access)
+        self.assertIsNone(ctx["entry"].oauth_app("notes-oauth", "local", "https://other.example.com/mcp"))
+        self.assertIsNone(ctx["entry"].oauth_app("no-such-item", "local", fake.base + "/mcp"))
+        self.assertEqual(self.read_bw()["status"], "locked")
+        # a noted app is forgotten after ten minutes
+        third = json.loads(self.req("/v1/requests", "POST", {"name": "other-oauth", "org": "local", "purpose": "p",
+                                                             "oauth": fake.base + "/mcp"})[2])["id"]
+        self.assertEqual(self.req("/oauth-app", "POST", peer=OWNER_IP, form=dict(app, id=third))[0], 303)
+        self.assertEqual(list(ctx["oauth_apps"]), [third])
+        self.now += 601
+        self.assertIsNone(broker_entry.noted_app(ctx, third))
+        self.assertEqual(ctx["oauth_apps"], {})
 
     def request(self, name, org="infra", project=None, field="password", purpose="testing",
                 replace=False, peer=AGENT_IP):

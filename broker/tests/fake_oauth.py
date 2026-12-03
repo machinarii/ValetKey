@@ -12,12 +12,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from broker.brokerlib import oauth
 
 
-def local_fetch(url, form=None, body=None):
+def local_fetch(url, form=None, body=None, auth=None):
     """What oauth.public_fetch does, for the fake server on loopback over plain http."""
     parts = urllib.parse.urlsplit(url)
     conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=5)
     try:
-        return oauth._exchange(conn, parts, form, body)
+        return oauth._exchange(conn, parts, form, body, auth)
     finally:
         conn.close()
 
@@ -25,6 +25,8 @@ def local_fetch(url, form=None, body=None):
 class FakeOAuth:
     def __init__(self, lasts=3600, register=True):
         self.lasts, self.register = lasts, register
+        self.app = None  # (client ID, client secret) of an app registered by hand: no other client gets a token
+        self.ways = None  # how the token address takes a secret, as the metadata lists it
         self.codes, self.refresh, self.access, self.seen, self.n = {}, {}, set(), [], 0
         fake = self
 
@@ -56,6 +58,8 @@ class FakeOAuth:
                             "token_endpoint": fake.base + "/token", "code_challenge_methods_supported": ["S256"]}
                     if fake.register:
                         meta["registration_endpoint"] = fake.base + "/register"
+                    if fake.ways:
+                        meta["token_endpoint_auth_methods_supported"] = fake.ways
                     return self.reply(200, meta)
                 if parts.path == "/authorize":  # the owner "signs in" and is sent back at once
                     code = fake.new("code")
@@ -73,6 +77,13 @@ class FakeOAuth:
                 if path == "/token":
                     form = dict(urllib.parse.parse_qsl(raw.decode()))
                     fake.seen.append(("POST", path, {k: v for k, v in form.items() if k in ("grant_type", "resource")}))
+                    given = self.headers.get("Authorization") or ""
+                    if given.startswith("Basic "):  # the client and its secret in the header, not the form
+                        if "client_id" in form or "client_secret" in form:
+                            return self.reply(400, {"error": "invalid_request"})
+                        client, _, secret = base64.b64decode(given[6:]).decode().partition(":")
+                        form.update(client_id=urllib.parse.unquote(client), client_secret=urllib.parse.unquote(secret),
+                                    basic="1")
                     return self.reply(*fake.token(form))
                 if path == "/mcp":
                     given = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
@@ -90,6 +101,9 @@ class FakeOAuth:
         return f"synthetic-{kind}-{self.n:04d}"
 
     def token(self, form):
+        sent = (form.get("client_id"), form.get("client_secret", ""))
+        if self.app and (sent != self.app or bool(form.get("basic")) != (self.ways == ["client_secret_basic"])):
+            return 401, {"error": "invalid_client"}
         if form.get("grant_type") == "authorization_code":
             asked = self.codes.pop(form.get("code"), None)
             digest = base64.urlsafe_b64encode(hashlib.sha256(form.get("code_verifier", "").encode()).digest())

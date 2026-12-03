@@ -69,6 +69,50 @@ class OAuthTests(unittest.TestCase):
         with self.assertRaises(oauth.Failed):  # production accepts https addresses only
             oauth.Client(local_fetch).start(self.resource, BACK)
 
+    def test_an_app_registered_by_hand_signs_in_without_registration(self):
+        self.fake.register, self.fake.app = False, ("my-app", "s3cr3t/+")
+        app = {"client_id": "my-app", "client_secret": "s3cr3t/+", "scope": "read"}
+
+        def sign_in(app, now=1000):
+            address, _, pending = self.client.start(self.resource, BACK, app)
+            self.assertNotIn("s3cr3t", address)
+            asked = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(address).query))
+            code = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.fake.sign_in(address)).query))["code"]
+            return asked, self.client.finish(pending, code, now)
+        asked, (token, state) = sign_in(app)
+        self.assertEqual((asked["client_id"], asked["scope"], asked["resource"]), ("my-app", "read", self.resource))
+        self.assertEqual([p for m, p, q in self.fake.seen if p == "/register"], [])
+        self.assertIn(token, self.fake.access)
+        self.assertEqual((state["own"], state["scope"], state["client_id"], "basic" in state), (True, "read", "my-app", False))
+        newer, state2 = self.client.refresh(state, 5000)
+        self.assertEqual((newer in self.fake.access, state2["own"], state2["scope"]), (True, True, "read"))
+        with self.assertRaises(oauth.Failed) as failed:
+            sign_in(dict(app, client_secret="wrong"))
+        self.assertNotIn("wrong", str(failed.exception))
+        # no scopes of its own: the ones the service lists; a service that takes the secret only in a header
+        self.fake.ways = ["client_secret_basic"]
+        asked, (token, state) = sign_in(dict(app, scope=""))
+        self.assertEqual((asked["scope"], state["basic"], token in self.fake.access), ("read write", True, True))
+        self.assertIn(self.client.refresh(state, 5000)[0], self.fake.access)
+
+    def test_what_the_service_says_about_itself_shapes_the_sign_in(self):
+        google = {"authorization_endpoint": "https://accounts.google.com/o/oauth2/v2/auth",
+                  "token_endpoint": "https://oauth2.googleapis.com/token"}
+        address, _, _ = oauth.Client(lambda url, **kw: (200, google)).start(
+            "https://mcp.example.com/mcp", BACK, {"client_id": "my-app"})
+        asked = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(address).query))
+        self.assertEqual((asked["access_type"], asked["prompt"]), ("offline", "consent"))
+        takes_doc = dict(google, client_id_metadata_document_supported=True)
+        with self.assertRaisesRegex(oauth.Failed, "registered by hand or a client metadata document"):
+            oauth.Client(lambda url, **kw: (200, takes_doc)).start("https://mcp.example.com/mcp", BACK)
+        ok = {"client_id": "https://client.example.com/valetkey.json", "client_secret": "", "scope": "a b:c"}
+        self.assertIsNone(oauth.app_problem(ok))
+        for bad in ({"client_id": ""}, {"client_id": "two words"}, {"client_id": "x" * 501}, {"client_id": "caf\u00e9"},
+                    {"client_secret": "a b"}, {"client_secret": "line\nbreak"}, {"scope": "a  b"}, {"scope": " a"},
+                    {"scope": "a\tb"}, {"scope": "s" * 1001}):
+            with self.subTest(bad=bad):
+                self.assertIsInstance(oauth.app_problem({**ok, **bad}), str)
+
     def test_only_public_https_addresses_are_fetched(self):
         for url in ("http://example.com/", "https://example.com:8443/", "https://user@example.com/",
                     "https://127.0.0.1/", "https://[::1]/", "https://10.0.0.5/", "https://192.168.1.1/",

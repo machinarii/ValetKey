@@ -27,7 +27,8 @@ If the tool needs no key or login, stop here and install it on the agent's machi
 
 For OAuth sign-in, follow [Services you sign in to](oauth-sign-in.md): the request names the
 server's address with `--oauth`, the owner signs in on the entry page, and the route uses
-`--auth oauth`. A service that wants an app registered by hand is not supported; leave such a
+`--auth oauth`. For a service that wants an app registered by hand, the owner registers it and
+enters its client ID on the entry page. If the service still cannot be used this way, leave the
 server unconfigured rather than signing in from an agent machine.
 
 ## Step 2: write the manifest

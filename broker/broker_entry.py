@@ -16,6 +16,7 @@ the state file, a response, an exception or an audit line.
 """
 import argparse
 import base64
+import contextlib
 import datetime
 import hashlib
 import hmac
@@ -275,34 +276,53 @@ class Entry:
                           else f"no collection {key}")
         return cols[key], None
 
+    @contextlib.contextmanager
+    def _sign_in(self, name, org):
+        """(the unlocked vault, the item's sign-in state or None, the item); locked again after."""
+        session = None
+        try:
+            session = Bw(env=self.bw_env).unlock(self.unlock_file)
+            bw = Bw(env={**self.bw_env, "BW_SESSION": session})
+            bw.sync()
+            item = next((i for i in bw.list_items(self.org_ids[org]["org_id"]) if i.get("name") == name), None)
+            yield bw, oauth.state_of(item.get("notes")) if item else None, item
+        finally:
+            try:
+                Bw(env=dict(self.bw_env, **({"BW_SESSION": session} if session else {}))).lock()
+            except BwError:
+                pass
+
+    def oauth_app(self, name, org, resource):
+        """The owner's own app kept with the stored sign-in to the same service, so signing in
+        again needs no typing. None when there is none, or the vault cannot be read."""
+        with self.write_lock:
+            try:
+                with self._sign_in(name, org) as (_, state, _item):
+                    if state and state.get("own") and state.get("resource") == resource:
+                        return {k: state.get(k) or "" for k in ("client_id", "client_secret", "scope")}
+            except Exception:
+                pass
+        return None
+
     def oauth_refresh(self, name, org):
         """Renew an OAuth item's token in place, for the read service. Returns "ok", "fresh"
         (someone renewed it already) or why it could not be done; never token text."""
         with self.write_lock:
-            session, result = None, "bw-error"
+            result = "bw-error"
             try:
-                session = Bw(env=self.bw_env).unlock(self.unlock_file)
-                bw = Bw(env={**self.bw_env, "BW_SESSION": session})
-                bw.sync()
-                item = next((i for i in bw.list_items(self.org_ids[org]["org_id"]) if i.get("name") == name), None)
-                state = oauth.state_of(item.get("notes")) if item else None
-                if state is None:
-                    result = "not a sign-in"
-                elif not oauth.due(state, self.clock()):
-                    result = "fresh"
-                else:
-                    token, state = self.oauth.refresh(state, self.clock())
-                    bw.set_item(item["id"], token, json.dumps(state))
-                    token, result = None, "ok"
+                with self._sign_in(name, org) as (bw, state, item):
+                    if state is None:
+                        result = "not a sign-in"
+                    elif not oauth.due(state, self.clock()):
+                        result = "fresh"
+                    else:
+                        token, state = self.oauth.refresh(state, self.clock())
+                        bw.set_item(item["id"], token, json.dumps(state))
+                        token, result = None, "ok"
             except oauth.Failed as exc:
                 result = str(exc)
             except Exception:
                 pass
-            finally:
-                try:
-                    Bw(env=dict(self.bw_env, **({"BW_SESSION": session} if session else {}))).lock()
-                except BwError:
-                    pass
         if result in ("ok", "fresh"):
             self.refresh(org)
         elif result != "bw-error":  # shown on the entry page: the owner signs in again
@@ -511,6 +531,7 @@ class Handler(BrokerHandler):
             return self.only("GET", who, f"request/{m.group(1)}") or self.show(who, m.group(1))
         forms = {"/submit": self.submit_form, "/replace": self.replace_form, "/ignore": self.ignore_form,
                  "/remove": self.remove_request_form, "/remove-key": self.remove_key_form,
+                 "/oauth-app": self.oauth_app_form,
                  "/ignore-similar": self.ignore_similar_form, "/ignore-expired": self.ignore_expired_form}
         known = path in ("/v1/requests", "/v1/replace", "/") or path in forms or m
         if not known:
@@ -826,8 +847,9 @@ class Handler(BrokerHandler):
         r = ctx["store"].get(rid)
         if not r or r.status != "pending" or not r.oauth:
             return self.deny(who, route, 409, "this request is not waiting for a sign-in")
+        app = noted_app(ctx, rid) or (ctx["entry"].oauth_app(r.name, r.org, r.oauth) if r.replace else None)
         try:
-            address, ticket, pending = ctx["entry"].oauth.start(r.oauth, ctx["public_url"] + "/oauth/callback")
+            address, ticket, pending = ctx["entry"].oauth.start(r.oauth, ctx["public_url"] + "/oauth/callback", app)
         except oauth.Failed as exc:
             return self.redirect(who, route, str(exc), "sign-in not started", rid, 502)
         now, waiting = ctx["clock"](), ctx["oauth_pending"]
@@ -835,6 +857,27 @@ class Handler(BrokerHandler):
             waiting.pop(old, None)
         waiting[ticket] = dict(pending, rid=rid, who=who, until=now + oauth.PENDING_FOR)
         self.see_other(who, route, address, "sign-in started")
+
+    def oauth_app_form(self, who):
+        """The owner's own app at a service that registers none by itself. Kept in memory for
+        the sign-in that follows: the page's forms may not lead to another site, so the owner
+        presses Sign in next."""
+        form = self.form_body(who, "entry")
+        if form is None:
+            return
+        ctx, rid = self.server.ctx, form.get("id", "")
+        r = ctx["store"].get(rid) if REQ_PATH.match(f"/v1/requests/{rid}") else None
+        if not r or r.status != "pending" or not r.oauth:
+            return self.deny(who, "entry", 409, "this request is not waiting for a sign-in")
+        route = f"request/{rid}"
+        app = {k: " ".join(form.get(k, "").split()) for k in ("client_id", "client_secret", "scope")}
+        form = None
+        problem = oauth.app_problem(app)
+        if problem:
+            return self.redirect(who, route, problem, "app refused", rid, 400)
+        noted_app(ctx, rid)  # forgets the old ones
+        ctx["oauth_apps"][rid] = dict(app, until=ctx["clock"]() + oauth.PENDING_FOR)
+        self.redirect(who, route, "App noted. Press Sign in within ten minutes.", "app noted", rid)
 
     def oauth_callback(self, who, query):
         """The service sent the owner back: swap the code for tokens and store them."""
@@ -855,6 +898,7 @@ class Handler(BrokerHandler):
         status, result = self.submit(rid, token, None, json.dumps(state))
         token = state = None
         if outcome(result) in ("stored", "replaced"):
+            ctx["oauth_apps"].pop(rid, None)
             return self.see_other(who, route, f"{ctx['prefix']}/access/{rid}", outcome(result))
         self.redirect(who, route, result, outcome(result), rid, status)
 
@@ -1101,6 +1145,15 @@ def oauth_sig(ctx, rid):
     return hmac.digest(ctx["page_token"].encode(), f"oauth/{rid}".encode(), "sha256").hex()
 
 
+def noted_app(ctx, rid):
+    """The owner's own app noted for a sign-in request in the last ten minutes, or None. Older
+    ones, and all but the last twenty, are forgotten here."""
+    apps, now = ctx["oauth_apps"], ctx["clock"]()
+    for old in [k for k, a in list(apps.items()) if a["until"] <= now] + list(apps)[:-20]:
+        apps.pop(old, None)
+    return apps.get(rid)
+
+
 def auth_label(header, auth, query="", prefix=""):
     """How a route sends its key, in words: "Bearer token", "Basic (stored value)", "X-Api-Key header"."""
     if query or prefix:
@@ -1259,16 +1312,35 @@ def render_lists(ctx, result="", rid=""):
             flags += f'<p class="flag">Last attempt: {e(r.result)}</p>'
         if r.oauth:  # nothing to paste: the owner signs in at the service itself
             host = urllib.parse.urlsplit(r.oauth).hostname or ""
+            app, i = noted_app(ctx, r.id), e(r.id)
+            using = (f'<p class="hint">Signs in with your app <b class="id">{e(app["client_id"])}</b>.</p>'
+                     if app else "")
+            asked = r.id == rid and "registered by hand" in result
+            own_app = (
+                f'<details class="tools"{" open" if asked else ""}><summary>Use an app you registered</summary>'
+                f'<form method="post" action="{prefix}/oauth-app"><input type="hidden" name="id" value="{i}">{hidden}'
+                '<p class="hint">For a service that registers no app by itself. Register one in the service\'s '
+                'developer settings, often called an OAuth app or client, with this callback address:</p>'
+                f'<p><code>{e(ctx["public_url"])}/oauth/callback</code></p>'
+                f'<label for="ci-{i}">Client ID</label><input id="ci-{i}" class="text" type="text" name="client_id" '
+                'required autocomplete="off" autocapitalize="off" spellcheck="false">'
+                f'<label for="cs-{i}">Client secret, if the service gave one</label>'
+                f'<input id="cs-{i}" type="password" name="client_secret" autocomplete="off">'
+                f'<label for="sc-{i}">Scopes, if the service\'s guide names them</label><input id="sc-{i}" class="text" '
+                'type="text" name="scope" autocomplete="off" autocapitalize="off" spellcheck="false">'
+                '<p class="hint">Stored in the vault with the sign-in. Signing in again later uses the stored '
+                'app unless you enter another.</p>'
+                '<div class="actions"><button type="submit" class="quiet">Use this app</button></div></form></details>')
             out.append(
                 f'<li><div class="head"><span class="name">{e(r.name)}</span>'
                 f'<span class="age">{e(age_text(now - r.created))} · {timer(r.created + EXPIRE_AFTER - now)}</span></div>'
                 f'<p class="meta">{e(where)}</p><p class="purpose">{e(r.purpose)}</p>{flags}'
                 f'<p class="check">You sign in at <b class="id">{e(host)}</b> with your own account. Continue '
                 'only if that is the service you expect. The broker keeps the token and renews it; '
-                'agents never see it.</p>'
+                f'agents never see it.</p>{using}'
                 f'<div class="actions main">{drop}<a class="button" href="{prefix}/oauth/start/{e(r.id)}'
                 f'?sig={oauth_sig(ctx, r.id)}">{"Sign in again" if r.replace else "Sign in"}</a></div>'
-                f'{drop_form}{note if r.id == rid else ""}</li>')
+                f'{drop_form}{note if r.id == rid else ""}{own_app}</li>')
             placed = placed or r.id == rid
             continue
         fid = f"v-{e(r.id)}"
@@ -1459,6 +1531,7 @@ def build_server(args, **overrides):
         "access_check": access_check.check,
         "public_url": f"https://{entry_conf.tailnet_name}{args.public_prefix.rstrip('/')}",
         "oauth_pending": {},  # sign-ins under way: ticket -> what finishing needs; memory only
+        "oauth_apps": {},  # an owner's own app, noted for the sign-in that follows: request id -> app; memory only
     }
     ctx.update(overrides)
     return BrokerServer((args.bind, args.port), Handler, ctx)

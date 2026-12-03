@@ -1,5 +1,6 @@
 """OAuth sign-in for a service, the way MCP servers offer it: discovery (RFC 9728, RFC 8414),
-dynamic client registration (RFC 7591), authorization code with PKCE, and refresh.
+dynamic client registration (RFC 7591) or an app the owner registered at the service,
+authorization code with PKCE, and refresh.
 
 Only valetkey-broker-entry signs in and refreshes; the read service only reads `state_of`. The
 access token is the vault item's value. Everything a refresh needs is JSON in its notes.
@@ -26,7 +27,7 @@ class Failed(Exception):
     """A sign-in or refresh step failed. The text is for the owner or an agent to read."""
 
 
-def public_fetch(url, form=None, body=None):
+def public_fetch(url, form=None, body=None, auth=None):
     """(status, JSON reply or None). https on port 443 to an address on the public internet only:
     the addresses come from an agent's request and from documents a service returns, and must
     not reach machines on the tailnet or the broker itself. No redirect is followed."""
@@ -45,15 +46,15 @@ def public_fetch(url, form=None, body=None):
         # Connect to the address that was checked, not to whatever the name says a moment later.
         sock = socket.create_connection((sorted(found)[0], 443), timeout=TIMEOUT)
         conn.sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
-        return _exchange(conn, parts, form, body)
+        return _exchange(conn, parts, form, body, auth)
     except (OSError, http.client.HTTPException):
         raise Failed(f"could not reach {host}") from None
     finally:
         conn.close()
 
 
-def _exchange(conn, parts, form, body):
-    headers = {"Accept": "application/json", "User-Agent": "valetkey"}
+def _exchange(conn, parts, form, body, auth=None):
+    headers = {"Accept": "application/json", "User-Agent": "valetkey", **({"Authorization": auth} if auth else {})}
     data = None
     if form is not None:
         data = urllib.parse.urlencode(form).encode()
@@ -84,6 +85,18 @@ def due(state, now):
     """True when the access token has run out, or is about to."""
     ends = state.get("expires_at")
     return isinstance(ends, (int, float)) and ends - EARLY <= now
+
+
+def app_problem(app):
+    """Why the owner's own app (client ID, client secret, scopes) cannot be used, or None."""
+    plain = r"[\x21-\x7e]{1,500}"
+    if not re.fullmatch(plain, app.get("client_id", "")):
+        return "the client ID is one word of plain characters, as the service shows it"
+    if not re.fullmatch(f"(?:{plain})?", app.get("client_secret", "")):
+        return "the client secret is one word of plain characters, or empty"
+    if not re.fullmatch(r"(?:[\x21-\x7e]+(?: [\x21-\x7e]+)*)?", app.get("scope", "")) or len(app.get("scope", "")) > 1000:
+        return "scopes are plain words with one space between them"
+    return None
 
 
 class Client:
@@ -138,12 +151,39 @@ class Client:
                 return meta, " ".join(scopes)[:1000]
         raise Failed("this service does not offer an OAuth sign-in that ValetKey can find")
 
-    def start(self, resource, redirect):
+    def start(self, resource, redirect, app=None):
         """(address to send the owner's browser to, what `finish` needs). Registers ValetKey as
-        a client of the service first."""
+        a client of the service first, unless `app` is a client the owner registered there:
+        {"client_id", "client_secret", "scope"}, the last two possibly empty."""
         meta, scope = self.discover(resource)
-        if "registration_endpoint" not in meta:
-            raise Failed("this service wants an app registered by hand, which ValetKey cannot do yet")
+        if app:
+            doc, scope = app, app.get("scope") or scope
+        elif "registration_endpoint" not in meta:
+            or_doc = " or a client metadata document" if meta.get("client_id_metadata_document_supported") is True else ""
+            raise Failed(f'this service wants an app registered by hand{or_doc}: open "Use an app you '
+                         'registered" under this request')
+        else:
+            doc = self._register(meta, redirect)
+        secret = doc.get("client_secret") if isinstance(doc.get("client_secret"), str) else ""
+        verifier = secrets.token_urlsafe(48)
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+        ticket = secrets.token_urlsafe(32)
+        query = {"response_type": "code", "client_id": doc["client_id"], "redirect_uri": redirect,
+                 "state": ticket, "code_challenge": challenge, "code_challenge_method": "S256",
+                 "resource": resource, **({"scope": scope} if scope else {})}
+        if urllib.parse.urlsplit(meta["authorization_endpoint"]).hostname == "accounts.google.com":
+            query.update(access_type="offline", prompt="consent")  # Google renews only a sign-in asked for this way
+        sep = "&" if "?" in meta["authorization_endpoint"] else "?"
+        # A secret goes in the form unless the service lists its ways and takes only the header.
+        ways = meta.get("token_endpoint_auth_methods_supported")
+        basic = bool(secret) and isinstance(ways, list) and "client_secret_post" not in ways \
+            and "client_secret_basic" in ways
+        pending = {"verifier": verifier, "redirect": redirect, "resource": resource,
+                   "token_endpoint": meta["token_endpoint"], "client_id": doc["client_id"], "client_secret": secret,
+                   **({"own": True, "scope": app.get("scope", "")} if app else {}), **({"basic": True} if basic else {})}
+        return meta["authorization_endpoint"] + sep + urllib.parse.urlencode(query), ticket, pending
+
+    def _register(self, meta, redirect):
         status, doc = self.fetch(self._url(meta["registration_endpoint"], "registration"), body={
             "client_name": "ValetKey", "redirect_uris": [redirect], "response_types": ["code"],
             "grant_types": ["authorization_code", "refresh_token"], "token_endpoint_auth_method": "none"})
@@ -154,29 +194,23 @@ class Client:
             said = " ".join(" ".join(s for s in said if isinstance(s, str)).split())
             said = "".join(c for c in said if c.isascii() and c.isprintable() and c not in '<>"')[:200]
             raise Failed("the service did not accept ValetKey as a client" + (f'; it said: "{said}"' if said else ""))
-        verifier = secrets.token_urlsafe(48)
-        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-        ticket = secrets.token_urlsafe(32)
-        query = {"response_type": "code", "client_id": doc["client_id"], "redirect_uri": redirect,
-                 "state": ticket, "code_challenge": challenge, "code_challenge_method": "S256",
-                 "resource": resource, **({"scope": scope} if scope else {})}
-        sep = "&" if "?" in meta["authorization_endpoint"] else "?"
-        pending = {"verifier": verifier, "redirect": redirect, "resource": resource,
-                   "token_endpoint": meta["token_endpoint"], "client_id": doc["client_id"],
-                   "client_secret": doc.get("client_secret") if isinstance(doc.get("client_secret"), str) else ""}
-        return meta["authorization_endpoint"] + sep + urllib.parse.urlencode(query), ticket, pending
+        return doc
 
     def _token(self, state, form, now, old_refresh=""):
-        form = dict(form, client_id=state["client_id"], resource=state["resource"])
-        if state.get("client_secret"):
-            form["client_secret"] = state["client_secret"]
-        status, doc = self.fetch(self._url(state["token_endpoint"], "token"), form=form)
+        form, secret, more = dict(form, resource=state["resource"]), state.get("client_secret"), {}
+        if secret and state.get("basic"):
+            pair = urllib.parse.quote(state["client_id"], safe="") + ":" + urllib.parse.quote(secret, safe="")
+            more["auth"] = "Basic " + base64.b64encode(pair.encode()).decode()
+        else:
+            form.update(client_id=state["client_id"], **({"client_secret": secret} if secret else {}))
+        status, doc = self.fetch(self._url(state["token_endpoint"], "token"), form=form, **more)
         if status != 200 or not isinstance(doc, dict) or not isinstance(doc.get("access_token"), str) \
                 or not doc["access_token"]:
             raise Failed("the service did not give a token" if status < 500 else "the service is not answering")
         lasts = doc.get("expires_in")
         new = {"valetkey_oauth": 1, "token_endpoint": state["token_endpoint"], "client_id": state["client_id"],
                "client_secret": state.get("client_secret", ""), "resource": state["resource"],
+               **{k: state[k] for k in ("own", "scope", "basic") if state.get(k)},
                "refresh_token": doc["refresh_token"] if isinstance(doc.get("refresh_token"), str) else old_refresh,
                "expires_at": int(now + lasts) if isinstance(lasts, (int, float)) and not isinstance(lasts, bool)
                and lasts > 0 else None}
