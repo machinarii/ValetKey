@@ -701,7 +701,7 @@ class Handler(BrokerHandler):
                 card = (intro + '<div class="approve">' + card
                         + f'<form method="post" action="{html.escape(ctx["prefix"])}/{kind}/{rid}">'
                          f'<input type="hidden" name="token" value="{token}">'
-                         + (f'<p class="deadline">{timer(expires - ctx["clock"](), "This link expires in ", "This link has expired")}</p>'
+                         + (f'<p class="deadline">{timer(expires - ctx["clock"](), "Expires in ", "This link has expired")}</p>'
                             if expires else "") +
                          ("" if pairing or command in ("update", "tools") else
                           '<label for="lasts">Access lasts</label><select id="lasts" name="lasts">'

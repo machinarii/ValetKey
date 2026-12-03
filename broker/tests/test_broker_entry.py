@@ -221,7 +221,7 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertNotIn(b'class="timer"', body)  # a worker that sends no time limit: no countdown
         ctx["approval_rpc"].return_value = (200, {"uri": "synthetic-uri", "expires": self.now + 420})
         body = signed(OWNER_IP)[2]
-        self.assertIn(b'data-left="420" data-lead="This link expires in " data-over="This link has expired">This link expires in 7:00</span>', body)
+        self.assertIn(b'data-left="420" data-lead="Expires in " data-over="This link has expired">Expires in 7:00</span>', body)
         self.assertNotIn(b"synthetic-uri", body)
         ctx["approval_rpc"].return_value = (200, "synthetic-uri")
         token = re.search(rb'name="token" value="([0-9a-f]+)"', body)[1].decode()
@@ -397,7 +397,7 @@ class BrokerEntryTest(unittest.TestCase):
         for value in (b"devbox", b"local/reports-api-key", b"https://reports.example.com", b"/v1/reports"):
             self.assertIn(value, page)
         def left(html):  # whole seconds: the proposal's limit is counted from a whole second
-            return int(re.search(rb'data-left="(\d+)" data-lead="This link expires in " data-over="This link has expired">This link expires in 1', html)[1])
+            return int(re.search(rb'data-left="(\d+)" data-lead="Expires in " data-over="This link has expired">Expires in 1', html)[1])
         self.assertIn(left(page), (899, 900))
         self.now += 61
         self.assertIn(left(call(path, OWNER_IP)[2]), (838, 839))
