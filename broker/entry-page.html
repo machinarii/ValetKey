@@ -99,6 +99,8 @@
   .lead .id { color: var(--fg); }
   .id, code { font-family: ui-monospace, Menlo, monospace; overflow-wrap: anywhere; }
   .id { font-weight: 600; }
+  /* Monospace letters are larger than the text face's at one size: a step down makes them look equal. */
+  code { font-size: 0.9375em; }
   .check { color: var(--warn); background: var(--warn-bg); border-radius: 8px; padding: 10px 14px;
            margin: 0 0 var(--gap); }
   .spec { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
@@ -107,12 +109,14 @@
   .spec div:first-child { border-top: 0; }
   .spec dt { color: var(--muted); font-size: 0.875rem; }
   .spec dd { margin: 2px 0 0; }
+  /* Every value in the table is one size; only a second line under a value is smaller. */
+  .spec dd > .hint:only-child, .spec .pill { font-size: inherit; }
   @media (min-width: 600px) {
     .spec div { display: grid; grid-template-columns: 8rem 1fr; gap: 16px; align-items: baseline; }
     .spec dd { margin: 0; }
   }
-  .chip { display: inline-block; margin: 0 6px 4px 0; padding: 1px 8px; border: 1px solid var(--line);
-          border-radius: 6px; font: 600 0.8rem/1.6 ui-monospace, Menlo, monospace; }
+  .chip { display: inline-block; margin: 0 6px 4px 0; padding: 2px 8px 0; border: 1px solid var(--line);
+          border-radius: 6px; font: 600 0.875rem/1.6 ui-monospace, Menlo, monospace; }
   .hint { color: var(--muted); font-size: 0.875rem; }
   p.hint { margin: 4px 0 0; }
   input.date, select { min-height: 44px; }
