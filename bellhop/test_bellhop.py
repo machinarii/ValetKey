@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -124,6 +125,13 @@ callers = ["someone-else"]
         except urllib.error.HTTPError as e:
             return e.code, e.read()
 
+    def logged(self, text):
+        """The audit line is written after the reply is sent, so it can arrive a moment later."""
+        end = time.monotonic() + 5
+        while text not in self.audit.getvalue() and time.monotonic() < end:
+            time.sleep(0.01)
+        return text in self.audit.getvalue()
+
     def run_tool(self, tool, args, files=()):
         status, body = self.http("POST", "/run/" + tool, json.dumps({"args": args, "files": list(files)}).encode())
         return status, (json.loads(body) if status == 200 else body.decode())
@@ -204,7 +212,7 @@ callers = ["someone-else"]
         self.approve(mine)
         status, out = self.run_tool("fakefield", ["status", "--json"])
         self.assertEqual((status, out["exit"]), (200, 2))  # it ran (the fake tool knows no status)
-        self.assertIn("POST /run/fakefield 200 exit=2 approved on the web", self.audit.getvalue())
+        self.assertTrue(self.logged("POST /run/fakefield 200 exit=2 approved on the web"))
         fetched = FakeBroker.fetches
         self.assertEqual(self.run_tool("fakefield", ["status"])[0], 200)
         self.assertEqual(FakeBroker.fetches, fetched)  # the list is kept for a minute
@@ -248,7 +256,7 @@ callers = ["someone-else"]
             "id": "ab" * 20, "approve": self.broker_url + "/entry/approve/" + "ab" * 20}))
         self.assertEqual(FakeBroker.asked, [("/entry/v1/route-requests", {
             "bellhop": "command", "tool": "fakefield", "words": ["status"], "asker": "agent", "why": "see the job state"})])
-        self.assertIn("agent propose POST /propose 200 fakefield id=abababab", self.audit.getvalue())
+        self.assertTrue(self.logged("agent propose POST /propose 200 fakefield id=abababab"))
         for what, kwargs, status in (
                 ("touches the login", dict(words=("auth", "token")), 403),
                 ("a word this tool never allows", dict(words=("data", "export")), 403),
@@ -318,8 +326,8 @@ callers = ["someone-else"]
 
     def test_audit_has_names_and_outcomes_but_no_values(self):
         self.run_tool("fakefield", ["whoami"])
+        self.assertTrue(self.logged("agent run:fakefield POST /run/fakefield 200 exit=0"))
         log = self.audit.getvalue()
-        self.assertIn("agent run:fakefield POST /run/fakefield 200 exit=0", log)
         self.assertNotIn(LOGIN, log)
         self.assertNotIn("synthetic-mcp-key", log)
 
