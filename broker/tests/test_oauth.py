@@ -60,6 +60,12 @@ class OAuthTests(unittest.TestCase):
             self.client.start(self.resource, BACK)
         with self.assertRaisesRegex(oauth.Failed, "does not offer an OAuth sign-in"):
             oauth.Client(lambda url, **kw: (404, None), ("http",)).start(self.resource, BACK)
+        said = {"error": "invalid_redirect_uri", "error_description": "Private redirect URIs\nare <b>not</b> supported"}
+        self.fake.register = True  # it offers registration, then refuses ours and says why
+        refusing = lambda url, **kw: (400, said) if url.endswith("/register") else local_fetch(url, **kw)  # noqa: E731
+        with self.assertRaisesRegex(oauth.Failed, 'did not accept ValetKey as a client; it said: '
+                                    '"invalid_redirect_uri Private redirect URIs are bnot/b supported"'):
+            oauth.Client(refusing, ("http",)).start(self.resource, BACK)
         with self.assertRaises(oauth.Failed):  # production accepts https addresses only
             oauth.Client(local_fetch).start(self.resource, BACK)
 

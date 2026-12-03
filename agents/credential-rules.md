@@ -107,8 +107,10 @@ For a broker-managed credential, follow these steps.
    the owner the approval link; nothing else about the route changes.
    For a service that uses HTTP Basic with the key as user name, add `--encode basic` to
    `valetkey-broker request` and `--auth basic` to `valetkey-broker request-route`; the owner still pastes the plain key.
-   For an AWS service, add `--auth sigv4:REGION/SERVICE` to `valetkey-broker request-route`: the broker signs each
-   request. The owner creates the access key and pastes it as `<access key ID>:<secret access key>`.
+   For an AWS service, add `--auth sigv4:REGION/SERVICE@ROLE_ARN` to `valetkey-broker request-route`: the broker
+   signs each request as that IAM role. The owner creates the role and a user who may only assume it,
+   and pastes that user's access key as `<access key ID>:<secret access key>`. Ask the owner for the
+   role's ARN; it is a name, not a secret.
    Never run `aws configure`, `aws login` or an AWS sign-in on an agent machine.
    For a new fixed bearer API route, run `valetkey-broker request-route --help` and submit the provider's
    origin, required methods and narrow path prefixes from the consuming agent. Give the owner

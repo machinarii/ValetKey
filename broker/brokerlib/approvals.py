@@ -14,8 +14,8 @@ import urllib.parse
 
 from . import sigv4
 from .approval_rpc import LASTS
-from .routes import (BINDING, join_binding, load_entry_config, load_routes, proposed_api, ROUTE_NAME_RE,
-                     RoutesError)
+from .routes import (BINDING, GRANT_SUFFIXES, join_binding, load_entry_config, load_routes, proposed_api,
+                     ROUTE_NAME_RE, RoutesError)
 
 
 class Refused(Exception):
@@ -106,11 +106,11 @@ class Approvals:
         return "Authenticator paired"
 
     def granted(self, stem):
-        return any((self.grants / (stem + suffix)).exists() for suffix in (".json", ".grant"))
+        return any((self.grants / (stem + suffix)).exists() for suffix in GRANT_SUFFIXES)
 
     def sweep(self):
         """Remove approvals whose time has run out, so the route or join can be asked for again."""
-        for file in self.grants.glob("*.grant"):
+        for file in self.grants.glob("*.grant*"):
             try:
                 if json.loads(file.read_bytes()).get("until", float("inf")) <= self.clock():
                     file.unlink()
@@ -177,9 +177,9 @@ class Approvals:
             obj = {"request": rid, "node": node, "spec": spec}
         if until:
             obj["until"] = until
-        limited = until or ("join" not in spec and ("tools" in spec or spec.get("auth") == "oauth"
-                                                    or sigv4.scope(spec.get("auth"))))
-        path = self.grants / (self.stem(node, spec) + (".grant" if limited else ".json"))
+        limited = until or ("join" not in spec and ("tools" in spec or spec.get("auth") == "oauth"))
+        aws = "join" not in spec and sigv4.scope(spec.get("auth"))
+        path = self.grants / (self.stem(node, spec) + (".grant2" if aws else ".grant" if limited else ".json"))
         return path, json.dumps(obj, sort_keys=True).encode()
 
     def sync_grants(self):
@@ -190,7 +190,7 @@ class Approvals:
             os.close(fd)
 
     def restore(self, rid, node, spec):
-        for suffix in (".json", ".grant"):
+        for suffix in GRANT_SUFFIXES:
             path = self.grants / (self.stem(node, spec) + suffix)
             if path.exists():
                 try:  # this proposal's own grant, with or without an end time

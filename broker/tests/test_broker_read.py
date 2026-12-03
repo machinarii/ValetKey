@@ -1,3 +1,4 @@
+import http.client
 import io
 import json
 import os
@@ -9,12 +10,13 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from broker import broker_read
 from broker.brokerlib import sigv4
 from broker.brokerlib.identity import Whois
-from broker.tests import support
+from broker.tests import fake_sts, support
 
 SECRET = "loop-secret-xyz"
 VALUES = {
@@ -849,8 +851,8 @@ class BrokerReadTest(unittest.TestCase):
             self.assertNotIn(token, self.audit.getvalue())
 
     def test_aws_route_is_signed_by_the_broker_and_the_agent_holds_no_key(self):
-        key = ("AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY")  # AWS's documentation example
-        seen = []
+        temp, seen, sts, marks = fake_sts.TEMP, [], [], []
+        state = {"status": 200}
 
         class Upstream(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -860,9 +862,13 @@ class BrokerReadTest(unittest.TestCase):
 
             def do_POST(self):
                 sent = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-                seen.append((self.path, {k.lower(): v for k, v in self.headers.items()}, sent))
-                body = b'{"echo": "%s"}' % key[1].encode()
-                self.send_response(200)
+                if sent.startswith(b"Action="):  # this server is AWS's token service too
+                    sts.append(self.headers.get("Authorization"))
+                    status, body = fake_sts.answer(sts[-1], sent)
+                else:
+                    seen.append((self.path, {k.lower(): v for k, v in self.headers.items()}, sent))
+                    status, body = state["status"], b'{"echo": "%s"}' % temp[1].encode()
+                self.send_response(status)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -872,31 +878,59 @@ class BrokerReadTest(unittest.TestCase):
         self.addCleanup(up.shutdown)
         vault = lambda value: self.state(items=base_items() + [  # noqa: E731
             item("6", "stripe-api-key-shop-live", "org-local", ["c-local"], pw=value)])
-        vault("%s:%s" % key)
+        vault(fake_sts.STORED)
         self.start(org="local", machine="devbox", upstream_port=up.server_address[1])
         ctx = self.srv.ctx
-        ctx["routes"].api["stripe-shop"].auth = "sigv4:us-east-1/aws-mcp"
+        route = ctx["routes"].api["stripe-shop"]
+        route.auth = fake_sts.AUTH
         ctx["now"] = lambda: 1440938160
+        ctx["aws"] = sigv4.Roles(lambda host: http.client.HTTPConnection("127.0.0.1", up.server_address[1], timeout=5),
+                                 ctx["now"])
+        mark = mock.patch.object(broker_read, "post_mark", lambda url, secret, kind, name, org: marks.append(kind))
+        mark.start()
+        self.addCleanup(mark.stop)
         mine = {"Authorization": "Bearer from-the-agent", "X-Amz-Date": "19990101T000000Z",
                 "X-Amz-Security-Token": "from-the-agent", "Content-Type": "application/json"}
 
         status, _, body = self.get("/stripe-shop/v1/mcp?b=2&a=1", method="POST", data=b'{"x": 1}', headers=mine)
         path, headers, sent = seen[0]
         target, want = sigv4.sign("POST", "127.0.0.1", "/v1/mcp", "a=1&b=2", {"Content-Type": "application/json"},
-                                  b'{"x": 1}', *key, "us-east-1", "aws-mcp", 1440938160)
+                                  b'{"x": 1}', *temp[:2], "us-east-1", "aws-mcp", 1440938160, temp[2])
         self.assertEqual((status, path, sent), (200, "/v1/mcp?a=1&b=2", b'{"x": 1}'))
         self.assertEqual((path, headers["authorization"], headers["x-amz-date"]),
                          (target, want["Authorization"], "20150830T123600Z"))
-        self.assertIn("Credential=AKIAIOSFODNN7EXAMPLE/20150830/us-east-1/aws-mcp/aws4_request", headers["authorization"])
-        self.assertNotIn("x-amz-security-token", headers)
-        self.assertEqual(body, b'{"echo": "%s"}' % (b"*" * len(key[1])))  # an echo of the secret is masked
+        # Signed as the role. The stored user key went to the token service only, never to the service.
+        self.assertIn("Credential=ASIAIOSFODNN7EXAMPLE/20150830/us-east-1/aws-mcp/aws4_request", headers["authorization"])
+        self.assertEqual(headers["x-amz-security-token"], temp[2])
+        self.assertIn("Credential=AKIAIOSFODNN7EXAMPLE/20150830/us-east-1/sts/aws4_request", sts[0])
+        self.assertNotIn("AKIAIOSFODNN7EXAMPLE", repr(seen))
+        self.assertEqual(body, b'{"echo": "%s"}' % (b"*" * len(temp[1])))  # an echo of the secret is masked
         self.assertTrue(self.audit_has("POST /stripe-shop/v1/mcp 200 key hidden in reply"))
-        self.assertNotIn(key[1], self.audit.getvalue())
+        for secret in (temp[1], temp[2], fake_sts.USER[1]):
+            self.assertNotIn(secret, self.audit.getvalue())
+
+        # AWS refusing an action says nothing about the stored key: the role's policy did not allow it.
+        state["status"] = 403
+        self.assertEqual(self.get("/stripe-shop/v1/mcp", method="POST", data=b"{}", headers=mine)[0], 403)
+        self.assertEqual((marks, len(sts), len(seen)), (["unsuspect"], 1, 2))  # and the role was not asked for again
+
+        route.auth = fake_sts.AUTH + "-other"  # a role the key's user may not assume
+        status, _, body = self.get("/stripe-shop/v1/mcp", method="POST", data=b"{}", headers=mine)
+        self.assertEqual((status, len(seen), marks), (502, 2, ["unsuspect"]))
+        self.assertIn(b"did not give this route its role (AccessDenied)", body)
+        self.assertTrue(self.audit_has("POST /stripe-shop/v1/mcp 502 role refused"))
+        route.auth = fake_sts.AUTH
+
+        vault("AKIAIOSFODNN7REPLACED:" + fake_sts.USER[1])  # a key AWS no longer knows: that does mark it
+        ctx["cache"].invalidate()
+        status, _, body = self.get("/stripe-shop/v1/mcp", method="POST", data=b"{}", headers=mine)
+        self.assertEqual((status, len(seen), marks), (502, 2, ["unsuspect", "suspect"]))
+        self.assertIn(b"(InvalidClientTokenId); it refused the stored key", body)
 
         vault("one-fixed-token-is-not-an-aws-key")  # nothing is sent unsigned or half signed
         ctx["cache"].invalidate()
         status, _, body = self.get("/stripe-shop/v1/mcp", method="POST", data=b"{}", headers=mine)
-        self.assertEqual((status, len(seen)), (502, 1))
+        self.assertEqual((status, len(seen), len(sts)), (502, 2, 3))
         self.assertIn(b"<access key ID>:<secret access key>", body)
         self.assertTrue(self.audit_has("POST /stripe-shop/v1/mcp 502 bad key form"))
 

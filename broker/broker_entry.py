@@ -951,7 +951,8 @@ def auth_label(header, auth):
     """How a route sends its key, in words: "Bearer token", "Basic (stored value)", "X-Api-Key header"."""
     aws = sigv4.scope(auth)
     if aws:
-        return f"AWS signature made by the broker ({aws[1]} in {aws[0]}); the key itself is never sent"
+        return (f"AWS signature made by the broker as the role {sigv4.role(auth)} ({aws[1]} in {aws[0]}); "
+                "the stored key only fetches that role and is never sent to the service")
     if header.lower() == "authorization":
         scheme = auth.replace("{}", "").strip()
         return {"Bearer": "Bearer token", "Basic": "Basic (stored value)", "": "Authorization header"}.get(

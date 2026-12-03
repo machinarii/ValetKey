@@ -12,8 +12,9 @@
 #   The broker drops the caller's Authorization/Cookie headers and sends `auth` with a placeholder;
 #   fnox proxy swaps in the real value only for this upstream host, these methods and paths.
 #   item     Vaultwarden item name (add "/notes" for a value stored in Notes)
-#   auth     the header's form, e.g. "Bearer {}"; "sigv4:<region>/<service>" for an AWS service, which
-#            the broker signs itself with an item holding <access key ID>:<secret access key>
+#   auth     the header's form, e.g. "Bearer {}"; "sigv4:<region>/<service>@<role ARN>" for an AWS
+#            service: the broker signs each request as that IAM role, which it gets with an item
+#            holding <access key ID>:<secret access key> of a user who may only assume the role
 #   paths    path prefixes allowed under the route, e.g. "/v1/" (fnox gets "/v1/**")
 #   tools    optional, for an MCP server: "read-only" or the tool names the route may call
 #   The caller never holds the key. Prefer this over [value].

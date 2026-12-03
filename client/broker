@@ -258,9 +258,10 @@ def cmd_request(a):
 
 
 def auth_kind(s):
-    if s in ("bearer", "basic", "oauth") or re.fullmatch(r"sigv4:[a-z0-9-]+/[a-z0-9-]+", s):
+    if s in ("bearer", "basic", "oauth") or re.fullmatch(
+            r"sigv4:[a-z0-9-]+/[a-z0-9-]+@arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+", s):
         return s
-    raise argparse.ArgumentTypeError("use bearer, basic, oauth or sigv4:REGION/SERVICE")
+    raise argparse.ArgumentTypeError("use bearer, basic, oauth or sigv4:REGION/SERVICE@ROLE_ARN")
 
 
 def cmd_request_route(a):
@@ -398,11 +399,11 @@ def add_client_commands(sub):
     route.add_argument("--upstream", required=True)
     route.add_argument("--method", action="append", required=True)
     route.add_argument("--path", action="append", required=True)
-    route.add_argument("--auth", type=auth_kind, default="bearer", metavar="bearer|basic|oauth|sigv4:REGION/SERVICE",
+    route.add_argument("--auth", type=auth_kind, default="bearer", metavar="bearer|basic|oauth|sigv4:REGION/SERVICE@ROLE_ARN",
                        help="basic: the item holds base64 of the key and a colon (see valetkey-broker request --encode basic); "
                        "oauth: the item is the owner's sign-in (see valetkey-broker request --oauth); "
-                       "sigv4:REGION/SERVICE: an AWS service, the broker signs each request and the item "
-                       "holds <access key ID>:<secret access key>")
+                       "sigv4:REGION/SERVICE@ROLE_ARN: an AWS service; the broker signs each request as that IAM "
+                       "role, and the item holds <access key ID>:<secret access key> of a user who may assume it")
     route.add_argument("--tools", metavar="read-only|NAME,NAME",
                        help="for an MCP server: the only tools this route may call, or read-only for "
                        "the tools the server labels read-only")

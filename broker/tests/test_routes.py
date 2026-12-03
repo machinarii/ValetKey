@@ -102,23 +102,26 @@ class LoadRoutesTests(unittest.TestCase):
         route = routes.proposed_api(spec, "devbox")
         self.assertEqual((route.oauth, route.auth), (True, "Bearer {}"))
 
-    def test_an_aws_route_names_its_region_and_service(self):
+    def test_an_aws_route_names_its_region_service_and_role(self):
+        role = "@arn:aws:iam::123456789012:role/agent-mcp"
+        aws = "sigv4:us-east-1/aws-mcp" + role
         api = ('[api.aws]\norg = "local"\nitem = "aws-mcp-key"\nupstream = "https://aws-mcp.us-east-1.api.aws"\n'
                'methods = ["POST"]\npaths = ["/mcp"]\nnodes = ["devbox"]\n')
-        self.assertEqual(self.load_text(api + 'auth = "sigv4:us-east-1/aws-mcp"\n').api["aws"].auth,
-                         "sigv4:us-east-1/aws-mcp")
-        self.load_text(api + 'auth = "sigv4:us-east-1/sts"\n')  # the owner may write any service
-        for bad in ("sigv4:us-east-1", "sigv4:us-east-1/", "sigv4:US-EAST-1/s3", "sigv4"):
+        self.assertEqual(self.load_text(api + f'auth = "{aws}"\n').api["aws"].auth, aws)
+        self.load_text(api + f'auth = "sigv4:us-east-1/sts{role}"\n')  # the owner may write any service
+        # No role, no route: nothing is ever signed with the stored user key itself.
+        for bad in ("sigv4:us-east-1/aws-mcp", "sigv4:us-east-1", "sigv4:us-east-1/", "sigv4:US-EAST-1/s3" + role,
+                    "sigv4"):
             with self.assertRaises(routes.RoutesError):
                 self.load_text(api + f'auth = "{bad}"\n')
         spec = dict(name="aws", org="local", item="aws-mcp-key", upstream="https://aws-mcp.us-east-1.api.aws",
-                    methods=["POST"], paths=["/mcp"], auth="sigv4:us-east-1/aws-mcp")
+                    methods=["POST"], paths=["/mcp"], auth=aws)
         route = routes.proposed_api(spec, "devbox")
-        self.assertEqual((route.auth, route.oauth), ("sigv4:us-east-1/aws-mcp", False))
-        self.assertEqual(routes.join_binding(route)["auth"], "sigv4:us-east-1/aws-mcp")  # a join is tied to it
+        self.assertEqual((route.auth, route.oauth), (aws, False))
+        self.assertEqual(routes.join_binding(route)["auth"], aws)  # a join is tied to the service and the role
         # An agent cannot propose a service that hands out credentials or stored secrets.
-        for bad in ("sigv4:us-east-1/sts", "sigv4:us-east-1/iam", "sigv4:us-east-1/secretsmanager",
-                    "sigv4:us-east-1", "sigv4", "Bearer {}"):
+        for bad in ("sigv4:us-east-1/sts" + role, "sigv4:us-east-1/iam" + role, "sigv4:us-east-1/secretsmanager" + role,
+                    "sigv4:us-east-1/aws-mcp", "sigv4", "Bearer {}"):
             with self.assertRaises(routes.RoutesError):
                 routes.proposed_api(dict(spec, auth=bad), "devbox")
 

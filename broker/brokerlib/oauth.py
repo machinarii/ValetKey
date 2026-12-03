@@ -148,7 +148,12 @@ class Client:
             "client_name": "ValetKey", "redirect_uris": [redirect], "response_types": ["code"],
             "grant_types": ["authorization_code", "refresh_token"], "token_endpoint_auth_method": "none"})
         if status not in (200, 201) or not isinstance(doc, dict) or not isinstance(doc.get("client_id"), str):
-            raise Failed("the service did not accept ValetKey as a client")
+            # The service's own reason, e.g. that it takes only clients it has approved. Its text is
+            # not trusted: plain characters only, and short.
+            said = [doc.get(k) for k in ("error", "error_description")] if isinstance(doc, dict) else []
+            said = " ".join(" ".join(s for s in said if isinstance(s, str)).split())
+            said = "".join(c for c in said if c.isascii() and c.isprintable() and c not in '<>"')[:200]
+            raise Failed("the service did not accept ValetKey as a client" + (f'; it said: "{said}"' if said else ""))
         verifier = secrets.token_urlsafe(48)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
         ticket = secrets.token_urlsafe(32)

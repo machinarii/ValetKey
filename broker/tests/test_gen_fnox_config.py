@@ -65,7 +65,7 @@ class GenFnoxConfigTests(unittest.TestCase):
         self.assertEqual((conf["proxy"].get("rules", []), "stripe-api-key-shop-live" in text), ([], False))
 
     def test_an_aws_route_gets_no_fnox_rule(self):
-        self.routes.api["stripe-shop"].auth = "sigv4:us-east-1/aws-mcp"  # the read service signs each request
+        self.routes.api["stripe-shop"].auth = "sigv4:us-east-1/aws-mcp@arn:aws:iam::123456789012:role/agent-mcp"  # the read service signs
         text, conf = self.generate("local")
         self.assertEqual((conf["proxy"].get("rules", []), "stripe-api-key-shop-live" in text), ([], False))
 

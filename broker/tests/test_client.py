@@ -237,13 +237,14 @@ class BrokerTests(ClientCase):
         posts = [x[2] for x in self.srv.log if x[0] == "POST"]
         self.assertEqual((posts[0]["encode"], posts[1]["auth"]), ("basic", "basic"))
 
-    def test_an_aws_route_request_names_region_and_service(self):
+    def test_an_aws_route_request_names_region_service_and_role(self):
         args = ("broker", "request-route", "aws", "--org", "local", "--item", "aws-mcp-key", "--upstream",
                 "https://aws-mcp.us-east-1.api.aws", "--method", "POST", "--path", "/mcp", "--auth")
-        self.assertEqual(self.run_tool(*args, "sigv4:us-east-1/aws-mcp").returncode, 0)
-        self.assertEqual(self.srv.log[-1][2]["auth"], "sigv4:us-east-1/aws-mcp")
+        aws = "sigv4:us-east-1/aws-mcp@arn:aws:iam::123456789012:role/agent-mcp"
+        self.assertEqual(self.run_tool(*args, aws).returncode, 0)
+        self.assertEqual(self.srv.log[-1][2]["auth"], aws)
         sent = len(self.srv.log)
-        for bad in ("sigv4", "sigv4:us-east-1", "token"):
+        for bad in ("sigv4", "sigv4:us-east-1", "sigv4:us-east-1/aws-mcp", "token"):  # an AWS route names a role
             self.assertEqual(self.run_tool(*args, bad).returncode, 2)
         self.assertEqual(len(self.srv.log), sent)
 

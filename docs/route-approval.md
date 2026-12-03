@@ -46,8 +46,9 @@ and a colon. The approval page then says the key is sent as "Basic (stored value
 ### AWS services
 
 AWS takes a signature on every request, not a fixed key. Ask for the route with
-`--auth sigv4:REGION/SERVICE`; the broker then signs each request itself. The approval page says
-"AWS signature made by the broker". See [AWS services (SigV4)](aws-sigv4.md).
+`--auth sigv4:REGION/SERVICE@ROLE_ARN`; the broker then signs each request itself, as that IAM
+role. The approval page says "AWS signature made by the broker as the role …". See
+[AWS services (SigV4)](aws-sigv4.md).
 
 ## Join a route another machine already uses
 
@@ -102,7 +103,8 @@ machine only.
 
 A limited approval is kept as `<route>.grant` (or `<route>+<machine>.grant`) with its end time. A
 broker version from before 0.6 reads only the `.json` files, so if you roll back, a limited
-approval is gone rather than permanent.
+approval is gone rather than permanent. An AWS route is kept as `<route>.grant2` for the same
+reason: a version that does not know AWS routes never reads it.
 
 ## broker operations
 

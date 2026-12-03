@@ -46,15 +46,26 @@ def check(routes, org, item, value, connect=https):
 
 
 def probe(route, value, connect):
-    if sigv4.scope(route.auth) and not sigv4.split_key(value):
-        return {"check": "refused", "detail": "Not an AWS key in the form <access key ID>:<secret access key>."}
+    aws = None
+    if sigv4.scope(route.auth):  # the key's one job is to get the route's role: ask for it
+        try:
+            aws = sigv4.assume_role(route.auth, value, connect, route.name)[:3]
+        except ValueError:
+            return {"check": "refused", "detail": "Not an AWS key in the form <access key ID>:<secret access key>."}
+        except sigv4.Refused as e:
+            return {"check": "refused", "detail": f"AWS did not give the route's role ({e.code or 'no reason given'}). "
+                    + ("It refused the key." if e.bad_key else "The key's user must be allowed to assume that role.")}
+        except (OSError, http.client.HTTPException):
+            return {"check": "error", "detail": "Could not reach AWS to check the key."}
     paths = [p for p in route.paths if looks_like_mcp(route, p)]
     if "POST" not in route.methods or not paths:
-        return {"check": "not-tested", "detail": "Not an MCP server, so the key was not tested here."}
+        return {"check": "not-tested", "detail": ("AWS accepted the key and gave the route's role. " if aws else "")
+                + "Not an MCP server, so " + ("nothing more" if aws else "the key") + " was tested here."}
     try:
-        return redact(Session(route, paths[0], value, connect).tools(), value)
+        return redact(Session(route, paths[0], value, connect, aws).tools(), value)
     except Refused as e:
-        return {"check": "refused", "detail": f"The service refused the key (HTTP {e.status})."}
+        return {"check": "refused", "detail": f"AWS gave the route's role, but the service refused it (HTTP {e.status}): "
+                "the role's policy must allow this." if aws else f"The service refused the key (HTTP {e.status})."}
     except NotMcp:
         return {"check": "not-tested", "detail": "No MCP server answered at this address."}
     except (OSError, http.client.HTTPException, ValueError):
@@ -71,11 +82,12 @@ class NotMcp(Exception):
 
 
 class Session:
-    def __init__(self, route, path, value, connect):
+    def __init__(self, route, path, value, connect, aws=None):
         parts = urllib.parse.urlsplit(route.upstream)
         self.host, self.path, self.connect = parts.hostname, path, connect
-        # An AWS route has no fixed header: each request is signed with the key (see sigv4.py).
-        self.aws = sigv4.scope(route.auth) and (*(sigv4.split_key(value) or ("", "")), *sigv4.scope(route.auth))
+        # An AWS route has no fixed header: each request is signed as the route's role (see sigv4.py).
+        # `aws` is that role's (access key ID, secret access key, session token).
+        self.aws, self.scope = aws, sigv4.scope(route.auth)
         self.headers = {**({} if self.aws else {route.auth_header: route.auth.replace("{}", value)}),
                         "Content-Type": "application/json",
                         "Accept": "application/json, text/event-stream",
@@ -92,7 +104,8 @@ class Session:
         conn = self.connect(self.host)
         payload, target, headers = json.dumps(body).encode(), self.path, self.headers
         if self.aws:
-            target, headers = sigv4.sign("POST", self.host, self.path, "", headers, payload, *self.aws)
+            target, headers = sigv4.sign("POST", self.host, self.path, "", headers, payload, *self.aws[:2],
+                                         *self.scope, token=self.aws[2])
         try:
             conn.request("POST", target, payload, headers)
             resp = conn.getresponse()

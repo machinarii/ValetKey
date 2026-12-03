@@ -177,11 +177,20 @@ class ApprovalTests(unittest.TestCase):
         self.store.approve("laptop", rid, totp(seed, self.now // 30))
         self.assertTrue((self.root / "approved-routes.d" / "notes.grant").exists())
         self.assertTrue(load_routes(self.routes, self.now).api["notes"].oauth)
-        rid = self.store.propose("devbox", dict(SPEC, name="aws", auth="sigv4:us-east-1/aws-mcp"))  # so is an AWS route
+        # An AWS route is kept under a suffix of its own: a version that reads *.grant but knows no
+        # AWS route would refuse the file, and with it every route.
+        aws = "sigv4:us-east-1/aws-mcp@arn:aws:iam::123456789012:role/agent-mcp"
+        rid = self.store.propose("devbox", dict(SPEC, name="aws", auth=aws))
         self.now += 30
-        self.store.approve("laptop", rid, totp(seed, self.now // 30))
-        self.assertTrue((self.root / "approved-routes.d" / "aws.grant").exists())
-        self.assertEqual(load_routes(self.routes, self.now).api["aws"].auth, "sigv4:us-east-1/aws-mcp")
+        self.store.approve("laptop", rid, totp(seed, self.now // 30), 3600)
+        self.assertEqual(sorted(f.name for f in (self.root / "approved-routes.d").glob("aws.*")), ["aws.grant2"])
+        self.assertEqual(load_routes(self.routes, self.now).api["aws"].auth, aws)
+        with self.assertRaises(Refused):  # the name is taken while the approval lasts
+            self.store.propose("devbox", dict(SPEC, name="aws", auth=aws))
+        self.now += 3600  # and free again when it ends
+        self.assertNotIn("aws", load_routes(self.routes, self.now).api)
+        self.store.propose("devbox", dict(SPEC, name="aws", auth=aws))
+        self.assertEqual(list((self.root / "approved-routes.d").glob("aws.*")), [])
         with self.assertRaises(Refused):
             self.store.propose("devbox", dict(SPEC, name="other", tools="anything"))
 

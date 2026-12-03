@@ -204,12 +204,13 @@ def proposed_api(spec, node):
         raise RoutesError("expected route name, org, item, upstream, methods and paths")
     # Bearer by default; Basic sends the item as stored, so it must already be base64("<key>:").
     # OAuth sends the token of the owner's sign-in as a Bearer token.
-    # sigv4:<region>/<service> is an AWS route: the broker signs each request (see sigv4.py).
+    # sigv4:<region>/<service>@<role ARN> is an AWS route: the broker signs each request as that
+    # role (see sigv4.py).
     kind = spec.get("auth", "bearer")
     aws = sigv4.scope(kind)
     auth = kind if aws else {"bearer": "Bearer {}", "basic": "Basic {}", "oauth": "Bearer {}"}.get(kind)
     if auth is None:
-        raise RoutesError("auth must be bearer, basic, oauth or sigv4:<region>/<service>")
+        raise RoutesError("auth must be bearer, basic, oauth or sigv4:<region>/<service>@<role ARN>")
     if aws and aws[1] in sigv4.NOT_PROPOSED:
         raise RoutesError("that AWS service hands out credentials or stored secrets; only the owner can add such a route")
     name, org, item, origin = (spec[k] for k in ("name", "org", "item", "upstream"))
@@ -273,10 +274,19 @@ def model_route(name, entry):
                     auth_header=header, model=True)
 
 
+# How a web approval is kept. Each later suffix holds what an earlier version cannot load, and
+# that version never reads it: after a rollback such an approval is gone, never permanent or
+# wider, and never a file that stops every route from loading.
+#   .json    a plain route or join
+#   .grant   one with an end ("until"), a tool list or an OAuth sign-in
+#   .grant2  an AWS route
+GRANT_SUFFIXES = (".json", ".grant", ".grant2")
+
+
 def _grant(file, keys, now):
     """A grant file's content, or None for an approval whose time has run out."""
     grant = json.loads(file.read_bytes())
-    extra = {"until"} if file.suffix == ".grant" else set()
+    extra = set() if file.suffix == ".json" else {"until"}
     if not isinstance(grant, dict) or not keys <= set(grant) <= keys | extra:
         raise RoutesError("invalid web-approved grant")
     until = grant.get("until")
@@ -317,7 +327,7 @@ def load_routes(path, now=None):
         auth = e.get("auth")
         if not sigv4.scope(auth) and (not isinstance(auth, str) or auth.count("{}") != 1
                                       or any(c in auth.replace("{}", "") for c in "{}\r\n")):
-            _fail("api", name, "auth must be a string containing {}, or sigv4:<region>/<service>")
+            _fail("api", name, "auth must be a string containing {}, or sigv4:<region>/<service>@<role ARN>")
         paths = _str_list("api", name, e, "paths")
         if any(canonical_api_path(p) != p or "%" in p or "*" in p for p in paths):
             _fail("api", name, "paths must be canonical absolute paths without escapes or wildcards")
@@ -361,10 +371,7 @@ def load_routes(path, now=None):
         if set(r.nodes) & set(routes.agent_nodes):
             raise RoutesError(f"route {r.name}: agent_nodes cannot be granted raw-value routes")
     grants = Path(path).parent / "approved-routes.d"
-    # <name>.grant is an approval that needs 0.6: an end ("until"), a tool list or an OAuth
-    # sign-in. A version from before reads only *.json, so after a rollback such an approval is
-    # gone, never permanent or wider.
-    files = sorted([*grants.glob("*.json"), *grants.glob("*.grant")])
+    files = sorted(f for suffix in GRANT_SUFFIXES for f in grants.glob("*" + suffix))
     for file in (f for f in files if "+" not in f.stem):  # new routes: <route>.json
         grant = _grant(file, {"spec", "node", "request"}, now)
         if grant is None:

@@ -1,8 +1,10 @@
 """The SigV4 signer against signatures AWS publishes, with AWS's own example key (not a real one)."""
 import calendar
 import unittest
+import urllib.parse
 
 from broker.brokerlib import sigv4
+from broker.tests import fake_sts
 
 NOW = calendar.timegm((2015, 8, 30, 12, 36, 0))
 KEY = ("AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY")
@@ -65,14 +67,63 @@ class SigV4Tests(unittest.TestCase):
                                                           b"data", service="s3x")[1]))
 
     def test_route_and_key_forms(self):
-        self.assertEqual(sigv4.scope("sigv4:us-east-1/aws-mcp"), ("us-east-1", "aws-mcp"))
-        for bad in ("sigv4:", "sigv4:us-east-1", "sigv4:us-east-1/", "sigv4:US/s3", "sigv4:a/b/c",
-                    "sigv4:a/b\n", "Bearer {}", None, 7):
+        self.assertEqual((sigv4.scope(fake_sts.AUTH), sigv4.role(fake_sts.AUTH)),
+                         (("us-east-1", "aws-mcp"), fake_sts.ROLE))
+        self.assertIsNotNone(sigv4.scope("sigv4:us-gov-west-1/s3@arn:aws-us-gov:iam::123456789012:role/path/to/Role"))
+        # No route signs with the stored user key itself: a role is always named.
+        for bad in ("sigv4:", "sigv4:us-east-1", "sigv4:us-east-1/aws-mcp", "sigv4:us-east-1/aws-mcp@",
+                    "sigv4:us-east-1/s3@arn:aws:iam::123456789012:user/someone",
+                    "sigv4:us-east-1/s3@arn:aws:iam::1234:role/short", "sigv4:US/s3@" + fake_sts.ROLE,
+                    "sigv4:a/b/c@" + fake_sts.ROLE, fake_sts.AUTH + "\n", fake_sts.AUTH + " x", "Bearer {}", None, 7):
             self.assertIsNone(sigv4.scope(bad), bad)
         key = ("AKIAIOSFODNN7EXAMPLE", KEY[1])  # a real ID is 16 characters or more; the test suite's is not
         self.assertEqual(sigv4.split_key(" %s:%s\n" % key), key)
         for bad in (key[0], key[1], ":" + key[1], key[0] + ":", "a:b", "%s:%s:x y" % key, "%s:%s" % KEY, None):
             self.assertIsNone(sigv4.split_key(bad), bad)
+
+    def test_the_stored_key_only_fetches_the_role(self):
+        sts = fake_sts.Sts()
+        self.assertEqual(sigv4.assume_role(fake_sts.AUTH, fake_sts.STORED, sts, "aws mcp!", NOW),
+                         (*fake_sts.TEMP, NOW + 3600))
+        method, target, body, headers = sts.asked[0]
+        self.assertEqual((sts.host, method, target), ("sts.us-east-1.amazonaws.com", "POST", "/"))
+        self.assertEqual(dict(urllib.parse.parse_qsl(body.decode())), {
+            "Action": "AssumeRole", "Version": "2011-06-15", "RoleArn": fake_sts.ROLE, "DurationSeconds": "3600",
+            "RoleSessionName": "valetkey-aws-mcp-"})
+        self.assertEqual(headers, sigv4.sign("POST", sts.host, "/", "", {
+            "Content-Type": "application/x-www-form-urlencoded"}, body, *fake_sts.USER, "us-east-1", "sts", NOW)[1])
+        self.assertNotIn(fake_sts.USER[1], repr(sts.asked))  # the secret signs; it is never sent
+
+        other = "AKIAIOSFODNN7REPLACED:" + fake_sts.USER[1]
+        for auth, stored, code, bad_key in ((fake_sts.AUTH, other, "InvalidClientTokenId", True),
+                                            (fake_sts.AUTH + "-other", fake_sts.STORED, "AccessDenied", False)):
+            with self.assertRaises(sigv4.Refused) as refused:
+                sigv4.assume_role(auth, stored, sts)
+            self.assertEqual((refused.exception.code, refused.exception.bad_key), (code, bad_key))
+        with self.assertRaises(sigv4.Refused) as refused:  # an answer without credentials is no answer
+            sigv4.assume_role(fake_sts.AUTH, fake_sts.STORED, fake_sts.Sts(ends=""))
+        self.assertEqual(refused.exception.code, "")
+        asked = len(sts.asked)
+        with self.assertRaises(ValueError):  # not a key: nothing is sent
+            sigv4.assume_role(fake_sts.AUTH, "one-fixed-token", sts)
+        self.assertEqual(len(sts.asked), asked)
+
+    def test_role_credentials_are_kept_until_five_minutes_before_they_end(self):
+        sts, now = fake_sts.Sts(), [NOW]
+        roles = sigv4.Roles(sts, lambda: now[0])
+        for now[0] in (NOW, NOW + 60, NOW + 3299):
+            self.assertEqual(roles.creds("aws", fake_sts.AUTH, fake_sts.STORED)[:3], fake_sts.TEMP)
+        self.assertEqual(len(sts.asked), 1)
+        now[0] = NOW + 3301
+        roles.creds("aws", fake_sts.AUTH, fake_sts.STORED)
+        self.assertEqual(len(sts.asked), 2)
+        now[0] = NOW
+        roles.creds("other", fake_sts.AUTH, fake_sts.STORED)  # each route asks for its own
+        self.assertEqual(len(sts.asked), 3)
+        with self.assertRaises(sigv4.Refused):  # a replaced key is asked about at once
+            roles.creds("aws", fake_sts.AUTH, "AKIAIOSFODNN7REPLACED:" + fake_sts.USER[1])
+        self.assertEqual(len(sts.asked), 4)
+        self.assertTrue(sts.asked[0][2].endswith(b"RoleSessionName=valetkey-aws"))
 
 
 if __name__ == "__main__":

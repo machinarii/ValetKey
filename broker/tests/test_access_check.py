@@ -5,7 +5,8 @@ import json
 import threading
 import unittest
 
-from broker.brokerlib import access_check, sigv4
+from broker.brokerlib import access_check
+from broker.tests import fake_sts
 from broker.brokerlib.routes import ApiRoute, Routes
 
 KEY = "synthetic-key-123456"
@@ -21,16 +22,22 @@ TOOLS = [
 class FakeMcp(http.server.BaseHTTPRequestHandler):
     sse = False
     calls = []
+    role_key = fake_sts.TEMP[0]  # the only AWS identity this server lets in
 
     def log_message(self, *a):
         pass
 
     def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        raw = self.rfile.read(int(self.headers["Content-Length"]))
+        if raw.startswith(b"Action="):  # this server is AWS's token service too
+            return self.reply(*fake_sts.answer(self.headers.get("Authorization"), raw, "2999-01-01T00:00:00Z"), "text/xml")
+        body = json.loads(raw)
         FakeMcp.calls.append((body["method"], self.headers.get("Mcp-Session-Id")))
         FakeMcp.auth = self.headers.get("Authorization")
-        if not FakeMcp.auth.startswith(("AWS4-HMAC-SHA256 ", f"Bearer {KEY}")) or FakeMcp.auth.endswith("0" * 8):
-            return self.reply(401, b"")
+        FakeMcp.token = self.headers.get("X-Amz-Security-Token")
+        if (not FakeMcp.auth.startswith(("AWS4-HMAC-SHA256 Credential=" + FakeMcp.role_key, f"Bearer {KEY}"))
+                or FakeMcp.auth.endswith("0" * 8)):
+            return self.reply(403 if FakeMcp.token else 401, b"")
         if "id" not in body:
             return self.reply(202, b"")
         if body["method"] == "initialize":
@@ -97,16 +104,39 @@ class AccessCheckTests(unittest.TestCase):
 
     def test_an_aws_route_is_asked_with_signed_requests(self):
         aws = route()
-        aws.auth = "sigv4:us-east-1/aws-mcp"
-        [r] = self.run_check(aws, value="AKIAIOSFODNN7EXAMPLE:wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY")["routes"]
+        aws.auth = fake_sts.AUTH
+        [r] = self.run_check(aws, value=fake_sts.STORED)["routes"]
         self.assertEqual((r["check"], len(r["tools"])), ("ok", 4))
-        self.assertRegex(FakeMcp.auth, r"^AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/\d{8}/us-east-1/aws-mcp/"
-                         r"aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=[0-9a-f]{64}$")
+        # Asked as the route's role, never with the stored user key.
+        self.assertRegex(FakeMcp.auth, r"^AWS4-HMAC-SHA256 Credential=ASIAIOSFODNN7EXAMPLE/\d{8}/us-east-1/aws-mcp/"
+                         r"aws4_request, SignedHeaders=content-type;host;x-amz-date;x-amz-security-token, "
+                         r"Signature=[0-9a-f]{64}$")
+        self.assertEqual(FakeMcp.token, fake_sts.TEMP[2])
+        for secret in (*fake_sts.TEMP[1:], fake_sts.USER[1]):
+            self.assertNotIn(secret, json.dumps(r))
+
+        self.addCleanup(setattr, FakeMcp, "role_key", FakeMcp.role_key)
+        FakeMcp.role_key = "ASIAOTHER"  # AWS gives the role, the service does not let it in
+        [r] = self.run_check(aws, value=fake_sts.STORED)["routes"]
+        self.assertEqual(r["check"], "refused")
+        self.assertIn("the role's policy must allow this", r["detail"])
+
         FakeMcp.calls = []
+        aws.auth += "-other"  # a role this key's user may not assume
+        [r] = self.run_check(aws, value=fake_sts.STORED)["routes"]
+        self.assertEqual((r["check"], FakeMcp.calls), ("refused", []))
+        self.assertIn("(AccessDenied). The key's user must be allowed to assume that role.", r["detail"])
+        [r] = self.run_check(aws, value="AKIAIOSFODNN7REPLACED:" + fake_sts.USER[1])["routes"]
+        self.assertIn("(InvalidClientTokenId). It refused the key.", r["detail"])
         [r] = self.run_check(aws)["routes"]  # one fixed key: nothing to sign with, so nothing is sent
         self.assertEqual((r["check"], FakeMcp.calls), ("refused", []))
         self.assertIn("<access key ID>:<secret access key>", r["detail"])
-        self.assertIsNotNone(sigv4.scope(aws.auth))
+
+        rest = route("rest", upstream="https://api.example.com", paths=("/v1/reports",))
+        rest.auth = fake_sts.AUTH  # not an MCP server: the key is still checked, by asking for the role
+        [r] = self.run_check(rest, value=fake_sts.STORED)["routes"]
+        self.assertEqual((r["check"], FakeMcp.calls), ("not-tested", []))
+        self.assertIn("AWS accepted the key and gave the route's role.", r["detail"])
 
     def test_only_mcp_looking_post_routes_get_a_handshake(self):
         rs = self.run_check(route("rest", upstream="https://api.example.com", paths=("/v1/reports",)),

@@ -250,8 +250,10 @@ class BrokerEntryTest(unittest.TestCase):
             self.assertIn(text, page)
         self.assertEqual(broker_entry.auth_label("X-Api-Key", "{}"), "X-Api-Key header")
         self.assertEqual(broker_entry.auth_label("Authorization", "Bearer {}"), "Bearer token")
-        self.assertEqual(broker_entry.auth_label("Authorization", "sigv4:us-east-1/aws-mcp"),
-                         "AWS signature made by the broker (aws-mcp in us-east-1); the key itself is never sent")
+        self.assertEqual(
+            broker_entry.auth_label("Authorization", "sigv4:us-east-1/aws-mcp@arn:aws:iam::123456789012:role/agent-mcp"),
+            "AWS signature made by the broker as the role arn:aws:iam::123456789012:role/agent-mcp (aws-mcp in "
+            "us-east-1); the stored key only fetches that role and is never sent to the service")
         spec = dict(spec, auth="basic", name="motion")
         del spec["join"], spec["auth_header"], spec["nodes"]
         ctx["approval_rpc"].return_value = (200, {"node": "kls5", "spec": spec, "state": "pending"})

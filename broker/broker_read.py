@@ -387,11 +387,11 @@ class Handler(BrokerHandler):
         if known and ctx["clock"]() - known[0] < TOOLS_TTL:
             return known[1]
         up = urllib.parse.urlsplit(r.upstream)
-        value, aws = placeholder(r.name), sigv4.scope(r.auth)
-        if aws:  # nothing for fnox to swap: the list is asked with the key itself, signed
+        aws = None
+        if sigv4.scope(r.auth):  # nothing for fnox to swap: the list is asked signed, as the route's role
             try:
-                value = ctx["cache"].peek(r.item) or ""
-            except BwError:
+                aws = ctx["aws"].creds(r.name, r.auth, ctx["cache"].peek(r.item))[:3]
+            except (BwError, ValueError, sigv4.Refused, OSError, http.client.HTTPException):
                 return set()
 
         def connect(host):
@@ -405,7 +405,7 @@ class Handler(BrokerHandler):
             return conn
         path = next((p for p in r.paths if access_check.looks_like_mcp(r, p)), r.paths[0])
         try:
-            listed = access_check.Session(r, path, value, connect).tools()["tools"]
+            listed = access_check.Session(r, path, placeholder(r.name), connect, aws).tools()["tools"]
         except (access_check.Refused, access_check.NotMcp, OSError, http.client.HTTPException, ValueError):
             return set()  # not remembered: the next call asks again
         names = {t["name"] for t in listed if t["group"] == "read"}
@@ -473,14 +473,22 @@ class Handler(BrokerHandler):
                              f"longer be renewed; ask with: valetkey-broker request {split_ref(r.item)[0]} --org {r.org} "
                              "--oauth <the service's address> (add --replace to sign in again)", "sign-in needed")
         aws, aws_key = sigv4.scope(r.auth), None
-        if aws:
+        if aws:  # the stored key only fetches the route's role; the request is signed as that role
             try:
-                aws_key = sigv4.split_key(ctx["cache"].peek(r.item))
+                aws_key = ctx["aws"].creds(r.name, r.auth, ctx["cache"].peek(r.item))
             except BwError:
                 return self.deny(who, route, 503, "bw-error", "bw-error")
-            if aws_key is None:
+            except ValueError:
                 return self.deny(who, route, 502, "the stored item is missing or is not an AWS key in the form "
                                  "<access key ID>:<secret access key>; ask the owner to replace it", "bad key form")
+            except sigv4.Refused as e:
+                if e.bad_key:
+                    post_mark(ctx["entry_url"], ctx["loopback_secret"], "suspect", split_ref(r.item)[0], r.org)
+                return self.deny(who, route, 502, f"AWS did not give this route its role ({e.code or 'no reason given'}); "
+                                 + ("it refused the stored key: ask the owner to replace it" if e.bad_key else
+                                    "the owner must let the stored key's user assume that role"), "role refused")
+            except (OSError, http.client.HTTPException):
+                return self.deny(who, route, 502, "could not reach AWS for this route's role", "role unavailable")
 
         up = urllib.parse.urlsplit(r.upstream)
         if r.model:
@@ -490,8 +498,8 @@ class Handler(BrokerHandler):
             headers = {k: v for k, v in self.headers.items() if k.lower() not in DROP_IN}
         headers["Host"] = up.hostname
         if aws:
-            target, headers = sigv4.sign(self.command, up.hostname, rest, query, headers, body, *aws_key, *aws,
-                                         now=ctx["now"]())
+            target, headers = sigv4.sign(self.command, up.hostname, rest, query, headers, body, *aws_key[:2], *aws,
+                                         now=ctx["now"](), token=aws_key[2])
         else:
             headers[r.auth_header] = r.auth.format(token or placeholder(route))
             target = up.path.rstrip("/") + rest + ("?" + query if query else "")
@@ -512,7 +520,8 @@ class Handler(BrokerHandler):
             conn.close()
             return self.deny(who, route, 502, "unexpected model provider redirect")
         item = split_ref(r.item)[0]
-        if resp.status in (401, 403):
+        # An AWS route's refusal says nothing about the stored key: the role did not allow the action.
+        if resp.status in (401, 403) and not aws:
             post_mark(ctx["entry_url"], ctx["loopback_secret"], "suspect", item, r.org)
         elif 200 <= resp.status < 300:
             post_mark(ctx["entry_url"], ctx["loopback_secret"], "unsuspect", item, r.org)
@@ -611,6 +620,8 @@ def build_server(args, **overrides):
         "clock": clock,
         "renewing": threading.Lock(),
         "tools": {},  # route -> (when asked, the tools its server labels read-only)
+        "aws": sigv4.Roles(lambda host: http.client.HTTPSConnection(  # AWS's token service, for AWS routes
+            host, 443, timeout=access_check.TIMEOUT, context=ssl.create_default_context(cafile=SYSTEM_CAS))),
         "now": time.time,  # approvals end by the calendar, not by this service's uptime
         "loopback_secret": secret,
         "entry_url": args.entry_url,
