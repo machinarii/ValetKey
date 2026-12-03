@@ -177,6 +177,11 @@ class ApprovalTests(unittest.TestCase):
         self.store.approve("laptop", rid, totp(seed, self.now // 30))
         self.assertTrue((self.root / "approved-routes.d" / "notes.grant").exists())
         self.assertTrue(load_routes(self.routes, self.now).api["notes"].oauth)
+        rid = self.store.propose("devbox", dict(SPEC, name="aws", auth="sigv4:us-east-1/aws-mcp"))  # so is an AWS route
+        self.now += 30
+        self.store.approve("laptop", rid, totp(seed, self.now // 30))
+        self.assertTrue((self.root / "approved-routes.d" / "aws.grant").exists())
+        self.assertEqual(load_routes(self.routes, self.now).api["aws"].auth, "sigv4:us-east-1/aws-mcp")
         with self.assertRaises(Refused):
             self.store.propose("devbox", dict(SPEC, name="other", tools="anything"))
 

@@ -107,6 +107,9 @@ For a broker-managed credential, follow these steps.
    the owner the approval link; nothing else about the route changes.
    For a service that uses HTTP Basic with the key as user name, add `--encode basic` to
    `valetkey-broker request` and `--auth basic` to `valetkey-broker request-route`; the owner still pastes the plain key.
+   For an AWS service, add `--auth sigv4:REGION/SERVICE` to `valetkey-broker request-route`: the broker signs each
+   request. The owner creates the access key and pastes it as `<access key ID>:<secret access key>`.
+   Never run `aws configure`, `aws login` or an AWS sign-in on an agent machine.
    For a new fixed bearer API route, run `valetkey-broker request-route --help` and submit the provider's
    origin, required methods and narrow path prefixes from the consuming agent. Give the owner
    the approval link. Only the owner scans pairing QR codes and enters authenticator codes.

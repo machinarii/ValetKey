@@ -12,6 +12,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from broker import broker_read
+from broker.brokerlib import sigv4
 from broker.brokerlib.identity import Whois
 from broker.tests import support
 
@@ -846,6 +847,58 @@ class BrokerReadTest(unittest.TestCase):
         self.assertEqual((len(asked), len(seen)), (2, 3))
         for token in ("synthetic-access-first", "synthetic-access-second", "synthetic-refresh"):
             self.assertNotIn(token, self.audit.getvalue())
+
+    def test_aws_route_is_signed_by_the_broker_and_the_agent_holds_no_key(self):
+        key = ("AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY")  # AWS's documentation example
+        seen = []
+
+        class Upstream(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                sent = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                seen.append((self.path, {k.lower(): v for k, v in self.headers.items()}, sent))
+                body = b'{"echo": "%s"}' % key[1].encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        up = serve(Upstream)
+        self.addCleanup(up.server_close)
+        self.addCleanup(up.shutdown)
+        vault = lambda value: self.state(items=base_items() + [  # noqa: E731
+            item("6", "stripe-api-key-shop-live", "org-local", ["c-local"], pw=value)])
+        vault("%s:%s" % key)
+        self.start(org="local", machine="devbox", upstream_port=up.server_address[1])
+        ctx = self.srv.ctx
+        ctx["routes"].api["stripe-shop"].auth = "sigv4:us-east-1/aws-mcp"
+        ctx["now"] = lambda: 1440938160
+        mine = {"Authorization": "Bearer from-the-agent", "X-Amz-Date": "19990101T000000Z",
+                "X-Amz-Security-Token": "from-the-agent", "Content-Type": "application/json"}
+
+        status, _, body = self.get("/stripe-shop/v1/mcp?b=2&a=1", method="POST", data=b'{"x": 1}', headers=mine)
+        path, headers, sent = seen[0]
+        target, want = sigv4.sign("POST", "127.0.0.1", "/v1/mcp", "a=1&b=2", {"Content-Type": "application/json"},
+                                  b'{"x": 1}', *key, "us-east-1", "aws-mcp", 1440938160)
+        self.assertEqual((status, path, sent), (200, "/v1/mcp?a=1&b=2", b'{"x": 1}'))
+        self.assertEqual((path, headers["authorization"], headers["x-amz-date"]),
+                         (target, want["Authorization"], "20150830T123600Z"))
+        self.assertIn("Credential=AKIAIOSFODNN7EXAMPLE/20150830/us-east-1/aws-mcp/aws4_request", headers["authorization"])
+        self.assertNotIn("x-amz-security-token", headers)
+        self.assertEqual(body, b'{"echo": "%s"}' % (b"*" * len(key[1])))  # an echo of the secret is masked
+        self.assertTrue(self.audit_has("POST /stripe-shop/v1/mcp 200 key hidden in reply"))
+        self.assertNotIn(key[1], self.audit.getvalue())
+
+        vault("one-fixed-token-is-not-an-aws-key")  # nothing is sent unsigned or half signed
+        ctx["cache"].invalidate()
+        status, _, body = self.get("/stripe-shop/v1/mcp", method="POST", data=b"{}", headers=mine)
+        self.assertEqual((status, len(seen)), (502, 1))
+        self.assertIn(b"<access key ID>:<secret access key>", body)
+        self.assertTrue(self.audit_has("POST /stripe-shop/v1/mcp 502 bad key form"))
 
     def test_model_inference_forwards_only_approved_operations_and_headers(self):
         seen = []

@@ -102,6 +102,26 @@ class LoadRoutesTests(unittest.TestCase):
         route = routes.proposed_api(spec, "devbox")
         self.assertEqual((route.oauth, route.auth), (True, "Bearer {}"))
 
+    def test_an_aws_route_names_its_region_and_service(self):
+        api = ('[api.aws]\norg = "local"\nitem = "aws-mcp-key"\nupstream = "https://aws-mcp.us-east-1.api.aws"\n'
+               'methods = ["POST"]\npaths = ["/mcp"]\nnodes = ["devbox"]\n')
+        self.assertEqual(self.load_text(api + 'auth = "sigv4:us-east-1/aws-mcp"\n').api["aws"].auth,
+                         "sigv4:us-east-1/aws-mcp")
+        self.load_text(api + 'auth = "sigv4:us-east-1/sts"\n')  # the owner may write any service
+        for bad in ("sigv4:us-east-1", "sigv4:us-east-1/", "sigv4:US-EAST-1/s3", "sigv4"):
+            with self.assertRaises(routes.RoutesError):
+                self.load_text(api + f'auth = "{bad}"\n')
+        spec = dict(name="aws", org="local", item="aws-mcp-key", upstream="https://aws-mcp.us-east-1.api.aws",
+                    methods=["POST"], paths=["/mcp"], auth="sigv4:us-east-1/aws-mcp")
+        route = routes.proposed_api(spec, "devbox")
+        self.assertEqual((route.auth, route.oauth), ("sigv4:us-east-1/aws-mcp", False))
+        self.assertEqual(routes.join_binding(route)["auth"], "sigv4:us-east-1/aws-mcp")  # a join is tied to it
+        # An agent cannot propose a service that hands out credentials or stored secrets.
+        for bad in ("sigv4:us-east-1/sts", "sigv4:us-east-1/iam", "sigv4:us-east-1/secretsmanager",
+                    "sigv4:us-east-1", "sigv4", "Bearer {}"):
+            with self.assertRaises(routes.RoutesError):
+                routes.proposed_api(dict(spec, auth=bad), "devbox")
+
     def test_reserved_route_names(self):
         self.assertIn("backups", routes.RESERVED_ROUTES)
         api = ('upstream = "https://x.example"\nauth = "Bearer {}"\n'

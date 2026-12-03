@@ -30,13 +30,13 @@ import urllib.parse
 import urllib.request
 
 if __package__:
-    from .brokerlib import access_check, oauth, routes as routes_mod
+    from .brokerlib import access_check, oauth, routes as routes_mod, sigv4
     from .brokerlib.bwclient import Bw, BwError, ItemCache, split_ref
     from .brokerlib.httpbase import BrokerHandler, BrokerServer
     from .brokerlib.identity import Whois, peer_ip
 else:  # installed as a script next to brokerlib/
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from brokerlib import access_check, oauth, routes as routes_mod
+    from brokerlib import access_check, oauth, routes as routes_mod, sigv4
     from brokerlib.bwclient import Bw, BwError, ItemCache, split_ref
     from brokerlib.httpbase import BrokerHandler, BrokerServer
     from brokerlib.identity import Whois, peer_ip
@@ -387,16 +387,25 @@ class Handler(BrokerHandler):
         if known and ctx["clock"]() - known[0] < TOOLS_TTL:
             return known[1]
         up = urllib.parse.urlsplit(r.upstream)
+        value, aws = placeholder(r.name), sigv4.scope(r.auth)
+        if aws:  # nothing for fnox to swap: the list is asked with the key itself, signed
+            try:
+                value = ctx["cache"].peek(r.item) or ""
+            except BwError:
+                return set()
 
         def connect(host):
             if ctx["upstream_scheme"] == "http":  # tests only
                 return http.client.HTTPConnection(host, up.port or 80, timeout=access_check.TIMEOUT)
+            if aws:
+                return http.client.HTTPSConnection(host, up.port or 443, timeout=access_check.TIMEOUT,
+                                                   context=ssl.create_default_context(cafile=SYSTEM_CAS))
             conn = upstream_conn(host, up.port or 443)
             conn.timeout = access_check.TIMEOUT
             return conn
         path = next((p for p in r.paths if access_check.looks_like_mcp(r, p)), r.paths[0])
         try:
-            listed = access_check.Session(r, path, placeholder(r.name), connect).tools()["tools"]
+            listed = access_check.Session(r, path, value, connect).tools()["tools"]
         except (access_check.Refused, access_check.NotMcp, OSError, http.client.HTTPException, ValueError):
             return set()  # not remembered: the next call asks again
         names = {t["name"] for t in listed if t["group"] == "read"}
@@ -463,6 +472,15 @@ class Handler(BrokerHandler):
             return self.deny(who, route, 401, "the owner is not signed in to this service, or the sign-in can no "
                              f"longer be renewed; ask with: valetkey-broker request {split_ref(r.item)[0]} --org {r.org} "
                              "--oauth <the service's address> (add --replace to sign in again)", "sign-in needed")
+        aws, aws_key = sigv4.scope(r.auth), None
+        if aws:
+            try:
+                aws_key = sigv4.split_key(ctx["cache"].peek(r.item))
+            except BwError:
+                return self.deny(who, route, 503, "bw-error", "bw-error")
+            if aws_key is None:
+                return self.deny(who, route, 502, "the stored item is missing or is not an AWS key in the form "
+                                 "<access key ID>:<secret access key>; ask the owner to replace it", "bad key form")
 
         up = urllib.parse.urlsplit(r.upstream)
         if r.model:
@@ -471,12 +489,16 @@ class Handler(BrokerHandler):
         else:
             headers = {k: v for k, v in self.headers.items() if k.lower() not in DROP_IN}
         headers["Host"] = up.hostname
-        headers[r.auth_header] = r.auth.format(token or placeholder(route))
-        target = up.path.rstrip("/") + rest + ("?" + query if query else "")
+        if aws:
+            target, headers = sigv4.sign(self.command, up.hostname, rest, query, headers, body, *aws_key, *aws,
+                                         now=ctx["now"]())
+        else:
+            headers[r.auth_header] = r.auth.format(token or placeholder(route))
+            target = up.path.rstrip("/") + rest + ("?" + query if query else "")
         try:
             if ctx["upstream_scheme"] == "http":  # tests only: plain HTTP, no proxy
                 conn = http.client.HTTPConnection(up.hostname, up.port or 80, timeout=600)
-            elif r.oauth:  # straight to the service: fnox reads a value once, a token changes hourly
+            elif r.oauth or aws:  # straight to the service: a token changes hourly, a signature per request
                 conn = http.client.HTTPSConnection(up.hostname, up.port or 443, timeout=600,
                                                    context=ssl.create_default_context(cafile=SYSTEM_CAS))
             else:
@@ -501,7 +523,7 @@ class Handler(BrokerHandler):
             return self.deny(who, route, resp.status, "model provider rejected the request")
         note = ""
         try:
-            hide = Hider(token or ctx["cache"].peek(r.item))
+            hide = Hider(aws_key[1] if aws else token or ctx["cache"].peek(r.item))
         except BwError:
             hide, note = Hider(None), "reply not checked: vault unavailable"
         if resp.getheader("Content-Encoding", "identity").lower() != "identity":

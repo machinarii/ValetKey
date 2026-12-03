@@ -257,6 +257,12 @@ def cmd_request(a):
     return 0
 
 
+def auth_kind(s):
+    if s in ("bearer", "basic", "oauth") or re.fullmatch(r"sigv4:[a-z0-9-]+/[a-z0-9-]+", s):
+        return s
+    raise argparse.ArgumentTypeError("use bearer, basic, oauth or sigv4:REGION/SERVICE")
+
+
 def cmd_request_route(a):
     status, text = call("POST", "/entry/v1/route-requests", {
         "name": a.name, "org": a.org, "item": a.item, "upstream": a.upstream,
@@ -392,9 +398,11 @@ def add_client_commands(sub):
     route.add_argument("--upstream", required=True)
     route.add_argument("--method", action="append", required=True)
     route.add_argument("--path", action="append", required=True)
-    route.add_argument("--auth", choices=["bearer", "basic", "oauth"], default="bearer",
+    route.add_argument("--auth", type=auth_kind, default="bearer", metavar="bearer|basic|oauth|sigv4:REGION/SERVICE",
                        help="basic: the item holds base64 of the key and a colon (see valetkey-broker request --encode basic); "
-                       "oauth: the item is the owner's sign-in (see valetkey-broker request --oauth)")
+                       "oauth: the item is the owner's sign-in (see valetkey-broker request --oauth); "
+                       "sigv4:REGION/SERVICE: an AWS service, the broker signs each request and the item "
+                       "holds <access key ID>:<secret access key>")
     route.add_argument("--tools", metavar="read-only|NAME,NAME",
                        help="for an MCP server: the only tools this route may call, or read-only for "
                        "the tools the server labels read-only")

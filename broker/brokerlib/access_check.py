@@ -13,6 +13,8 @@ import re
 import ssl
 import urllib.parse
 
+from . import sigv4
+
 TIMEOUT = 8
 MAX_BODY = 2 << 20
 MAX_PAGES = 10
@@ -44,6 +46,8 @@ def check(routes, org, item, value, connect=https):
 
 
 def probe(route, value, connect):
+    if sigv4.scope(route.auth) and not sigv4.split_key(value):
+        return {"check": "refused", "detail": "Not an AWS key in the form <access key ID>:<secret access key>."}
     paths = [p for p in route.paths if looks_like_mcp(route, p)]
     if "POST" not in route.methods or not paths:
         return {"check": "not-tested", "detail": "Not an MCP server, so the key was not tested here."}
@@ -70,7 +74,9 @@ class Session:
     def __init__(self, route, path, value, connect):
         parts = urllib.parse.urlsplit(route.upstream)
         self.host, self.path, self.connect = parts.hostname, path, connect
-        self.headers = {route.auth_header: route.auth.replace("{}", value),
+        # An AWS route has no fixed header: each request is signed with the key (see sigv4.py).
+        self.aws = sigv4.scope(route.auth) and (*(sigv4.split_key(value) or ("", "")), *sigv4.scope(route.auth))
+        self.headers = {**({} if self.aws else {route.auth_header: route.auth.replace("{}", value)}),
                         "Content-Type": "application/json",
                         "Accept": "application/json, text/event-stream",
                         "User-Agent": "valetkey-access-check"}
@@ -84,8 +90,11 @@ class Session:
             self.next_id += 1
             body["id"] = self.next_id
         conn = self.connect(self.host)
+        payload, target, headers = json.dumps(body).encode(), self.path, self.headers
+        if self.aws:
+            target, headers = sigv4.sign("POST", self.host, self.path, "", headers, payload, *self.aws)
         try:
-            conn.request("POST", self.path, json.dumps(body).encode(), self.headers)
+            conn.request("POST", target, payload, headers)
             resp = conn.getresponse()
             if resp.status in (401, 403):
                 raise Refused(resp.status)

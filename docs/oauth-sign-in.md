@@ -73,5 +73,7 @@ valetkey-broker request notes-oauth --org local --purpose "notes MCP server" \
 - The broker asks for the scopes the service lists for itself. It cannot ask for fewer; limit the
   route with methods, paths and `--tools` instead.
 - A sign-in you start has ten minutes to finish, from the same device.
+- A service that registers only clients it has approved refuses the sign-in. The AWS MCP Server
+  is one; use an [AWS route](aws-sigv4.md) for it.
 - Tested against a synthetic OAuth server only. Services differ in details; if one refuses, the
   entry page shows the step that failed.

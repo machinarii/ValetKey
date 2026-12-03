@@ -12,6 +12,7 @@ import tempfile
 import time
 import urllib.parse
 
+from . import sigv4
 from .approval_rpc import LASTS
 from .routes import (BINDING, join_binding, load_entry_config, load_routes, proposed_api, ROUTE_NAME_RE,
                      RoutesError)
@@ -176,7 +177,8 @@ class Approvals:
             obj = {"request": rid, "node": node, "spec": spec}
         if until:
             obj["until"] = until
-        limited = until or ("join" not in spec and ("tools" in spec or spec.get("auth") == "oauth"))
+        limited = until or ("join" not in spec and ("tools" in spec or spec.get("auth") == "oauth"
+                                                    or sigv4.scope(spec.get("auth"))))
         path = self.grants / (self.stem(node, spec) + (".grant" if limited else ".json"))
         return path, json.dumps(obj, sort_keys=True).encode()
 

@@ -35,7 +35,7 @@ from pathlib import Path
 DEFAULT_COLLECTIONS = {"local": "local-broker-collection", "infra": "infra-broker-collection"}
 
 if __package__:
-    from .brokerlib import access_check, approval_rpc, oauth
+    from .brokerlib import access_check, approval_rpc, oauth, sigv4
     from .brokerlib import routes as routes_mod
     from .brokerlib.bwclient import Bw, BwError, value_of
     from .brokerlib.httpbase import BrokerHandler, BrokerServer
@@ -44,7 +44,7 @@ if __package__:
     from .broker_read import read_env_file
 else:  # installed as a script next to brokerlib/
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from brokerlib import access_check, approval_rpc, oauth
+    from brokerlib import access_check, approval_rpc, oauth, sigv4
     from brokerlib import routes as routes_mod
     from brokerlib.bwclient import Bw, BwError, value_of
     from brokerlib.httpbase import BrokerHandler, BrokerServer
@@ -949,6 +949,9 @@ def oauth_sig(ctx, rid):
 
 def auth_label(header, auth):
     """How a route sends its key, in words: "Bearer token", "Basic (stored value)", "X-Api-Key header"."""
+    aws = sigv4.scope(auth)
+    if aws:
+        return f"AWS signature made by the broker ({aws[1]} in {aws[0]}); the key itself is never sent"
     if header.lower() == "authorization":
         scheme = auth.replace("{}", "").strip()
         return {"Bearer": "Bearer token", "Basic": "Basic (stored value)", "": "Authorization header"}.get(

@@ -5,7 +5,7 @@ import json
 import threading
 import unittest
 
-from broker.brokerlib import access_check
+from broker.brokerlib import access_check, sigv4
 from broker.brokerlib.routes import ApiRoute, Routes
 
 KEY = "synthetic-key-123456"
@@ -28,7 +28,8 @@ class FakeMcp(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         FakeMcp.calls.append((body["method"], self.headers.get("Mcp-Session-Id")))
-        if self.headers.get("Authorization") != f"Bearer {KEY}":
+        FakeMcp.auth = self.headers.get("Authorization")
+        if not FakeMcp.auth.startswith(("AWS4-HMAC-SHA256 ", f"Bearer {KEY}")) or FakeMcp.auth.endswith("0" * 8):
             return self.reply(401, b"")
         if "id" not in body:
             return self.reply(202, b"")
@@ -93,6 +94,19 @@ class AccessCheckTests(unittest.TestCase):
         [r] = self.run_check(route(), value="wrong-key-000000")["routes"]
         self.assertEqual(r["check"], "refused")
         self.assertIn("401", r["detail"])
+
+    def test_an_aws_route_is_asked_with_signed_requests(self):
+        aws = route()
+        aws.auth = "sigv4:us-east-1/aws-mcp"
+        [r] = self.run_check(aws, value="AKIAIOSFODNN7EXAMPLE:wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY")["routes"]
+        self.assertEqual((r["check"], len(r["tools"])), ("ok", 4))
+        self.assertRegex(FakeMcp.auth, r"^AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/\d{8}/us-east-1/aws-mcp/"
+                         r"aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=[0-9a-f]{64}$")
+        FakeMcp.calls = []
+        [r] = self.run_check(aws)["routes"]  # one fixed key: nothing to sign with, so nothing is sent
+        self.assertEqual((r["check"], FakeMcp.calls), ("refused", []))
+        self.assertIn("<access key ID>:<secret access key>", r["detail"])
+        self.assertIsNotNone(sigv4.scope(aws.auth))
 
     def test_only_mcp_looking_post_routes_get_a_handshake(self):
         rs = self.run_check(route("rest", upstream="https://api.example.com", paths=("/v1/reports",)),

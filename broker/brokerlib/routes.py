@@ -7,6 +7,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import sigv4
+
 ORGS = ("local", "infra")
 NAME_RE = re.compile(r"\A[a-z0-9]+(-[a-z0-9]+)*\Z")
 PROJECT_NAME_RE = re.compile(r"\A[a-z0-9]+(-[a-z0-9]+)*-(dev|qa|prod)\Z")
@@ -202,9 +204,14 @@ def proposed_api(spec, node):
         raise RoutesError("expected route name, org, item, upstream, methods and paths")
     # Bearer by default; Basic sends the item as stored, so it must already be base64("<key>:").
     # OAuth sends the token of the owner's sign-in as a Bearer token.
-    auth = {"bearer": "Bearer {}", "basic": "Basic {}", "oauth": "Bearer {}"}.get(spec.get("auth", "bearer"))
+    # sigv4:<region>/<service> is an AWS route: the broker signs each request (see sigv4.py).
+    kind = spec.get("auth", "bearer")
+    aws = sigv4.scope(kind)
+    auth = kind if aws else {"bearer": "Bearer {}", "basic": "Basic {}", "oauth": "Bearer {}"}.get(kind)
     if auth is None:
-        raise RoutesError("auth must be bearer, basic or oauth")
+        raise RoutesError("auth must be bearer, basic, oauth or sigv4:<region>/<service>")
+    if aws and aws[1] in sigv4.NOT_PROPOSED:
+        raise RoutesError("that AWS service hands out credentials or stored secrets; only the owner can add such a route")
     name, org, item, origin = (spec[k] for k in ("name", "org", "item", "upstream"))
     if not all(isinstance(x, str) for x in (name, org, item, origin, node)):
         raise RoutesError("invalid route fields")
@@ -308,9 +315,9 @@ def load_routes(path, now=None):
         if not valid:
             _fail("api", name, "upstream must be an https:// origin on port 443, without userinfo, path or query")
         auth = e.get("auth")
-        if (not isinstance(auth, str) or auth.count("{}") != 1
-                or any(c in auth.replace("{}", "") for c in "{}\r\n")):
-            _fail("api", name, "auth must be a string containing {}")
+        if not sigv4.scope(auth) and (not isinstance(auth, str) or auth.count("{}") != 1
+                                      or any(c in auth.replace("{}", "") for c in "{}\r\n")):
+            _fail("api", name, "auth must be a string containing {}, or sigv4:<region>/<service>")
         paths = _str_list("api", name, e, "paths")
         if any(canonical_api_path(p) != p or "%" in p or "*" in p for p in paths):
             _fail("api", name, "paths must be canonical absolute paths without escapes or wildcards")

@@ -43,6 +43,12 @@ valetkey-broker request-route motion --org local --item motion-api-key-basic --a
 On the entry page you paste the key as the service shows it; the broker stores base64 of the key
 and a colon. The approval page then says the key is sent as "Basic (stored value)".
 
+### AWS services
+
+AWS takes a signature on every request, not a fixed key. Ask for the route with
+`--auth sigv4:REGION/SERVICE`; the broker then signs each request itself. The approval page says
+"AWS signature made by the broker". See [AWS services (SigV4)](aws-sigv4.md).
+
 ## Join a route another machine already uses
 
 When a route exists for one machine and another machine needs the same key on the same service,
