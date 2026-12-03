@@ -63,6 +63,21 @@ Run it only from the broker's console or LAN SSH, and review the diff first: any
 to the repository decides what that command installs. There is deliberately no remote or
 automatic trigger.
 
+The bellhop updates the same way, from its own console:
+
+```sh
+sudo valetkey-bellhop setup https://github.com/machinarii/valetkey.git   # once
+sudo valetkey-bellhop update                                           # each update
+```
+
+It shows the same commits and asks the same question. It then checks `/etc/bellhop/bellhop.toml`
+with the new code, keeps a copy of the installed code and runs `bellhop/install-bellhop.sh`, which
+ends by calling the bellhop over HTTPS. If that installer fails, the previous code is put back.
+`sudo valetkey-bellhop rollback` does the same on request. Tool logins, keys and
+`/etc/bellhop/bellhop.toml` are not touched either way. For a private repository the bellhop makes
+its own deploy key: add it beside the broker's. A bellhop installed before this command existed
+gets it from one more run of its installer.
+
 `broker/CONFIG_EPOCH` is a number that changes whenever an update needs you to do something
 first (edit `/etc/valetkey-broker`, change the vault or the tailnet). `install` warns when it differs from
 the installed one; the steps are listed here, newest first:

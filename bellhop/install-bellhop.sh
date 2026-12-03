@@ -19,7 +19,7 @@ fi
 
 export DEBIAN_FRONTEND=noninteractive
 need=()
-for c in python3 jq curl; do command -v "$c" >/dev/null || need+=("$c"); done
+for c in python3 jq curl git; do command -v "$c" >/dev/null || need+=("$c"); done  # git: valetkey-bellhop update
 [ ${#need[@]} = 0 ] || { apt-get update -qq && apt-get install -y -qq "${need[@]}" >/dev/null; }
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || fail "python3 3.11 or later is needed"
 
@@ -104,10 +104,18 @@ bellhophome=$(getent passwd bellhop | cut -d: -f6)
 install -d "$lib/brokerlib" /etc/bellhop
 install -m 644 "$repo"/broker/brokerlib/*.py "$lib/brokerlib/"
 install -m 755 "$repo/broker/broker_front.py" "$repo/bellhop/server.py" "$repo/bellhop/updates.py" \
-  "$repo/broker/bin/valetkey-broker-cert" "$lib/"
+  "$repo/broker/bin/valetkey-broker-cert" "$repo/broker/bin/valetkey-broker-update" "$lib/"
 install -m 644 "$repo/bellhop/bellhop.example.toml" /etc/bellhop/bellhop.example.toml
-# valetkey-bellhop: the bellhop's own commands (--requests, --done ID) without the long path.
-printf '#!/bin/sh\nexec /usr/bin/python3 -I %s/server.py --config /etc/bellhop/bellhop.toml "$@"\n' "$lib" > /usr/local/sbin/valetkey-bellhop
+# valetkey-bellhop: the bellhop's own commands (--requests, --done ID) without the long path, and
+# setup, update and rollback of its own code: the broker's updater, told it is on the bellhop.
+cat > /usr/local/sbin/valetkey-bellhop <<EOF
+#!/bin/sh
+case "\${1:-}" in
+  update) shift; exec $lib/valetkey-broker-update --bellhop install "\$@" ;;
+  setup|rollback) exec $lib/valetkey-broker-update --bellhop "\$@" ;;
+esac
+exec /usr/bin/python3 -I $lib/server.py --config /etc/bellhop/bellhop.toml "\$@"
+EOF
 chmod 755 /usr/local/sbin/valetkey-bellhop
 rm -f /usr/local/sbin/valetkey-desk  # this command's name before 0.4
 install -d -o bellhop -g bellhop -m 700 /var/lib/bellhop /etc/bellhop/keys
@@ -217,4 +225,7 @@ Next, on this machine:
      agent machines that may use it, then: systemctl restart bellhop
   3. In the tailnet policy, let agent machines reach this machine on tcp:443 and nothing else.
 Requests from agents:  valetkey-bellhop --requests
+Later updates of this code, from this console:
+  sudo valetkey-bellhop setup https://github.com/<owner>/<repo>.git    (once; git@github.com:... for a private one)
+  sudo valetkey-bellhop update
 EOF

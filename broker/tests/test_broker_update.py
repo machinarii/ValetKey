@@ -21,6 +21,16 @@ cp "$here/payload" "$BROKER_UPDATE_ROOT/usr/local/libexec/valetkey-broker/payloa
 [ ! -f "$here/extra" ] || cp "$here/extra" "$BROKER_UPDATE_ROOT/usr/local/libexec/valetkey-broker/extra"
 cp "$here/ports" "$FAKE_PORTS"
 """
+BELLHOP_INSTALL_SH = """#!/bin/bash
+# Stub of bellhop/install-bellhop.sh: this commit's payload, command and a unit in place, then its
+# ports and its exit status.
+here=$(cd "$(dirname "$0")/.." && pwd)
+cp "$here/payload" "$BROKER_UPDATE_ROOT/usr/local/libexec/valetkey-broker/payload"
+echo new > "$BROKER_UPDATE_ROOT/usr/local/sbin/valetkey-bellhop"
+echo new > "$BROKER_UPDATE_ROOT/etc/systemd/system/bellhop-added.service"
+cp "$here/ports" "$FAKE_PORTS"
+exit "$(cat "$here/status" 2>/dev/null || echo 0)"
+"""
 
 
 def sh(*cmd, cwd=None, env=None, stdin=""):
@@ -80,8 +90,32 @@ class BrokerUpdateTests(unittest.TestCase):
         self.git("commit", "--quiet", "-m", title)
         return self.git("rev-parse", "HEAD")
 
-    def install(self, answer="y\n"):
-        return sh("bash", str(TOOL), "install", env=self.env, stdin=answer)
+    def install(self, answer="y\n", *role):
+        return sh("bash", str(TOOL), *role, "install", env=self.env, stdin=answer)
+
+    def bellhop(self):
+        """Turn the root into a bellhop: its settings, its command and unit, its installer in the repository."""
+        etc = self.root / "etc/bellhop"
+        etc.mkdir()
+        (etc / "bellhop.toml").write_text(f'[bellhop]\nlisten = "127.0.0.1:8460"\nspool = "{self.tmp}"\n')
+        (self.root / "etc/valetkey-broker/update.env").rename(etc / "update.env")
+        (self.libexec / "CONFIG_EPOCH").unlink()  # a bellhop has none: no warning about manual steps
+        (self.sbin / "valetkey-bellhop").write_text("old\n")
+        (self.root / "etc/systemd/system/bellhop.service").write_text("old\n")
+        self.ports.write_text("8460 443\n")
+        self.stub("bin/systemctl", 'echo "$*" >> "$BROKER_UPDATE_ROOT/systemctl-ran"')
+        (self.src / "bellhop").mkdir()
+        shutil.copy(ROOT / "bellhop/server.py", self.src / "bellhop/server.py")
+        self.first = self.bellhop_commit("the bellhop's installer", payload="old\n")
+        (self.libexec / "COMMIT").write_text(self.first + "\n")
+
+    def bellhop_commit(self, title, **files):
+        return self.commit(title, **{"ports": "8460 443\n", "bellhop__install-bellhop.sh": BELLHOP_INSTALL_SH, **files})
+
+    def bellhop_files(self):
+        units = self.root / "etc/systemd/system"
+        return (self.payload(), (self.sbin / "valetkey-bellhop").read_text(), (units / "bellhop.service").read_text(),
+                (units / "bellhop-added.service").exists())
 
     def payload(self):
         return (self.libexec / "payload").read_text()
@@ -156,6 +190,39 @@ class BrokerUpdateTests(unittest.TestCase):
         (self.libexec / "COMMIT").unlink()
         r = self.install("no\n")
         self.assertIn("does not know what it runs", r.stdout)
+
+    def test_the_bellhop_updates_itself_with_its_own_installer_and_settings(self):
+        self.bellhop()
+        new = self.bellhop_commit("second", payload="new\n", broker__CONFIG_EPOCH="2\n")
+        r = self.install("y\n", "--bellhop")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("/etc/bellhop is valid", r.stdout)
+        self.assertNotIn("manual steps", r.stdout)  # the broker's settings number means nothing here
+        self.assertEqual(self.bellhop_files(), ("new\n", "new\n", "old\n", True))
+        self.assertEqual((self.libexec / "COMMIT").read_text().strip(), new)
+        r = sh("bash", str(TOOL), "--bellhop", "rollback", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.bellhop_files(), ("old\n", "old\n", "old\n", False))  # its command and units too
+        self.assertIn("restart bellhop.service valetkey-broker-front.service", (self.root / "systemctl-ran").read_text())
+        self.assertFalse((self.root / "routes-ran").exists())  # no broker routes on a bellhop
+        r = sh("bash", str(TOOL), "--bellhop", "setup", "https://github.com/acme/valetkey.git", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("sudo valetkey-bellhop update", r.stdout)
+        self.assertIn("acme", (self.root / "etc/bellhop/update.env").read_text())
+
+    def test_a_bellhop_update_that_fails_changes_nothing(self):
+        self.bellhop()
+        self.bellhop_commit("its installer fails though the ports listen", payload="new\n", status="1\n")
+        r = self.install("y\n", "--bellhop")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("its installer exited 1", r.stderr)
+        self.assertEqual(self.bellhop_files(), ("old\n", "old\n", "old\n", False))
+        self.assertEqual((self.libexec / "COMMIT").read_text().strip(), self.first)
+        (self.root / "etc/bellhop/bellhop.toml").write_text("[bellhop\n")
+        r = self.install("y\n", "--bellhop")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("rejects /etc/bellhop/bellhop.toml", r.stderr)
+        self.assertEqual(self.payload(), "old\n")
 
     def test_setup_for_a_public_repository_needs_no_key(self):
         r = sh("bash", str(TOOL), "setup", "https://github.com/acme/valetkey.git", env=self.env)

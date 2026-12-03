@@ -3,6 +3,7 @@
 #        sudo valetkey-broker setup git@github.com:<owner>/<repo>.git [branch]       (private repository)
 #        sudo valetkey-broker update
 #        sudo valetkey-broker rollback
+#        sudo valetkey-bellhop setup ... | update | rollback    (on the bellhop: this script with --bellhop)
 # Updates the broker's ValetKey code from its repository, from the broker's own console only.
 # Nothing on the network can start an install: anyone who can push to the repository would
 # otherwise run code as root here.
@@ -20,13 +21,17 @@
 # rollback puts back the code the last install replaced, for an update that starts but misbehaves.
 set -euo pipefail
 umask 077
-usage="usage: valetkey-broker setup <https://github.com/|git@github.com:><owner>/<repo>.git [branch] | update | rollback"
+# --bellhop: the same steps for the bellhop's code. Its settings are in /etc/bellhop, its installer is
+# bellhop/install-bellhop.sh, and that installer's own check (it ends by calling the bellhop) is the verdict.
+role=broker cmd=valetkey-broker etc=valetkey-broker
+if [ "${1:-}" = --bellhop ]; then role=bellhop cmd=valetkey-bellhop etc=bellhop; shift; fi
+usage="usage: $cmd setup <https://github.com/|git@github.com:><owner>/<repo>.git [branch] | update | rollback"
 
 # BROKER_UPDATE_ROOT (tests only): a directory used in place of /. sudo does not pass it on.
 root=${BROKER_UPDATE_ROOT:-}
 [ -n "$root" ] || [ "$(id -u)" = 0 ] || { echo "Run with sudo." >&2; exit 1; }
-conf=$root/etc/valetkey-broker/update.env
-known=$root/etc/valetkey-broker/update-known-hosts
+conf=$root/etc/$etc/update.env
+known=$root/etc/$etc/update-known-hosts
 cred=$root/etc/credstore.encrypted/valetkey-broker-update-key
 state=$root/var/lib/valetkey-broker-update
 libexec=$root/usr/local/libexec/valetkey-broker
@@ -37,7 +42,11 @@ backup=$state/backup
 marker=$state/in-progress
 START_WAIT=${BROKER_START_WAIT:-90}
 PORTS="8441 8442 8443 443"
+ours=(-name 'valetkey-broker-*')  # this role's own files in $sbin and $units
+if [ $role = bellhop ]; then PORTS="8460 443"; ours+=(-o -name 'bellhop*' -o -name valetkey-bellhop); fi
 
+check=" (check: sudo valetkey-broker check)"
+[ $role = broker ] || check=" (check: systemctl status bellhop)"
 ok()   { echo "ok    $*"; }
 fail() { echo "FAIL  $*" >&2; exit 1; }
 git_() { git -c core.hooksPath=/dev/null "$@"; }
@@ -63,14 +72,22 @@ healthy() {  # every port in $1 listens, and still does 3 s later
 restore() {  # the installed code becomes exactly what $backup holds
   [ -d "$backup/libexec" ] || fail "no copy of the previous code in $backup"
   set +e  # best effort to the end: stopping half-way would leave neither version in place
-  systemctl stop valetkey-broker-approval.service 2>/dev/null || true
+  [ $role = bellhop ] || systemctl stop valetkey-broker-approval.service 2>/dev/null || true
   rm -rf "$libexec"
   cp -a "$backup/libexec" "$libexec"
-  find "$sbin" "$units" -maxdepth 1 \( -type f -o -type l \) -name 'valetkey-broker-*' -delete
+  find "$sbin" "$units" -maxdepth 1 \( -type f -o -type l \) \( "${ours[@]}" \) -delete
   cp -a "$backup/sbin/." "$sbin/"
   rm -f "$units/valetkey-broker-front.service.d/approval-front.conf"
   cp -a "$backup/units/." "$units/"
   systemctl daemon-reload
+  if [ $role = bellhop ]; then
+    # A service the failed version restarted too often is refused its next start until this.
+    systemctl reset-failed bellhop.service valetkey-broker-front.service 2>/dev/null || true
+    systemctl restart bellhop.service valetkey-broker-front.service
+    rm -f "$marker"
+    set -e
+    return 0
+  fi
   if [ -f "$units/valetkey-broker-approval.service" ] && [ -f "$root/etc/credstore.encrypted/valetkey-broker-approval-key" ]; then
     systemctl restart valetkey-broker-approval.service
   fi
@@ -94,7 +111,7 @@ cmd_setup() {
     printf 'UPDATE_REPO=%s\nUPDATE_BRANCH=%s\n' "$url" "$branch" > "$conf"
     chmod 644 "$conf"
     ok "$conf written (no deploy key: the repository is read over https)"
-    echo "Then: sudo valetkey-broker update"
+    echo "Then: sudo $cmd update"
     return 0
   fi
   for c in git ssh ssh-keygen ssh-keyscan systemd-creds; do
@@ -131,12 +148,12 @@ cmd_setup() {
   echo
   ssh-keygen -lf "$known"
   echo
-  echo "3. Then: sudo valetkey-broker update"
+  echo "3. Then: sudo $cmd update"
 }
 
 cmd_install() {
-  local url='' branch=main key val tmp new cur short answer='' staged before count epoch_new epoch_cur
-  [ -f "$conf" ] || fail "not set up: sudo valetkey-broker setup https://github.com/<owner>/<repo>.git"
+  local url='' branch=main key val tmp new cur short answer='' staged before count epoch_new epoch_cur why
+  [ -f "$conf" ] || fail "not set up: sudo $cmd setup https://github.com/<owner>/<repo>.git"
   while IFS='=' read -r key val; do  # read, never sourced
     case $key in UPDATE_REPO) url=$val ;; UPDATE_BRANCH) branch=$val ;; esac
   done < "$conf"
@@ -145,7 +162,7 @@ cmd_install() {
   command -v git >/dev/null || fail "git missing: sudo apt-get install -y git openssh-client"
   install -d -m 700 "$state"
   exec 9> "$state/lock"
-  flock -n 9 || fail "another valetkey-broker-update is running"
+  flock -n 9 || fail "another $cmd update is running"
 
   if [ -f "$marker" ]; then
     echo "An earlier update was cut off: putting the previous code back first."
@@ -189,11 +206,11 @@ cmd_install() {
     echo "WARNING: $short does not contain the installed commit. The branch was rewritten or"
     echo "         moved backwards. Review the whole tree, not a diff, before going on."
   else
-    echo "Review:    the broker does not know what it runs, so there is no diff. Review commit $short."
+    echo "Review:    the $role does not know what it runs, so there is no diff. Review commit $short."
   fi
   epoch_new=$(git_ -C "$repo" show "$new:broker/CONFIG_EPOCH" 2>/dev/null || true)
   epoch_cur=$(cat "$libexec/CONFIG_EPOCH" 2>/dev/null || true)
-  if [ -n "$cur" ] && [ "$epoch_new" != "$epoch_cur" ]; then
+  if [ $role = broker ] && [ -n "$cur" ] && [ "$epoch_new" != "$epoch_cur" ]; then
     echo "WARNING: this update needs manual steps first (broker/CONFIG_EPOCH changed)."
     echo "         Read \"Updating ValetKey\" in the new README and do them before typing y."
   fi
@@ -212,6 +229,10 @@ cmd_install() {
   rm -rf "$staged"
   mkdir -p "$staged"
   git_ -C "$repo" archive "$new" | tar -x -C "$staged"
+  if [ $role = bellhop ]; then  # the new code reads the settings, as its installer will
+    PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I "$staged/bellhop/server.py" --config "$root/etc/bellhop/bellhop.toml" \
+      --requests > /dev/null || { rm -rf "$staged"; fail "the new code rejects /etc/bellhop/bellhop.toml; nothing installed"; }
+  else
   PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -c '
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -223,37 +244,45 @@ except (OSError, ValueError, RoutesError) as err:
     sys.exit(f"FAIL  the new code rejects /etc/valetkey-broker: {err}")
 ' "$staged/broker" "$root/etc/valetkey-broker/routes.toml" "$root/etc/valetkey-broker/entry.toml" \
     || { rm -rf "$staged"; fail "nothing installed"; }
-  ok "/etc/valetkey-broker is valid for $short"
+  fi
+  ok "/etc/$etc is valid for $short"
 
   before=''
   for p in $PORTS; do if listening "$p"; then before="$before $p"; fi; done
   rm -rf "$backup"
   mkdir -p "$backup/sbin" "$backup/units"
   cp -a "$libexec" "$backup/libexec"
-  cp -a "$sbin"/valetkey-broker-* "$backup/sbin/" 2>/dev/null || true
-  cp -a "$units"/valetkey-broker-* "$backup/units/" 2>/dev/null || true
+  find "$sbin" -maxdepth 1 \( "${ours[@]}" \) -exec cp -a {} "$backup/sbin/" \;
+  find "$units" -maxdepth 1 \( "${ours[@]}" \) -exec cp -a {} "$backup/units/" \;
   echo "$new" > "$marker"
   ok "previous code kept in $backup"
 
-  # The installer's exit status is not the verdict: it also fails for reasons that are not the
-  # code's (no certificate yet, a vault item missing). The ports are.
-  (umask 022; bash "$staged/install.sh" broker) || echo "note  install.sh broker exited $?"
-  if [ -n "$before" ] && ! healthy "$before"; then
-    echo "FAIL  ports$before did not all come back: putting the previous code back" >&2
+  # The broker installer's exit status is not the verdict: it also fails for reasons that are not
+  # the code's (no certificate yet, a vault item missing). The ports are. The bellhop's installer
+  # ends by calling the bellhop over HTTPS, so there its exit status counts too.
+  why=''
+  if [ $role = bellhop ]; then
+    (umask 022; bash "$staged/bellhop/install-bellhop.sh") || why="its installer exited $?"
+  else
+    (umask 022; bash "$staged/install.sh" broker) || echo "note  install.sh broker exited $?"
+  fi
+  if [ -z "$why" ] && [ -n "$before" ] && ! healthy "$before"; then why="ports$before did not all come back"; fi
+  if [ -n "$why" ]; then
+    echo "FAIL  $why: putting the previous code back" >&2
     restore
     rm -rf "$staged"
-    fail "$short not installed; the previous code is running (check: sudo valetkey-broker check)"
+    fail "$short not installed; the previous code is running$check"
   fi
   echo "$new" > "$libexec/COMMIT"
   chmod 644 "$libexec/COMMIT"
   rm -rf "$staged" "$marker"
   ok "installed $short; ports listening:${before:- none before, none checked}"
-  echo "Next: sudo valetkey-broker check"
+  [ $role = bellhop ] || echo "Next: sudo valetkey-broker check"
 }
 
 case ${1:-} in
   setup) shift; cmd_setup "$@" ;;
   install) cmd_install ;;
-  rollback) restore; ok "previous code restored (check: sudo valetkey-broker check)" ;;
+  rollback) restore; ok "previous code restored$check" ;;
   *) echo "$usage" >&2; exit 2 ;;
 esac

@@ -236,3 +236,8 @@ entry page is deliberately not offered, because a compromised entry service comb
 access would reach root. Remaining exposure: an owner who confirms without reviewing installs
 whatever was pushed. A private repository adds a deploy key (read-only, one repository) as a new
 secret on the broker; a public one is read over https and adds none.
+
+`valetkey-bellhop update` is the same updater on the bellhop, with the same boundary: the owner's
+`y` at the bellhop's console. What it installs runs as root on the machine that holds the tool
+logins, so the review matters as much there. A private repository adds a second read-only deploy
+key, on the bellhop.

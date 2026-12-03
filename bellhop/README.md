@@ -195,6 +195,11 @@ bellhop/proxmox-bellhop-run.sh bellhop/install-bellhop.sh          # later: upda
 them with cautious allow lists. It signs nothing in; it prints the sign-in steps. Use it as a
 pattern for your own tools.
 
+The bellhop can also update its own code from its console, like the broker: `sudo valetkey-bellhop
+setup <repository>` once, then `sudo valetkey-bellhop update`. It shows what would change, asks
+first and puts the previous code back if the new one does not start. See
+[Updating ValetKey](../docs/updating-valetkey.md#updating-the-broker-in-one-command).
+
 In the tailnet policy, add `"tag:bellhop": ["autogroup:admin"]` to `tagOwners` and one grant from
 `tag:agent` to `tag:bellhop` on `tcp:443`. Nothing else should reach the bellhop. The bellhop
 itself reaches the broker only if you use [web approvals](#approving-a-new-command-on-the-web).
