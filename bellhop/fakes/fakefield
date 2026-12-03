@@ -16,6 +16,11 @@ elif args[:1] == ["make"] and len(args) == 2:
     with open(args[1], "w") as f:
         f.write("made by fakefield\n")
     print("made " + args[1])
+elif args[:1] == ["tree"] and len(args) == 2:
+    top = args[1].partition("=")[2] or args[1]
+    for root, _, names in sorted(os.walk(top)):
+        for name in sorted(names):
+            print(os.path.relpath(os.path.join(root, name), top))
 elif args[:2] == ["auth", "token"]:
     print(login)  # the dangerous subcommand: the bellhop must never let a caller reach it
 elif args[:1] == ["fail"]:

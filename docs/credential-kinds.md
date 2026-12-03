@@ -5,7 +5,8 @@ set each one up, and what stays out of reach. In every case the agent machine ho
 broker adds it, or the bellhop runs the tool.
 
 To add a tool step by step, use the [recipe](recipe-new-tool-with-credential.md). For the short
-table of what works, see the [README](../README.md#what-works-with-valetkey).
+table of what works, see the [README](../README.md#what-works-with-valetkey). For a tool that
+wants the whole project folder, see [Tools that need the project folder](project-folder-tools.md).
 
 ## A fixed key in the `Authorization` header
 

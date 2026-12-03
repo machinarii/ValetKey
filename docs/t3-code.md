@@ -80,6 +80,19 @@ T3 asks which Claude program to run. That choice decides how Claude signs in; se
 
 Check the choice with one short model turn in T3.
 
+## The rules agents follow in T3
+
+T3 starts ordinary Claude Code and Codex sessions, so they read the same rules as anywhere else:
+the block the installer put in `CLAUDE.md` or `AGENTS.md`, which `valetkey-broker guide` also
+prints. The rules name T3 Code and hold the table of
+[what works](../README.md#what-works-with-valetkey), so an agent in a T3 thread picks a broker
+route or the bellhop the same way.
+
+One thing is particular to T3: its tools can ask you for a secret in a private card. Do not use
+that card for a service's key, password or token. The value would arrive on the agent machine.
+The rules tell agents to file a `valetkey-broker request` instead and to give you the broker's
+entry link, which you open on your approver device.
+
 ## The hourly sweep and T3 worktrees
 
 T3 can give each thread its own git worktree, under `~/.t3/worktrees/`. A worktree is a full copy of
@@ -103,3 +116,4 @@ devices, as you would the broker. Anyone who can use T3 can start agents on that
 - [ ] `/mcp` in a T3 Claude session shows `t3-code` connected; other MCP servers go through the broker or bellhop.
 - [ ] Claude signs in the way you chose, verified with one model turn.
 - [ ] No provider keys in T3's settings, and keys are entered only on your approver device.
+- [ ] No service key was typed into a T3 secret card, chat, terminal or preview.

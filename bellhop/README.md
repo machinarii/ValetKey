@@ -45,6 +45,12 @@ repository for caller identity and request handling.
 - **No paths into the bellhop.** Arguments such as `/x`, `~/x`, `-o/x`, `key=/x`, `file:/x` or `../x`
   are refused. The tool runs in an empty folder that holds only the files sent with the call.
 - **Files are data.** An upload is stored under a name the bellhop picks and is never run.
+- **Folders are data too.** A folder the caller writes with a slash (`dist/`, `./dist`) goes along
+  as plain files and folders: no links, no devices, nothing outside it, at most 10,000 entries,
+  within the upload cap. The bellhop unpacks it and runs nothing in it. Whether the **tool** runs
+  or obeys what is inside is up to the command you allow: list upload commands, never ones that
+  build, install or load configuration from a folder. See
+  [Tools that need the project folder](../docs/project-folder-tools.md).
 - **The log has names and outcomes, no values.** One line per request.
 
 The `allow` list is the real control. The path rule is a second layer: do not list a tool or
@@ -157,6 +163,7 @@ Agent machine, one command from the repository root:
 ```sh
 sudo ./install.sh agent --bellhop-url https://<bellhop>/bellhop --tools higgsfield   # add --broker-url for the broker
 higgsfield upload scene.png                      # runs on the bellhop
+higgsfield upload frames/                        # a folder goes along when written with a slash
 valetkey-bellhop --list
 ```
 
@@ -268,6 +275,8 @@ bellhop/testvm/setup.sh delete
 - **Output arrives when the tool exits.** No live progress for long jobs.
 - **Uploads are capped** at `max_upload_mb` (50 by default, which is also `broker_front`'s cap).
 - **Result files come back from the top of the job folder only**, not from subfolders.
+- **The whole project folder is not sent.** A tool that must run inside the project with its login
+  does not fit; see [Tools that need the project folder](../docs/project-folder-tools.md).
 - **The sweep detects; it does not prevent.** It looks six folders deep, skips dependency
   folders, and knows a fixed list of login locations. A login hidden elsewhere is missed.
 - **Installs are not blocked.** An agent can still install a program into its home folder. It

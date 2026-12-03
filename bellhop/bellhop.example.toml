@@ -17,6 +17,8 @@ command = "/usr/local/bin/higgsfield"
 callers = ["agent-dev"]
 # Only calls that start with one of these are run. Leave out anything that prints, exports or
 # changes the login (auth, login, logout, token, config) and anything that reads a file you name.
+# A caller may send a folder along (written with a slash: dist/). List only commands that upload
+# it as data, never ones that build, install or load configuration from it.
 allow = ["generate", "upload", "model list", "status"]
 deny = ["--debug", "--verbose"]   # options refused wherever they appear
 # Words no web approval may ever allow, on top of the built-in ones (login, logout, auth, env,

@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -90,7 +91,7 @@ broker = "{cls.broker_url}"
 [tool.fakefield]
 command = "{HERE}/fakes/fakefield"
 callers = ["agent"]
-allow = ["whoami", "upload", "make", "fail"]
+allow = ["whoami", "upload", "make", "fail", "tree"]
 deny = ["--debug"]
 never = ["export"]
 [tool.private]
@@ -152,6 +153,49 @@ callers = ["someone-else"]
         self.assertEqual(status, 200)
         self.assertIn(hashlib.sha256(data).hexdigest(), out["stdout"])
         self.assertEqual(self.run_tool("fakefield", ["upload", fid], [fid])[0], 400)  # used once, then gone
+
+    def tar(self, add):
+        raw = io.BytesIO()
+        with tarfile.open(fileobj=raw, mode="w") as tar:
+            add(tar)
+        status, fid = self.http("PUT", "/file", raw.getvalue())
+        self.assertEqual(status, 200)
+        return fid.decode().strip()
+
+    def test_a_folder_sent_along_is_unpacked_as_plain_files_and_nothing_else(self):
+        def member(name, data=b"", **more):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            for k, v in more.items():
+                setattr(info, k, v)
+            return info, io.BytesIO(data)
+
+        def site(tar):
+            tar.addfile(*member("./index.html", b"<p>hello</p>"))
+            tar.addfile(*member("./sub", type=tarfile.DIRTYPE, mode=0o755))
+            tar.addfile(*member("./sub/app.js", b"run()"))
+        fid = self.tar(site)
+        status, body = self.http("POST", "/run/fakefield", json.dumps(
+            {"args": ["tree", fid], "files": [fid], "folders": [fid]}).encode())
+        self.assertEqual((status, json.loads(body)["stdout"].split(), json.loads(body)["files"]),
+                         (200, ["index.html", "sub/app.js"], []))
+        bad = (lambda tar: tar.addfile(*member("../outside.txt", b"x")),
+               lambda tar: tar.addfile(*member("/etc/outside.txt", b"x")),
+               lambda tar: tar.addfile(*member("./login", type=tarfile.SYMTYPE, linkname="/etc/passwd")),
+               lambda tar: tar.addfile(*member("./twin", type=tarfile.LNKTYPE, linkname="index.html")),
+               lambda tar: tar.addfile(*member("./pipe", type=tarfile.FIFOTYPE)))
+        for add in bad:
+            fid = self.tar(add)
+            status, body = self.http("POST", "/run/fakefield", json.dumps(
+                {"args": ["tree", fid], "files": [fid], "folders": [fid]}).encode())
+            self.assertEqual((status, "could not be unpacked" in body.decode()), (400, True), body)
+        status, fid = self.http("PUT", "/file", b"not a tar file")
+        fid = fid.decode().strip()
+        for call in ({"args": ["tree", fid], "files": [fid], "folders": [fid]},  # no tar at all
+                     {"args": ["tree", "x"], "files": [], "folders": [fid]},  # a folder that was not sent with this call
+                     {"args": ["tree", "x"], "files": [], "folders": "all"}):
+            self.assertEqual(self.http("POST", "/run/fakefield", json.dumps(call).encode())[0], 400, call)
+        self.assertEqual(os.listdir(os.path.join(self.tmp, "spool", "agent", "job")), [])  # nothing is left behind
 
     def test_file_the_tool_writes_comes_back_once(self):
         status, out = self.run_tool("fakefield", ["make", "result.txt"])
@@ -361,6 +405,17 @@ callers = ["someone-else"]
         for name, content in (("result.txt", "mine, keep\n"), ("result.txt.1", "made by fakefield\n")):
             with open(os.path.join(work, name)) as f:
                 self.assertEqual(f.read(), content)
+        # A folder written with a slash goes along, without links; a bare word is never taken for one.
+        os.makedirs(os.path.join(work, "site", "sub"), exist_ok=True)
+        for name in ("site/index.html", "site/sub/app.js"):
+            with open(os.path.join(work, name), "w") as f:
+                f.write("built\n")
+        if not os.path.lexists(os.path.join(work, "site", "link")):
+            os.symlink("/etc/passwd", os.path.join(work, "site", "link"))
+        done = client("tree", "site/")
+        self.assertEqual((done.returncode, done.stdout.split()), (0, ["index.html", "sub/app.js"]), done.stderr)
+        self.assertEqual(client("tree", "--dir=./site").stdout.split(), ["index.html", "sub/app.js"])
+        self.assertEqual(client("tree", "site").stdout, "")
         self.assertEqual(client("fail").returncode, 3)
         refused = client("auth", "token")
         self.assertEqual(refused.returncode, 126)

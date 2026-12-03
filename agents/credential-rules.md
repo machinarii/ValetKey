@@ -6,6 +6,12 @@ installed file (`~/.local/share/valetkey/credential-rules.md` with the default p
 `AGENTS.md` or `CLAUDE.md`, or copy these rules there. Instructions guide behavior; the broker's
 policy and machine isolation enforce access. A missing guide never permits reading a key.
 
+These rules are the same in Claude Code, Codex and T3 Code. T3 Code starts Claude Code and Codex
+sessions on an agent machine, and its own `t3-code` tools hold no keys. Never take a service's
+key, password or token through T3's secret prompt (`request_secret`), its chat, terminal, preview
+pane or built-in browser: the value would arrive on the agent machine. File a
+`valetkey-broker request` and give the owner the broker's entry link.
+
 ## Machine boundaries
 
 - Run agents on dedicated machines or VMs. Never run an agent on the broker, vault server,
@@ -120,6 +126,28 @@ For a broker-managed credential, follow these steps.
 7. If upstream authentication fails, report the item name and failure status. An owner can
    authorize replacement with `--replace`. Agents must never fetch backups or change a route
    to a backup themselves. Backup use belongs to a trusted server/operator, with verification.
+
+## Which path for which tool
+
+Pick the path by what the service or tool asks for, before asking the owner for anything.
+`docs/credential-kinds.md` has an example of each; `valetkey-broker request-route --help` has the options.
+
+| It asks for | Path |
+|---|---|
+| A fixed key in a header, in the address, or two keys | A broker route: `--auth bearer` (default), `--header NAME`, `--query NAME`, `--also HEADER=ITEM` |
+| A user name and password (HTTP Basic) | `request --encode basic` (key alone) or `--encode basic-pair` (the owner enters `name:password`), then `request-route --auth basic` |
+| A sign-in in a browser: most remote MCP servers | `request --oauth ADDRESS`, then `request-route --auth oauth`. If the service wants an app registered by hand, the owner registers it and enters its client ID on the entry page |
+| A client ID and secret, a Google service account, a GitHub App | `--auth client-credentials:TOKEN_URL`, `google:SCOPE` or `github-app:APP/INSTALLATION`; the last two with `request --notes`. The broker fetches the token |
+| AWS | `--auth sigv4:REGION/SERVICE@ROLE_ARN` |
+| S3-compatible storage outside AWS | `--auth sigv4-key:REGION/SERVICE` |
+| A command-line tool with its own login | The bellhop. Files you name go along, and a folder written with a slash (`dist/`) |
+| A tool that lets you set its API address (git, AWS CLI, SDKs) | Run it here, pointed at the broker route, with a placeholder where the key would go |
+| A tool that needs the whole project folder and its login together | Not supported. Build here and send the built folder to the bellhop, or push with git and let the service or CI build: `docs/project-folder-tools.md` |
+| A local MCP server with a key in its environment, a WebSocket stream, a database, SSH or mail password, a signature of the service's own, a client certificate | Not supported from an agent machine. Say so and stop; the owner may run it on a trusted server |
+
+A route to the owner's own network (another port, a certificate file) and a key inside the path
+are the owner's to write in `routes.toml`: ask for them, do not propose them. When no row fits,
+say which one came closest and stop. Never sign in on this machine to make a tool work.
 
 ## Never read a value
 

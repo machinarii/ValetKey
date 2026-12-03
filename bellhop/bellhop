@@ -10,6 +10,8 @@
                               approval link to give the owner
 
 An argument that names an existing local file is uploaded and swapped for the bellhop's copy.
+So is a folder, when it is written with a slash (dist/ or ./dist): its files and folders go
+along, without links. A folder is data for the tool: nothing in it is run on the bellhop.
 Files the tool writes come back into the current folder. No key or login is kept here.
 The bellhop's address comes from $BELLHOP_URL, ~/.config/bellhop/url or /etc/bellhop/url.
 """
@@ -18,6 +20,8 @@ import os
 import re
 import shutil
 import sys
+import tarfile
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -70,6 +74,23 @@ def send_file(path):
     return text(resp)
 
 
+def send_folder(path):
+    """A folder goes as one plain tar file: its files and folders, no links, no owner names."""
+    def plain(m):
+        m.uid = m.gid = 0
+        m.uname = m.gname = ""
+        return m if m.isreg() or m.isdir() else None
+    with tempfile.TemporaryFile() as f:
+        with tarfile.open(fileobj=f, mode="w") as tar:
+            tar.add(path, arcname=".", filter=plain)
+        size = f.tell()
+        f.seek(0)
+        status, resp = call("PUT", "/file", f, {"Content-Length": str(size)})
+    if status != 200:
+        die(f"{path}: upload refused: {text(resp)} ({status})", 126)
+    return text(resp)
+
+
 def main():
     me, args = os.path.basename(sys.argv[0]), sys.argv[1:]
     if me in ("bellhop", "valetkey-bellhop"):
@@ -103,20 +124,26 @@ def main():
                   + json.loads(resp.read())["approve"])
             return 0
         me, args = args[0], args[1:]
-    sent, files, names = [], [], {}
+    sent, files, folders, names = [], [], [], {}
     for a in args:
         head, eq, value = a.partition("=")
         flag = bool(eq) and head.startswith("-")
         local = value if flag else a
         # ponytail: an argument that happens to equal a local file's name is uploaded, wanted or not
-        if local and os.path.isfile(local):
-            fid = send_file(local)
+        # A folder only with a slash in it: a bare word like "build" is more often a subcommand.
+        folder = "/" in local and os.path.isdir(local)
+        if folder or (local and os.path.isfile(local)):
+            fid = send_folder(local) if folder else send_file(local)
             files.append(fid)
-            names[fid] = os.path.basename(local)  # if the tool writes over it, it comes back under this name
+            if folder:
+                folders.append(fid)
+            else:
+                names[fid] = os.path.basename(local)  # if the tool writes over it, it comes back under this name
             a = head + "=" + fid if flag else fid
         sent.append(a)
     status, resp = call("POST", "/run/" + urllib.parse.quote(me, safe=""),
-                        json.dumps({"args": sent, "files": files}).encode(), {"Content-Type": "application/json"})
+                        json.dumps({"args": sent, "files": files, "folders": folders}).encode(),
+                        {"Content-Type": "application/json"})
     if status != 200:
         die(f"{me}: {text(resp)} ({status})", 126)
     result = json.loads(resp.read())

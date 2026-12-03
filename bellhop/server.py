@@ -32,6 +32,7 @@ import shutil
 import ssl
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -52,6 +53,7 @@ FILE_ID = re.compile(r"[a-f0-9]{32}(\.[a-z0-9]{1,8})?")
 PATHY = re.compile(r"(^|[=@:,])[/~]|^-[A-Za-z0-9][/~]|(^|/)\.\.(/|$)")
 MAX_ARGS, MAX_ARG, MAX_OUTPUT, MAX_PENDING, KEEP_SECONDS = 64, 4096, 1 << 20, 20, 3600
 MAX_MCP_BODY = 10 * 1024 * 1024
+MAX_MEMBERS = 10000  # files and folders in one folder sent along
 MAX_REQUESTS = 100
 REQUESTS_LOCK = threading.Lock()
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
@@ -205,6 +207,22 @@ def check_args(tool, args, files, approved=()):
         if PATHY.search(re.sub(r"https?://[^\s,]*", "", a)):
             return "paths outside the job folder are not allowed"
     return None
+
+
+def unpack(path, limit):
+    """Replace an uploaded tar file with the folder it holds. Plain files and folders only: no
+    links, no devices, no holes, nothing outside the folder, and no more bytes than an upload may
+    have. Nothing in it is run."""
+    with tarfile.open(path, "r:") as tar:  # "r:" takes no compression: what was uploaded is the size
+        members = tar.getmembers()
+        if len(members) > MAX_MEMBERS or sum(m.size for m in members) > limit or not all(
+                m.type in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE) and not m.sparse
+                and not m.name.startswith("/") for m in members):
+            raise tarfile.TarError("not a plain folder")
+        os.mkdir(path + ".d")
+        tar.extractall(path + ".d", members, filter="data")  # refuses a .. step out of the folder
+    os.unlink(path)
+    os.rename(path + ".d", path)
 
 
 def sweep(folder):
@@ -372,9 +390,11 @@ class Handler(BrokerHandler):
             return self.reply(route, 403, "not allowed")
         try:
             call = json.loads(self.read_body(1 << 20) or b"")
-            args, files = call["args"], call.get("files", [])
+            args, files, folders = call["args"], call.get("files", []), call.get("folders", [])
         except (ValueError, KeyError, TypeError, AttributeError):
             return self.reply(route, 400, "body must be JSON with an args list")
+        if not (isinstance(folders, list) and isinstance(files, list) and all(f in files for f in folders)):
+            return self.reply(route, 400, "bad folder list")
         why = check_args(tool, args, files)
         approved = why == NOT_LISTED and self.server.ctx["cfg"]["broker"] is not None
         if approved:
@@ -388,6 +408,11 @@ class Handler(BrokerHandler):
         try:
             for f in files:
                 os.rename(os.path.join(inbox, f), os.path.join(job, f))
+            try:
+                for f in folders:
+                    unpack(os.path.join(job, f), self.server.ctx["cfg"]["max_upload"])
+            except (tarfile.TarError, OSError, TypeError, ValueError):
+                return self.reply(route, 400, "a folder sent along could not be unpacked: plain files and folders only")
             before = {fn: os.stat(os.path.join(job, fn)).st_mtime_ns for fn in os.listdir(job)}
             env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": os.environ.get("HOME", "/nonexistent"),
                    "LANG": "C.UTF-8"}
