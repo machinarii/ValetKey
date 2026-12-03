@@ -7,15 +7,19 @@
 <title>Credential entry</title>
 <style>
   :root { color-scheme: light dark; --fg: #1d1d1f; --bg: #f5f5f7; --card: #fff; --muted: #6e6e73;
-          --line: #d2d2d7; --accent: #0a5cd5; --warn: #9a5b00; --ok: #1a7f37;
+          --line: #d2d2d7; --accent: #fbc94a; --warn: #9a5b00; --ok: #1a7f37;
           --warn-bg: #fdf3e1; --ok-bg: #e6f4ea; --bad: #b42318; --bad-bg: #fdecea; --logo-key: #c98a00; }
   @media (prefers-color-scheme: dark) {
     :root { --fg: #f5f5f7; --bg: #1c1c1e; --card: #2c2c2e; --muted: #a1a1a6; --line: #48484a;
-            --accent: #5ea0ff; --warn: #f0b04a; --ok: #4ac26b; --warn-bg: #3a2e1a; --ok-bg: #1d3424; --bad: #ff8a80; --bad-bg: #3d1f1d; --logo-key: #fbc94a; }
+            --warn: #f0b04a; --ok: #4ac26b; --warn-bg: #3a2e1a; --ok-bg: #1d3424; --bad: #ff8a80; --bad-bg: #3d1f1d; --logo-key: #fbc94a; }
   }
   body { margin: 0; background: var(--bg); color: var(--fg);
          font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
   img { max-width: 100%; height: auto; }
+  /* Yellow fills, with black text on it. Links, outlines and focus rings take the text colour:
+     yellow lines are too faint on the light page. */
+  a { color: var(--fg); }
+  :focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }
   main { max-width: 40rem; margin: 0 auto; padding: 16px; }
   /* Every page opens with the same bar: the wordmark, on the page's left edge. */
   /* the header stays in view while the page scrolls; a focused field stops below it */
@@ -53,13 +57,13 @@
          background: var(--bg); color: var(--fg); }
   textarea { min-height: 8rem; font-family: ui-monospace, Menlo, monospace; }
   button { min-height: 44px; margin-top: 10px; padding: 0 20px; font: inherit; font-weight: 600;
-           color: #fff; background: var(--accent); border: 0; border-radius: 10px; }
+           color: #1d1d1f; background: var(--accent); border: 0; border-radius: 10px; }
   /* A link that leaves for a service's own sign-in page, shown as the card's main button. */
   a.button { display: block; box-sizing: border-box; min-height: 44px; margin-top: 12px; padding: 0 20px;
              font-weight: 600; line-height: 44px; text-align: center; text-decoration: none;
-             color: #fff; background: var(--accent); border-radius: 10px; }
+             color: #1d1d1f; background: var(--accent); border-radius: 10px; }
   @media (min-width: 600px) { a.button { min-width: 11rem; } }
-  button.secondary { color: var(--accent); background: transparent; border: 1px solid var(--accent); }
+  button.secondary { color: var(--fg); background: transparent; border: 1px solid var(--fg); }
   /* Lesser choices beside or under the main one: put a mark aside, drop a duplicate. */
   button.quiet { color: var(--fg); background: transparent; border: 1px solid var(--line); }
   button.danger { color: var(--bad); background: transparent; border: 1px solid var(--bad); }
@@ -126,13 +130,13 @@
               border-top: 1px solid var(--line); }
   .tools li:first-child { border-top: 0; }
   .tools .hint { display: block; }
-  a.back { color: var(--accent); font-weight: 600; }
+  a.back { font-weight: 600; }
   /* While a value is stored and checked: an indeterminate bar and what is happening. */
   .working { margin: 12px 0 0; color: var(--muted); font-size: 0.9rem; }
   .working .bar { display: block; position: relative; overflow: hidden; height: 4px; margin-bottom: 8px;
                   border-radius: 2px; background: var(--line); }
   .working .bar::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 35%;
-                         border-radius: 2px; background: var(--accent); animation: slide 1.2s ease-in-out infinite; }
+                         border-radius: 2px; background: var(--logo-key); animation: slide 1.2s ease-in-out infinite; }
   @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
   @media (prefers-reduced-motion: reduce) { .working .bar::after { animation: none; width: 100%; opacity: 0.5; } }
   input.code { min-height: 48px; font: 600 1.3rem/1.2 ui-monospace, Menlo, monospace;
@@ -143,7 +147,7 @@
                       text-align: center; font: 600 1.4rem ui-monospace, Menlo, monospace;
                       font-variant-numeric: tabular-nums; color: var(--fg); background: var(--card);
                       border: 1px solid var(--line); border-radius: 8px; }
-  .code-boxes input:focus { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 1px; }
+  .code-boxes input:focus { border-color: var(--fg); }
   /* On a wider screen the short fields keep a short width, and the box sits beside the date. */
   @media (min-width: 600px) {
     input.date, input.code, select { max-width: 12rem; }
@@ -156,7 +160,7 @@
           border: 1px solid var(--line); border-radius: 12px; }
   .flow > div { min-width: 0; padding: 8px 14px; background: var(--bg); border: 1px solid var(--line);
                 border-radius: 10px; }
-  .flow > .adds { border-color: var(--accent); }
+  .flow > .adds { border-color: var(--logo-key); }
   .flow .hint, .flow .id { display: block; }
   .flow .to { position: relative; width: 2px; height: 18px; margin: 0 0 4px 24px; background: var(--muted); }
   .flow .to::after { content: ""; position: absolute; left: -4px; bottom: -1px; border: 5px solid transparent;
@@ -193,11 +197,11 @@
   /* While the value is being stored (the page swaps when the broker answers). */
   button:disabled { opacity: 0.7; }
   .spin { display: none; width: 14px; height: 14px; margin-right: 8px; vertical-align: -2px;
-          border: 2px solid rgba(255, 255, 255, 0.4); border-top-color: #fff; border-radius: 50%;
+          border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
           animation: spin 0.8s linear infinite; }
   form.busy .spin { display: inline-block; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .spin { animation: none; border-top-color: rgba(255, 255, 255, 0.4); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation: none; border-right-color: currentColor; opacity: 0.4; } }
 </style>
 </head>
 <body>
