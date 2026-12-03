@@ -85,7 +85,7 @@ Check the choice with one short model turn in T3.
 T3 starts ordinary Claude Code and Codex sessions, so they read the same rules as anywhere else:
 the block the installer put in `CLAUDE.md` or `AGENTS.md`, which `valetkey-broker guide` also
 prints. The rules name T3 Code and hold the table of
-[what works](../README.md#what-works-with-valetkey), so an agent in a T3 thread picks a broker
+[what works](what-works.md), so an agent in a T3 thread picks a broker
 route or the bellhop the same way.
 
 One thing is particular to T3: its tools can ask you for a secret in a private card. Do not use
