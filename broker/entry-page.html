@@ -9,10 +9,10 @@
   /* --gap: the one space between cards, down the page and side by side. */
   :root { color-scheme: light dark; --gap: 16px; --fg: #1d1d1f; --bg: #f5f5f7; --card: #fff; --muted: #6e6e73;
           --line: #d2d2d7; --accent: #fbc94a; --warn: #9a5b00; --ok: #1a7f37;
-          --warn-bg: #fdf3e1; --bad: #b42318; --logo-key: #c98a00; --key-bg: #fff5cf; }
+          --warn-bg: #fdf3e1; --bad: #b42318; --logo-key: #c98a00; --key-bg: #fff5cf; --focus: #1d1d1f; }
   @media (prefers-color-scheme: dark) {
     :root { --fg: #f5f5f7; --bg: #1c1c1e; --card: #2c2c2e; --muted: #a1a1a6; --line: #48484a;
-            --warn: #f0b04a; --ok: #4ac26b; --warn-bg: #3a2e1a; --bad: #ff8a80; --logo-key: #fbc94a; --key-bg: #3b3212; }
+            --warn: #f0b04a; --ok: #4ac26b; --warn-bg: #3a2e1a; --bad: #ff8a80; --logo-key: #fbc94a; --key-bg: #3b3212; --focus: #fbc94a; }
   }
   body { margin: 0; background: var(--bg); color: var(--fg);
          font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
@@ -20,7 +20,7 @@
   /* Yellow fills, with black text on it. Links, outlines and focus rings take the text colour:
      yellow lines are too faint on the light page. */
   a { color: var(--fg); }
-  :focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
   main { max-width: 40rem; margin: 0 auto; padding: 16px; }
   /* Every page opens with the same bar: the wordmark, on the page's left edge. */
   /* the header stays in view while the page scrolls; a focused field stops below it */
@@ -59,9 +59,11 @@
   /* A refusal: red, with its code first ("Error 403: …"). */
   .result.bad { border-left-color: var(--bad); color: var(--bad); }
   label { display: block; margin: 10px 0 4px; }
+  /* Fields are white with dark text in both themes: a field the colour of the page reads as switched off.
+     color-scheme keeps the browser's own parts (the date picker's icon) dark on the white. */
   input[type=password], input.date, textarea, select { box-sizing: border-box; width: 100%; font: inherit;
          padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;
-         background: var(--bg); color: var(--fg); }
+         background: #fff; color: #1d1d1f; color-scheme: light; }
   textarea { min-height: 8rem; font-family: ui-monospace, Menlo, monospace; }
   button { min-height: 44px; margin-top: 10px; padding: 0 20px; font: inherit; font-weight: 600;
            color: #1d1d1f; background: var(--accent); border: 1px solid #48484a; border-radius: 10px; }
@@ -123,14 +125,14 @@
   /* The browser's own arrow sits against the edge and takes no padding, so the arrow is drawn:
      two gradients make a triangle, set in as far as the text is on the left. */
   select { appearance: none; -webkit-appearance: none; padding-right: 36px; background-repeat: no-repeat;
-           background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
-                             linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+           background-image: linear-gradient(45deg, transparent 50%, #6e6e73 50%),
+                             linear-gradient(135deg, #6e6e73 50%, transparent 50%);
            background-position: right 18px top 50%, right 12px top 50%; background-size: 6px 6px; }
   input.date:disabled { opacity: 0.5; }
   /* On a phone each field has a row of its own, at full width. */
   .expiry { display: flex; flex-direction: column; gap: 4px; }
   label.never { display: inline-flex; align-items: center; gap: 8px; margin: 0; min-height: 44px; cursor: pointer; }
-  label.never input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+  label.never input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); color-scheme: light; }
   .pill { font-size: 0.875rem; font-weight: 600; }
   .pill.pending { color: var(--warn); }
   .pill.active { color: var(--ok); }
@@ -161,9 +163,9 @@
   .code-boxes { display: flex; gap: 8px; }
   .code-boxes input { flex: 1; min-width: 0; min-height: 52px; box-sizing: border-box; padding: 0;
                       text-align: center; font: 600 1.4rem ui-monospace, Menlo, monospace;
-                      font-variant-numeric: tabular-nums; color: var(--fg); background: var(--card);
+                      font-variant-numeric: tabular-nums; color: #1d1d1f; background: #fff; color-scheme: light;
                       border: 1px solid var(--line); border-radius: 8px; }
-  .code-boxes input:focus { border-color: var(--fg); }
+  .code-boxes input:focus { border-color: var(--focus); }
   /* On a wider screen the short fields keep a short width, and the box sits beside the date. */
   @media (min-width: 600px) {
     input.date, input.code, select { max-width: 12rem; }
