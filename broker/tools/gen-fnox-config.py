@@ -22,7 +22,6 @@ for _d in (_here, os.path.dirname(_here)):
     if os.path.isdir(os.path.join(_d, "brokerlib")):
         sys.path.insert(0, _d)
         break
-from brokerlib import sigv4  # noqa: E402
 from brokerlib.routes import load_routes  # noqa: E402
 
 q = json.dumps  # TOML basic strings accept JSON string syntax for these names
@@ -59,8 +58,8 @@ def generate(routes, org, org_id, collection_id=None):
     rules = []
     for name in sorted(api):
         r = api[name]
-        # The read service sends an OAuth token or an AWS signature itself; fnox only swaps fixed values.
-        if r.oauth or sigv4.scope(r.auth):
+        # The read service adds these credentials itself; fnox only swaps one fixed value in one header.
+        if r.direct:
             continue
         key = env_name(name)
         upstream = urllib.parse.urlsplit(r.upstream)

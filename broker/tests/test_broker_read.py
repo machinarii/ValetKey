@@ -621,6 +621,83 @@ class BrokerReadTest(unittest.TestCase):
         self.assertEqual(marks[1][0], "/v1/unsuspect")
         self.assertEqual(ctypes, ["application/json", "application/json"])
 
+    def test_a_key_goes_in_its_own_header_a_query_parameter_the_path_or_two_headers(self):
+        seen = []
+
+        class Upstream(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                seen.append((self.path, {k.lower(): self.headers.get_all(k) for k in self.headers}))
+                body = ("you asked " + self.path).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            do_POST = do_GET
+
+        up = serve(Upstream)
+        self.addCleanup(up.server_close)
+        self.addCleanup(up.shutdown)
+        common = 'org = "local"\nupstream = "https://127.0.0.1"\nmethods = ["GET", "POST"]\nnodes = ["devbox"]\n'
+        self.state(base_items() + [
+            item("20", "maps-key", "org-local", ["c-local"], pw="maps-value+/0123456789"),
+            item("21", "bot-token", "org-local", ["c-local"], pw="1234567:synthetic-bot-token"),
+            item("22", "dd-api-key", "org-local", ["c-local"], pw="synthetic-dd-api-0123456789")])
+        self.start(org="local", machine="devbox", upstream_port=up.server_address[1], routes=ROUTES + f"""
+[api.voice]
+{common}item = "voice-key"\nheader = "xi-api-key"\nauth = "{{{{}}}}"\npaths = ["/v1"]
+[api.maps]
+{common}item = "maps-key"\nquery = "key"\npaths = ["/v1"]
+[api.bot]
+{common}item = "bot-token"\nprefix = "/bot{{{{}}}}"\npaths = ["/sendMessage"]
+[api.monitor]
+{common}item = "dd-api-key"\nheader = "DD-API-KEY"\nauth = "{{{{}}}}"\npaths = ["/api"]
+also = {{{{ DD-APPLICATION-KEY = "dd-app-key" }}}}
+""")
+        ctx = self.srv.ctx
+        ctx["routes"].trusted_value_nodes, ctx["routes"].agent_nodes = [], ["devbox"]
+        for r in ctx["routes"].api.values():
+            r.upstream = f"https://127.0.0.1:{up.server_address[1]}"
+
+        # A header of its own: fnox still swaps the placeholder, and the caller's own header is dropped.
+        self.assertEqual(self.get("/voice/v1/speak", headers={"XI-API-KEY": "the-callers"})[0], 200)
+        self.assertEqual(seen[-1][1]["xi-api-key"], ["fnox-ph-voice-not-a-secret"])
+        self.assertNotIn("authorization", seen[-1][1])
+
+        # A query parameter: the read service adds the stored value, escaped, in place of the caller's.
+        status, _, body = self.get("/maps/v1/geo?address=x&key=the-callers")
+        self.assertEqual((status, seen[-1][0]), (200, "/v1/geo?address=x&key=maps-value%2B%2F0123456789"))
+        self.assertEqual(body, b"you asked /v1/geo?address=x&key=" + b"*" * len("maps-value%2B%2F0123456789"))
+        self.assertTrue(self.audit_has("GET /maps/v1/geo 200 key hidden in reply"))
+        self.assertNotIn("maps-value", self.audit.getvalue())
+
+        # The path: allowed paths are checked on what the caller sent, the key goes in front.
+        self.assertEqual(self.get("/bot/sendMessage", method="POST", data=b"{}")[0], 200)
+        self.assertEqual(seen[-1][0], "/bot1234567:synthetic-bot-token/sendMessage")
+        self.assertEqual(self.get("/bot/getUpdates")[0], 403)
+        self.state(base_items() + [item("21", "bot-token", "org-local", ["c-local"], pw="not a path")])
+        ctx["cache"].invalidate()
+        status, _, body = self.get("/bot/sendMessage")
+        self.assertEqual((status, body[:45]), (502, b"the stored key cannot be part of an address; "))
+
+        # Two keys: nothing is sent until both are stored, then each goes in its own header.
+        sent = len(seen)
+        self.state(base_items() + [item("22", "dd-api-key", "org-local", ["c-local"], pw="synthetic-dd-api-0123456789")])
+        ctx["cache"].invalidate()
+        status, _, body = self.get("/monitor/api/v1/metrics")
+        self.assertEqual((status, len(seen)), (502, sent))
+        self.assertIn(b"valetkey-broker request dd-app-key --org local", body)
+        self.assertEqual(json.loads(self.get("/check?names=dd-api-key,dd-app-key,maps-key")[2]),
+                         {"dd-api-key": "ok", "dd-app-key": "missing", "maps-key": "missing"})
+        self.state(base_items() + [item("22", "dd-api-key", "org-local", ["c-local"], pw="synthetic-dd-api-0123456789"),
+                                   item("23", "dd-app-key", "org-local", ["c-local"], pw="synthetic-dd-app-0123456789")])
+        ctx["cache"].invalidate()
+        self.assertEqual(self.get("/monitor/api/v1/metrics", headers={"dd-application-key": "the-callers"})[0], 200)
+        self.assertEqual((seen[-1][1]["dd-api-key"], seen[-1][1]["dd-application-key"]),
+                         (["synthetic-dd-api-0123456789"], ["synthetic-dd-app-0123456789"]))
+
     def test_hider_masks_every_form_across_chunks_without_delay(self):
         import base64
         key = "synthetic-key-0123456789"

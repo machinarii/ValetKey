@@ -679,7 +679,15 @@ class Handler(BrokerHandler):
                         ("Key sent as", "Bearer token from your sign-in, renewed by the broker"
                          if spec.get("auth") == "oauth" else
                          e(auth_label(spec.get("auth_header", "Authorization"),
-                                      AUTH_FORMATS.get(spec.get("auth"), spec.get("auth")) or "Bearer {}"))),
+                                      AUTH_FORMATS.get(spec.get("auth"), spec.get("auth"))
+                                      or ("{}" if "auth_header" in spec else "Bearer {}"),
+                                      spec.get("query", ""), spec.get("prefix", "")))),
+                        *([("Also sent", "".join(f"<code>{e(i)}</code> in the {e(h)} header<br>"
+                                                 for h, i in sorted(spec["also"].items())))]
+                          if spec.get("also") else []),
+                        *([("Checked against", f'<code>{e(spec["ca"])}</code><br><span class="hint">a certificate '
+                            'file on the broker, in place of the public authorities</span>')]
+                          if spec.get("ca") else []),
                         ("Status", f'<span class="pill {pill[0]}">{e(pill[1])}</span>')]
                 card += ('<dl class="spec">' + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in rows)
                          + "</dl>")
@@ -1089,8 +1097,11 @@ def oauth_sig(ctx, rid):
     return hmac.digest(ctx["page_token"].encode(), f"oauth/{rid}".encode(), "sha256").hex()
 
 
-def auth_label(header, auth):
+def auth_label(header, auth, query="", prefix=""):
     """How a route sends its key, in words: "Bearer token", "Basic (stored value)", "X-Api-Key header"."""
+    if query or prefix:
+        return (f"the query parameter {query} of the address" if query else
+                f"part of the address: {prefix.replace('{}', '<key>')}")
     aws = sigv4.scope(auth)
     if aws:
         return (f"AWS signature made by the broker as the role {sigv4.role(auth)} ({aws[1]} in {aws[0]}); "

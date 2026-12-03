@@ -102,6 +102,73 @@ class LoadRoutesTests(unittest.TestCase):
         route = routes.proposed_api(spec, "devbox")
         self.assertEqual((route.oauth, route.auth), (True, "Bearer {}"))
 
+    def test_a_key_can_go_in_another_header_a_query_parameter_or_the_path(self):
+        api = ('[api.x]\norg = "local"\nitem = "x-api-key"\nupstream = "https://api.x.example"\n'
+               'methods = ["GET"]\npaths = ["/v1"]\nnodes = ["devbox"]\n')
+        plain = self.load_text(api + 'auth = "Bearer {}"\n').api["x"]
+        self.assertEqual((plain.auth_header, plain.direct, routes.join_binding(plain)),
+                         ("Authorization", False, dict(org="local", item="x-api-key", upstream="https://api.x.example",
+                                                       auth="Bearer {}", auth_header="Authorization")))
+        own = self.load_text(api + 'auth = "{}"\nheader = "xi-api-key"\n').api["x"]
+        self.assertEqual((own.auth_header, own.direct, own.own), ("xi-api-key", False, {"xi-api-key"}))  # fnox still swaps it
+        self.assertEqual(own.place("V", "/v1/a", "b=1", {"Accept": "*/*"}),
+                         ("/v1/a?b=1", {"Accept": "*/*", "xi-api-key": "V"}))
+        two = self.load_text(api + 'auth = "{}"\nheader = "DD-API-KEY"\nalso = { DD-APPLICATION-KEY = "dd-app-key" }\n').api["x"]
+        self.assertEqual((two.direct, two.own, routes.join_binding(two)["also"]),
+                         (True, {"dd-api-key", "dd-application-key"}, {"DD-APPLICATION-KEY": "dd-app-key"}))
+        asked = self.load_text(api + 'query = "key"\n').api["x"]
+        self.assertEqual((asked.auth, asked.direct), ("{}", True))
+        self.assertEqual(asked.place("a+b/c", "/v1/geo", "q=x&key=mine&k%65y=mine", {})[0], "/v1/geo?q=x&key=a%2Bb%2Fc")
+        self.assertEqual(asked.place("V", "/v1/geo", "", {}), ("/v1/geo?key=V", {}))
+        pathed = self.load_text(api + 'prefix = "/bot{}"\n').api["x"]
+        self.assertEqual(pathed.place("12:ab-c", "/v1/send", "", {})[0], "/bot12:ab-c/v1/send")
+        self.assertEqual(self.load_text(api + 'prefix = "/services/{}"\n').api["x"].place("T0/B0/xyz", "/", "", {})[0],
+                         "/services/T0/B0/xyz")  # a webhook address: the whole path is the secret
+        for value in ("a b", "a?b", "a/../b", "a//b", "a#b", ""):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                pathed.place(value, "/v1/send", "", {})
+        for bad in ('auth = "{}"\nheader = "Host"\n', 'auth = "{}"\nheader = "a b"\n', 'query = "a&b"\n',
+                    'prefix = "/bot"\n', 'prefix = "bot{}"\n', 'prefix = "/a/../{}"\n', 'query = "key"\nprefix = "/b{}"\n',
+                    'auth = "{}"\nheader = "X-Key"\nquery = "key"\n', 'query = "key"\nauth = "Bearer {}"\n',
+                    'auth = "{}"\nheader = "X-Key"\nalso = { x-key = "other-key" }\n',
+                    'auth = "Bearer {}"\nalso = { X-Two = "Bad_Item" }\n', 'auth = "Bearer {}"\nalso = ["X-Two"]\n',
+                    'auth = "Bearer {}"\noauth = true\nalso = { X-Two = "other-key" }\n',
+                    'auth = "sigv4:us-east-1/s3@arn:aws:iam::123456789012:role/r"\nquery = "key"\n',
+                    'auth = "Bearer {}"\nca = "relative.pem"\n', 'auth = "Bearer {}"\nca = "/nonexistent/ca.pem"\n'):
+            with self.subTest(bad=bad), self.assertRaises(routes.RoutesError):
+                self.load_text(api + bad)
+
+    def test_a_service_on_your_own_network_takes_a_port_and_its_own_ca(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".pem") as ca:
+            lab = self.load_text('[api.pve]\norg = "local"\nitem = "pve-token"\nupstream = "https://pve.lan:8006"\n'
+                                 'auth = "PVEAPIToken=agent@pve!ro={}"\nmethods = ["GET"]\npaths = ["/api2/json"]\n'
+                                 f'nodes = ["devbox"]\nca = "{ca.name}"\n').api["pve"]
+            self.assertEqual((lab.ca, lab.own_port, lab.direct, routes.join_binding(lab)["ca"]),
+                             (ca.name, True, True, ca.name))
+
+    def test_an_agent_can_propose_a_header_of_its_own_a_query_parameter_and_more_keys(self):
+        spec = dict(name="voice", org="local", item="voice-api-key", upstream="https://api.voice.example",
+                    methods=["POST"], paths=["/v1"])
+        r = routes.proposed_api(dict(spec, auth_header="xi-api-key"), "devbox")
+        self.assertEqual((r.auth_header, r.auth, r.direct), ("xi-api-key", "{}", False))
+        self.assertEqual(routes.proposed_api(dict(spec, auth_header="Authorization"), "devbox").auth, "{}")  # no Bearer
+        r = routes.proposed_api(dict(spec, query="key"), "devbox")
+        self.assertEqual((r.query, r.auth, r.direct), ("key", "{}", True))
+        r = routes.proposed_api(dict(spec, auth_header="DD-API-KEY", also={"DD-APPLICATION-KEY": "dd-app-key"}), "devbox")
+        self.assertEqual((r.also, r.direct), ({"DD-APPLICATION-KEY": "dd-app-key"}, True))
+        self.assertEqual(routes.proposed_api(dict(spec, also={"X-Two": "other-key"}), "devbox").auth, "Bearer {}")
+        self.assertTrue(routes.new_kind(dict(spec, query="key")))
+        self.assertFalse(routes.new_kind(spec))
+        aws = "sigv4:us-east-1/s3@arn:aws:iam::123456789012:role/r"
+        for bad in (dict(auth_header="xi-api-key", auth="basic"), dict(query="key", auth="bearer"),
+                    dict(auth_header="X-Key", query="key"), dict(auth_header="Content-Length"), dict(query="a=b"),
+                    dict(also={"X-Two": "Bad Item"}), dict(also={"Host": "other-key"}), dict(also="X-Two"),
+                    dict(also={"X-Two": "other-key"}, auth="oauth"), dict(also={"X-Two": "other-key"}, auth=aws),
+                    dict(prefix="/bot{}"), dict(ca="/etc/ssl/cert.pem")):  # the path and a CA: the owner's to write
+            with self.subTest(bad=bad), self.assertRaises(routes.RoutesError):
+                routes.proposed_api(dict(spec, **bad), "devbox")
+
     def test_bellhop_machines_are_named_apart_from_agents_and_owners(self):
         loaded = self.load_text('[security]\nagent_nodes = ["devbox"]\nbellhop_nodes = ["bellhop"]\n')
         self.assertEqual((loaded.bellhop_nodes, loaded.for_org("local").bellhop_nodes), (["bellhop"], ["bellhop"]))
@@ -204,7 +271,7 @@ class LoadRoutesTests(unittest.TestCase):
     def test_upstream_rejects_ambiguous_origins(self):
         import json
         for up in ("https://user@api.example", "https://api.example/path", "https://api.example?x=1",
-                   "https://api.example:8443", "https://", "https://api.example\n"):
+                   "https://api.example:0", "https://", "https://api.example\n"):
             text = ('[api.test]\norg="local"\nitem="key"\nnodes=["a"]\nauth="Bearer {}"\n'
                     'methods=["GET"]\npaths=["/"]\nupstream=' + json.dumps(up))
             with self.subTest(up=up), self.assertRaises(routes.RoutesError):

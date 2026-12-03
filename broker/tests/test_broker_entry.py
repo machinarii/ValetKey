@@ -251,6 +251,16 @@ class BrokerEntryTest(unittest.TestCase):
             self.assertIn(text, page)
         self.assertEqual(broker_entry.auth_label("X-Api-Key", "{}"), "X-Api-Key header")
         self.assertEqual(broker_entry.auth_label("Authorization", "Bearer {}"), "Bearer token")
+        self.assertEqual(broker_entry.auth_label("Authorization", "{}", "key"), "the query parameter key of the address")
+        self.assertEqual(broker_entry.auth_label("Authorization", "{}", "", "/bot{}"), "part of the address: /bot<key>")
+        own = {"name": "monitor", "org": "local", "item": "dd-api-key", "upstream": "https://api.example.com",
+               "auth_header": "DD-API-KEY", "also": {"DD-APPLICATION-KEY": "dd-app-key"}, "methods": ["GET"],
+               "paths": ["/api"]}
+        ctx["approval_rpc"] = mock.Mock(return_value=(200, {"node": "devbox", "spec": own, "state": "pending"}))
+        shown = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
+        for text in ("DD-API-KEY header", "Also sent", "<code>dd-app-key</code> in the DD-APPLICATION-KEY header"):
+            self.assertIn(text, shown)
+        ctx["approval_rpc"] = mock.Mock(return_value=(200, {"node": "kls5", "spec": spec, "state": "pending"}))
         self.assertEqual(
             broker_entry.auth_label("Authorization", "sigv4:us-east-1/aws-mcp@arn:aws:iam::123456789012:role/agent-mcp"),
             "AWS signature made by the broker as the role arn:aws:iam::123456789012:role/agent-mcp (aws-mcp in "

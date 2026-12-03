@@ -313,10 +313,22 @@ def auth_kind(s):
     raise argparse.ArgumentTypeError("use bearer, basic, oauth or sigv4:REGION/SERVICE@ROLE_ARN")
 
 
+def header_item(s):
+    header, _, item = s.partition("=")
+    if not header or not item:
+        raise argparse.ArgumentTypeError("use HEADER=ITEM, for example DD-APPLICATION-KEY=datadog-app-key")
+    return header, item
+
+
 def cmd_request_route(a):
+    if a.auth and (a.header or a.query) or (a.header and a.query):
+        sys.exit("valetkey-broker: give one of --auth, --header and --query: a key in a header of its own "
+                 "or in a query parameter is sent as it is stored")
     status, text = call("POST", "/entry/v1/route-requests", {
         "name": a.name, "org": a.org, "item": a.item, "upstream": a.upstream,
-        "methods": a.method, "paths": a.path, **({"auth": a.auth} if a.auth != "bearer" else {}),
+        "methods": a.method, "paths": a.path, **({"auth": a.auth} if a.auth else {}),
+        **({"auth_header": a.header} if a.header else {}), **({"query": a.query} if a.query else {}),
+        **({"also": dict(a.also)} if a.also else {}),
         **({"tools": a.tools if a.tools == "read-only" else a.tools.split(",")} if a.tools else {})})
     if status != 201:
         errors = {400: "invalid route specification", 403: "device not authorized", 409: "route exists; to use it from this machine, run valetkey-broker join-route NAME",
@@ -529,8 +541,16 @@ def add_client_commands(sub):
     route.add_argument("--upstream", required=True, help="the service's origin, for example https://api.example.com")
     route.add_argument("--method", action="append", required=True, help="an allowed method; give it again for each one")
     route.add_argument("--path", action="append", required=True, help="an allowed path prefix; give it again for each one")
-    route.add_argument("--auth", type=auth_kind, default="bearer", metavar="bearer|basic|oauth|sigv4:REGION/SERVICE@ROLE_ARN",
-                       help="basic: the item holds base64 of the key and a colon (see valetkey-broker request --encode basic); "
+    route.add_argument("--header", metavar="NAME", help="the service takes the key in a header of its own, as it "
+                       "is stored: for example xi-api-key or X-API-Key (Authorization: the bare key, no Bearer)")
+    route.add_argument("--query", metavar="NAME", help="the service takes the key in the address, as this query "
+                       "parameter: for example key or api_key")
+    route.add_argument("--also", type=header_item, action="append", metavar="HEADER=ITEM",
+                       help="the service takes a second key: another stored item, sent in this header; "
+                       "give it again for each one")
+    route.add_argument("--auth", type=auth_kind, metavar="bearer|basic|oauth|sigv4:REGION/SERVICE@ROLE_ARN",
+                       help="how the key goes in the Authorization header; bearer unless given. "
+                       "basic: the item holds base64 of the key and a colon (see valetkey-broker request --encode basic); "
                        "oauth: the item is the owner's sign-in (see valetkey-broker request --oauth); "
                        "sigv4:REGION/SERVICE@ROLE_ARN: an AWS service; the broker signs each request as that IAM "
                        "role, and the item holds <access key ID>:<secret access key> of a user who may assume it")

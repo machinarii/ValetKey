@@ -1,5 +1,6 @@
 """Load and validate /etc/valetkey-broker/routes.toml and entry.toml."""
 import json
+import os
 import re
 import time
 import urllib.parse
@@ -17,6 +18,9 @@ ROUTE_NAME_RE = re.compile(r"\A[a-z0-9][a-z0-9-]{0,62}\Z")
 RESERVED_ROUTES = ("value", "check", "refresh", "names", "v1", "backups")
 PATTERN_RE = re.compile(r"\A(\*-)?[a-z0-9-]+\Z")
 TOOL_NAME_RE = re.compile(r"\A[A-Za-z0-9_.:/-]{1,128}\Z")
+HEADER_RE = re.compile(r"\A[A-Za-z0-9-]{1,64}\Z")
+# Headers the broker or the connection sets: a key never goes in one of these.
+NOT_KEY_HEADERS = {"host", "content-length", "content-type", "transfer-encoding", "connection", "upgrade"}
 
 
 class RoutesError(Exception):
@@ -72,6 +76,39 @@ class ApiRoute:
     until: dict = field(default_factory=dict)
     oauth: bool = False  # the key is a token from the owner's sign-in; the broker renews and sends it
     tools: object = None  # MCP tools the route may call: None (all), "read-only" or a list of names
+    # Where the key goes when it is not one header: a query parameter, or the path ("/bot{}").
+    query: str = ""
+    prefix: str = ""
+    also: dict = field(default_factory=dict)  # more headers, each with the item whose value it carries
+    ca: str = ""  # a CA file for a service on your own network, in place of the system's authorities
+    own_port: bool = False  # the service is not on port 443 (routes.toml only)
+
+    @property
+    def direct(self):
+        """The read service adds the credential itself and connects straight to the service.
+        fnox does the rest: it swaps one fixed value into one header, on port 443."""
+        return bool(self.oauth or sigv4.scope(self.auth) or self.query or self.prefix or self.also or self.ca
+                    or self.own_port)
+
+    @property
+    def own(self):
+        """Header names this route sets, lower case. The caller's own are dropped."""
+        return {self.auth_header.lower(), *(h.lower() for h in self.also)}
+
+    def place(self, value, rest, query, headers):
+        """(target, headers): the request with the key where the service wants it.
+        ValueError for a stored value that cannot be part of an address."""
+        base = urllib.parse.urlsplit(self.upstream).path.rstrip("/")
+        if self.prefix:
+            if not re.fullmatch(r"[A-Za-z0-9._~:@/-]+", value) or ".." in value or "//" in value:
+                raise ValueError("not a path")
+            base, rest = base + self.prefix.format(value), "" if rest == "/" else rest
+        elif self.query:  # the caller's own parameter of that name is dropped
+            kept = [p for p in query.split("&") if p and urllib.parse.unquote_plus(p.partition("=")[0]) != self.query]
+            query = "&".join([*kept, self.query + "=" + urllib.parse.quote(value, safe="")])
+        else:
+            headers = {**headers, self.auth_header: self.auth.format(value)}
+        return base + rest + ("?" + query if query else ""), headers
 
     def allows(self, node, now):
         forever = float("inf")
@@ -201,9 +238,32 @@ def api_path_allowed(path, paths):
                for p in paths)
 
 
+def placement(header="Authorization", query="", prefix="", also=None):
+    """Checks where a route puts its key: one header (the default), a query parameter or the
+    path, and more headers that each carry another item. Returns `also`, checked."""
+    also = {} if also is None else also
+    names = [header, *also] if isinstance(also, dict) else [None]
+    if (not all(isinstance(h, str) and HEADER_RE.match(h) and h.lower() not in NOT_KEY_HEADERS for h in names)
+            or len({h.lower() for h in names}) != len(names) or len(also) > 4):
+        raise RoutesError("header names take letters, digits and '-', each once, and none the broker sets itself")
+    if not isinstance(query, str) or (query and not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", query)):
+        raise RoutesError("query must be the name of one query parameter")
+    if not isinstance(prefix, str) or (prefix and (
+            not re.fullmatch(r"/[A-Za-z0-9._~/-]{0,128}\{\}", prefix) or ".." in prefix or "//" in prefix)):
+        raise RoutesError('prefix must be a path that ends in {}, for example "/bot{}"')
+    if sum(map(bool, (query, prefix, header.lower() != "authorization"))) > 1:
+        raise RoutesError("the key goes in one place: give one of header, query and prefix")
+    for item in also.values():
+        base = item[:-len("/notes")] if isinstance(item, str) and item.endswith("/notes") else item
+        if not isinstance(base, str) or validate_item_name(base, None):
+            raise RoutesError("also: each header names the stored item it carries")
+    return dict(also)
+
+
 def proposed_api(spec, node):
-    """Web grants can create a new bearer API for the authenticated agent only."""
-    if not isinstance(spec, dict) or set(spec) - {"auth", "tools"} != {"name", "org", "item", "upstream", "methods", "paths"}:
+    """Web grants can create a new API route for the authenticated agent only."""
+    if not isinstance(spec, dict) or set(spec) - {"auth", "tools", "auth_header", "query", "also"} != {
+            "name", "org", "item", "upstream", "methods", "paths"}:
         raise RoutesError("expected route name, org, item, upstream, methods and paths")
     # Bearer by default; Basic sends the item as stored, so it must already be base64("<key>:").
     # OAuth sends the token of the owner's sign-in as a Bearer token.
@@ -216,6 +276,15 @@ def proposed_api(spec, node):
         raise RoutesError("auth must be bearer, basic, oauth or sigv4:<region>/<service>@<role ARN>")
     if aws and aws[1] in sigv4.NOT_PROPOSED:
         raise RoutesError("that AWS service hands out credentials or stored secrets; only the owner can add such a route")
+    # A key in a header of its own, or in a query parameter, is sent as it is stored.
+    header, query = spec.get("auth_header", "Authorization"), spec.get("query", "")
+    also = placement(header, query, "", spec.get("also"))
+    if "auth_header" in spec or query:
+        if "auth" in spec:
+            raise RoutesError("a key in a header of its own or in a query parameter takes no auth")
+        auth = "{}"
+    elif also and (aws or kind == "oauth"):
+        raise RoutesError("more keys go with a fixed key only")
     name, org, item, origin = (spec[k] for k in ("name", "org", "item", "upstream"))
     if not all(isinstance(x, str) for x in (name, org, item, origin, node)):
         raise RoutesError("invalid route fields")
@@ -236,16 +305,31 @@ def proposed_api(spec, node):
             or canonical_api_path(p) != p for p in paths):
         raise RoutesError("use explicit canonical path prefixes")
     return ApiRoute(name, org, item, origin, auth, sorted(set(methods)), sorted(set(paths)), [node],
-                    tools=tool_limit(spec.get("tools")), oauth=spec.get("auth") == "oauth")
+                    tools=tool_limit(spec.get("tools")), oauth=spec.get("auth") == "oauth",
+                    auth_header=header, query=query, also=also)
 
 
 # What decides where a route's key goes. A machine that joins a route keeps it only while these
 # stay as they were when the owner approved the join.
 BINDING = ("org", "item", "upstream", "auth", "auth_header")
+# The same, for what only some routes have. Left out of a binding when empty, so the approvals
+# of ordinary routes stay as they were written.
+MORE_BINDING = ("query", "prefix", "also", "ca")
 
 
 def join_binding(route):
-    return {k: getattr(route, k) for k in BINDING}
+    return {**{k: getattr(route, k) for k in BINDING},
+            **{k: getattr(route, k) for k in MORE_BINDING if getattr(route, k)}}
+
+
+def spec_binding(spec):
+    """The binding a join request was shown and approved with."""
+    return {k: spec[k] for k in (*BINDING, *MORE_BINDING) if k in spec}
+
+
+def new_kind(spec):
+    """True for a proposed route that versions before 0.7 cannot load (see GRANT_SUFFIXES)."""
+    return any(k in spec for k in ("auth_header", "query", "also"))
 
 
 # Fixed upstream origins and protocols for API-billed model traffic.
@@ -283,7 +367,8 @@ def model_route(name, entry):
 #   .json    a plain route or join
 #   .grant   one with an end ("until"), a tool list or an OAuth sign-in
 #   .grant2  an AWS route
-GRANT_SUFFIXES = (".json", ".grant", ".grant2")
+#   .grant3  a key in a header of its own or in a query parameter, or more than one key
+GRANT_SUFFIXES = (".json", ".grant", ".grant2", ".grant3")
 
 
 def _grant(file, keys, now):
@@ -321,18 +406,30 @@ def load_routes(path, now=None):
         upstream = e.get("upstream")
         try:
             up = urllib.parse.urlsplit(upstream) if isinstance(upstream, str) else None
-            valid = (up and up.scheme == "https" and up.hostname and up.port in (None, 443)
+            valid = (up and up.scheme == "https" and up.hostname and up.port != 0
                      and up.username is None and up.path in ("", "/")
                      and not up.query and not up.fragment
                      and not any(c.isspace() or ord(c) < 32 for c in upstream))
         except ValueError:
             valid = False
         if not valid:
-            _fail("api", name, "upstream must be an https:// origin on port 443, without userinfo, path or query")
-        auth = e.get("auth")
+            _fail("api", name, "upstream must be an https:// origin, without userinfo, path or query")
+        header, query, prefix = e.get("header", "Authorization"), e.get("query", ""), e.get("prefix", "")
+        try:
+            also = placement(header, query, prefix, e.get("also"))
+        except RoutesError as exc:
+            _fail("api", name, str(exc))
+        auth = e.get("auth", "{}" if query or prefix else None)
         if not sigv4.scope(auth) and (not isinstance(auth, str) or auth.count("{}") != 1
                                       or any(c in auth.replace("{}", "") for c in "{}\r\n")):
             _fail("api", name, "auth must be a string containing {}, or sigv4:<region>/<service>@<role ARN>")
+        if (query or prefix) and auth != "{}":
+            _fail("api", name, "auth has no meaning with query or prefix: the key is sent as it is stored")
+        if (sigv4.scope(auth) or e.get("oauth")) and (also or query or prefix or header != "Authorization"):
+            _fail("api", name, "header, query, prefix and also go with a fixed key only")
+        ca = e.get("ca", "")
+        if not isinstance(ca, str) or (ca and not (os.path.isabs(ca) and os.path.isfile(ca))):
+            _fail("api", name, "ca must be the full path of a certificate file that exists")
         paths = _str_list("api", name, e, "paths")
         if any(canonical_api_path(p) != p or "%" in p or "*" in p for p in paths):
             _fail("api", name, "paths must be canonical absolute paths without escapes or wildcards")
@@ -346,7 +443,9 @@ def load_routes(path, now=None):
         if not isinstance(e.get("oauth", False), bool):
             _fail("api", name, "oauth must be true or false")
         routes.api[name] = ApiRoute(name, org, _item("api", name, e), upstream, auth,
-                                    methods, paths, nodes, tools=tools, oauth=e.get("oauth", False))
+                                    methods, paths, nodes, tools=tools, oauth=e.get("oauth", False),
+                                    auth_header=header, query=query, prefix=prefix, also=also, ca=ca,
+                                    own_port=up.port not in (None, 443))
     models = conf.get("model", {})
     if not isinstance(models, dict):
         raise RoutesError("model: expected named route tables")

@@ -1,4 +1,5 @@
 import base64
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -193,6 +194,22 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual(list((self.root / "approved-routes.d").glob("aws.*")), [])
         with self.assertRaises(Refused):
             self.store.propose("devbox", dict(SPEC, name="other", tools="anything"))
+        # A key in a header of its own, and a second key: a suffix that versions before 0.7 never read.
+        rid = self.store.propose("devbox", dict(SPEC, name="monitor", auth_header="DD-API-KEY",
+                                                also={"DD-APPLICATION-KEY": "dd-app-key"}))
+        self.assertEqual(self.store.review("laptop", rid)["spec"]["also"], {"DD-APPLICATION-KEY": "dd-app-key"})
+        self.now += 30
+        self.store.approve("laptop", rid, totp(seed, self.now // 30))
+        self.assertEqual(sorted(f.name for f in (self.root / "approved-routes.d").glob("monitor.*")), ["monitor.grant3"])
+        route = load_routes(self.routes, self.now).api["monitor"]
+        self.assertEqual((route.auth_header, route.auth, route.also), ("DD-API-KEY", "{}", {"DD-APPLICATION-KEY": "dd-app-key"}))
+        join = self.store.propose("kls5", {"join": "monitor"})  # a join is tied to both keys and their headers
+        self.assertEqual(self.store.review("laptop", join)["spec"]["also"], {"DD-APPLICATION-KEY": "dd-app-key"})
+        self.now += 30
+        self.store.approve("laptop", join, totp(seed, self.now // 30))
+        self.assertEqual(load_routes(self.routes, self.now).api["monitor"].nodes, ["devbox", "kls5"])
+        grant = self.root / "approved-routes.d" / "monitor+kls5.json"
+        self.assertEqual(json.loads(grant.read_text())["bind"]["also"], {"DD-APPLICATION-KEY": "dd-app-key"})
 
     def test_a_bellhop_command_is_approved_for_one_machine_and_fetched_by_that_bellhop(self):
         self.routes.write_text('[security]\nagent_nodes=["devbox"]\nbellhop_nodes=["bellhop"]\n')

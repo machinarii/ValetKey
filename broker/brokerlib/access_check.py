@@ -36,7 +36,7 @@ def check(routes, org, item, value, connect=https):
     """{"routes": [...]}: every [api.*] route of org that uses item, each with its probe result."""
     out = []
     for r in sorted(routes.api.values(), key=lambda r: r.name):
-        if r.org != org or r.item != item:
+        if r.org != org or item not in (r.item, *r.also.values()):
             continue
         entry = {"name": r.name, "nodes": list(r.nodes), "upstream": r.upstream,
                  "methods": list(r.methods), "paths": list(r.paths)}
@@ -47,6 +47,11 @@ def check(routes, org, item, value, connect=https):
 
 def probe(route, value, connect):
     aws = None
+    if route.also or route.ca or route.own_port:
+        # shortcut: one value is in hand here and the check connects to public services only;
+        # the read service's daily look at the tools covers these routes
+        return {"check": "not-tested", "detail": "This route sends more than one key, or its service is on your "
+                "own network, so the key was not tested here."}
     if sigv4.scope(route.auth):  # the key's one job is to get the route's role: ask for it
         try:
             aws = sigv4.assume_role(route.auth, value, connect, route.name)[:3]
@@ -82,13 +87,16 @@ class NotMcp(Exception):
 
 
 class Session:
-    def __init__(self, route, path, value, connect, aws=None):
+    def __init__(self, route, path, value, connect, aws=None, also=None):
         parts = urllib.parse.urlsplit(route.upstream)
         self.host, self.path, self.connect = parts.hostname, path, connect
         # An AWS route has no fixed header: each request is signed as the route's role (see sigv4.py).
         # `aws` is that role's (access key ID, secret access key, session token).
         self.aws, self.scope = aws, sigv4.scope(route.auth)
-        self.headers = {**({} if self.aws else {route.auth_header: route.auth.replace("{}", value)}),
+        placed = {}
+        if not self.aws:  # the key in its header, its query parameter or the path
+            self.path, placed = route.place(value, path, "", {})
+        self.headers = {**placed, **(also or {}),
                         "Content-Type": "application/json",
                         "Accept": "application/json, text/event-stream",
                         "User-Agent": "valetkey-access-check"}

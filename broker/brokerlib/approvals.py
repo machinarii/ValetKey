@@ -17,7 +17,8 @@ import urllib.parse
 
 from . import sigv4
 from .approval_rpc import LASTS
-from .routes import (BINDING, GRANT_SUFFIXES, join_binding, load_entry_config, load_routes, proposed_api,
+from .routes import (GRANT_SUFFIXES, join_binding, load_entry_config, load_routes, new_kind, proposed_api,
+                     spec_binding,
                      ROUTE_NAME_RE, RoutesError)
 
 
@@ -322,14 +323,16 @@ class Approvals:
 
     def grant_file(self, rid, node, spec, until=None):
         if "join" in spec:
-            obj = {"request": rid, "node": node, "join": spec["join"], "bind": {k: spec[k] for k in BINDING}}
+            obj = {"request": rid, "node": node, "join": spec["join"], "bind": spec_binding(spec)}
         else:
             obj = {"request": rid, "node": node, "spec": spec}
         if until:
             obj["until"] = until
         limited = until or ("join" not in spec and ("tools" in spec or spec.get("auth") == "oauth"))
         aws = "join" not in spec and sigv4.scope(spec.get("auth"))
-        path = self.grants / (self.stem(node, spec) + (".grant2" if aws else ".grant" if limited else ".json"))
+        new = "join" not in spec and new_kind(spec)
+        path = self.grants / (self.stem(node, spec) + (
+            ".grant3" if new else ".grant2" if aws else ".grant" if limited else ".json"))
         return path, json.dumps(obj, sort_keys=True).encode()
 
     def sync_grants(self):
@@ -425,7 +428,7 @@ class Approvals:
         if "join" in spec:
             route = routes.api.get(spec["join"])
             if (node not in routes.agent_nodes or not route or route.model or node in route.nodes
-                    or join_binding(route) != {k: spec[k] for k in BINDING} or taken):
+                    or join_binding(route) != spec_binding(spec) or taken):
                 raise Refused(409, "agent or route policy changed; proposal cannot be applied")
         else:
             route = proposed_api(spec, node)

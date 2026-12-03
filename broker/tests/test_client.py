@@ -336,6 +336,23 @@ class BrokerTests(ClientCase):
         posts = [x[2] for x in self.srv.log if x[0] == "POST"]
         self.assertEqual((posts[0]["encode"], posts[1]["auth"]), ("basic", "basic"))
 
+    def test_a_route_request_can_name_a_header_a_query_parameter_and_more_keys(self):
+        args = ("broker", "request-route", "voice", "--org", "local", "--item", "voice-api-key", "--upstream",
+                "https://api.example.com", "--method", "POST", "--path", "/v1")
+        self.assertEqual(self.run_tool(*args, "--header", "xi-api-key").returncode, 0)
+        self.assertEqual(self.srv.log[-1][2], dict(name="voice", org="local", item="voice-api-key",
+                         upstream="https://api.example.com", methods=["POST"], paths=["/v1"], auth_header="xi-api-key"))
+        self.run_tool(*args, "--query", "key")
+        self.assertEqual(self.srv.log[-1][2]["query"], "key")
+        self.run_tool(*args, "--header", "DD-API-KEY", "--also", "DD-APPLICATION-KEY=dd-app-key", "--also", "X-Org=org-id")
+        self.assertEqual(self.srv.log[-1][2]["also"], {"DD-APPLICATION-KEY": "dd-app-key", "X-Org": "org-id"})
+        sent = len(self.srv.log)
+        for bad in (("--header", "X-Key", "--query", "key"), ("--header", "X-Key", "--auth", "basic"),
+                    ("--query", "key", "--auth", "bearer"), ("--also", "X-Two"), ("--also", "=item")):
+            with self.subTest(bad=bad):
+                self.assertNotEqual(self.run_tool(*args, *bad).returncode, 0)
+        self.assertEqual(len(self.srv.log), sent)  # refused here, nothing asked of the broker
+
     def test_an_aws_route_request_names_region_service_and_role(self):
         args = ("broker", "request-route", "aws", "--org", "local", "--item", "aws-mcp-key", "--upstream",
                 "https://aws-mcp.us-east-1.api.aws", "--method", "POST", "--path", "/mcp", "--auth")

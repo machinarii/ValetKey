@@ -16,6 +16,12 @@
 #            service: the broker signs each request as that IAM role, which it gets with an item
 #            holding <access key ID>:<secret access key> of a user who may only assume the role
 #   paths    path prefixes allowed under the route, e.g. "/v1/" (fnox gets "/v1/**")
+#   header   optional: the header the key goes in, e.g. "xi-api-key" with auth = "{}"
+#   also     optional: more keys, each in its own header: { DD-APPLICATION-KEY = "dd-app-key" }
+#   query    optional: the key goes in this query parameter of the address instead of a header
+#   prefix   optional: the key is part of the path, e.g. "/bot{}"
+#   ca       optional: a certificate file for a service on your own network; upstream may name a port
+#            (see docs/credential-kinds.md for these five)
 #   tools    optional, for an MCP server: "read-only" or the tool names the route may call
 #   The caller never holds the key. Prefer this over [value].
 #

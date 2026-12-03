@@ -64,6 +64,20 @@ class GenFnoxConfigTests(unittest.TestCase):
         text, conf = self.generate("local")
         self.assertEqual((conf["proxy"].get("rules", []), "stripe-api-key-shop-live" in text), ([], False))
 
+    def test_a_header_of_its_own_stays_with_fnox_and_other_places_do_not(self):
+        r = self.routes.api["stripe-shop"]
+        r.auth_header, r.auth = "xi-api-key", "{}"
+        self.assertEqual(self.generate("local")[1]["proxy"]["rules"][0]["header"], "xi-api-key")
+        for place in (dict(query="key"), dict(prefix="/bot{}"), dict(also={"X-Two": "other-key"}),
+                      dict(ca="/etc/ssl/own.pem"), dict(own_port=True)):
+            with self.subTest(place=place):
+                for k, v in place.items():
+                    setattr(r, k, v)
+                text, conf = self.generate("local")  # the read service places these itself
+                self.assertEqual((conf["proxy"].get("rules", []), "stripe-api-key-shop-live" in text), ([], False))
+                for k in place:
+                    setattr(r, k, type(place[k])())
+
     def test_an_aws_route_gets_no_fnox_rule(self):
         self.routes.api["stripe-shop"].auth = "sigv4:us-east-1/aws-mcp@arn:aws:iam::123456789012:role/agent-mcp"  # the read service signs
         text, conf = self.generate("local")

@@ -4,6 +4,7 @@ import http.server
 import json
 import threading
 import unittest
+from unittest import mock
 
 from broker.brokerlib import access_check
 from broker.tests import fake_sts
@@ -96,6 +97,31 @@ class AccessCheckTests(unittest.TestCase):
                 self.assertEqual([m for m, _ in FakeMcp.calls],
                                  ["initialize", "notifications/initialized", "tools/list", "tools/list"])
                 self.assertEqual({s for m, s in FakeMcp.calls[1:]}, {"s-1"})
+
+    def test_a_key_in_the_address_or_a_header_of_its_own_is_sent_where_the_route_says(self):
+        seen = []
+        original = FakeMcp.do_POST
+
+        def spy(handler):
+            seen.append((handler.path, handler.headers.get("X-Key"), handler.headers.get("Authorization")))
+            handler.headers["Authorization"] = "Bearer " + KEY  # the fake only knows a Bearer key
+            original(handler)
+        with mock.patch.object(FakeMcp, "do_POST", spy):
+            asked = route()
+            asked.query, asked.auth = "apiKey", "{}"
+            self.assertEqual(self.run_check(asked)["routes"][0]["check"], "ok")
+            self.assertEqual(seen[0], ("/mcp?apiKey=" + KEY, None, None))
+            del seen[:]
+            own = route()
+            own.auth_header, own.auth = "X-Key", "{}"
+            self.assertEqual(self.run_check(own)["routes"][0]["check"], "ok")
+            self.assertEqual(seen[0], ("/mcp", KEY, None))
+            two = route()
+            two.also = {"X-Two": "dns-api-key"}  # found by either of its items, and not tested with one value
+            self.assertEqual(self.run_check(two)["routes"][0]["check"], "not-tested")
+            lab = route()
+            lab.own_port = True
+            self.assertEqual(self.run_check(lab)["routes"][0]["check"], "not-tested")
 
     def test_refused_key(self):
         [r] = self.run_check(route(), value="wrong-key-000000")["routes"]

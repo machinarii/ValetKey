@@ -11,7 +11,8 @@ by Tailscale machine name. Endpoints (design §5.2):
 
 A backup <name>-backup-YYYYMMDD is readable by every caller that may read <name> (design §6.4).
   POST /refresh, GET /names      loopback only (X-Broker-Loopback secret), for valetkey-broker-entry
-  *    /<route>/<path>           [api.<route>] forwarded through fnox's proxy with a placeholder
+  *    /<route>/<path>           [api.<route>] forwarded through fnox's proxy with a placeholder,
+                                 or straight to the service when the key is not one fixed header
 
 One audit line per request; never values, bw output or query strings.
 """
@@ -95,8 +96,9 @@ class Hider:
     shortcut: exact forms only (see secret_forms); a key the service re-encodes (JSON or URL
     escapes, compression it was not asked for) passes. Upgrade if a route's service does that."""
 
-    def __init__(self, value):
-        self.forms = secret_forms(value) if value else []
+    def __init__(self, *values):
+        forms = {f for v in values if v for f in secret_forms(v)}
+        self.forms = sorted(forms, key=len, reverse=True)
         self.held, self.hits = b"", 0
 
     def mask(self, data):
@@ -116,6 +118,21 @@ class Hider:
 
 def placeholder(route):
     return f"fnox-ph-{route}-not-a-secret"
+
+
+def held_keys(ctx, r):
+    """The fixed values a route's read service places itself: {None: the route's key, header:
+    another item's value}. A missing item shows as None. Raises BwError."""
+    return {None: ctx["cache"].peek(r.item), **{h: ctx["cache"].peek(i) for h, i in r.also.items()}}
+
+
+def direct_conn(ctx, r, timeout=600):
+    """Straight to a route's service, checked against the route's own CA or the system's."""
+    up = urllib.parse.urlsplit(r.upstream)
+    if ctx["upstream_scheme"] == "http":  # tests only
+        return http.client.HTTPConnection(up.hostname, up.port or 80, timeout=timeout)
+    return http.client.HTTPSConnection(up.hostname, up.port or 443, timeout=timeout,
+                                       context=ssl.create_default_context(cafile=r.ca or SYSTEM_CAS))
 
 
 def upstream_conn(host, port):
@@ -334,7 +351,7 @@ class Handler(BrokerHandler):
         before = self.server.ctx["cache"].sync_failures
         try:
             for n in names:  # n is a ref (name or name/notes), as the shim would fetch it
-                api_allowed = any(r.item == n and r.allows(who, self.server.ctx["now"]())
+                api_allowed = any(n in (r.item, *r.also.values()) and r.allows(who, self.server.ctx["now"]())
                                   for r in self.server.ctx["routes"].api.values())
                 setup_token = self.server.ctx["routes"].allows_claude_setup_token(who, n)
                 if not (api_allowed or setup_token or self.allowed(who, split_ref(n)[0])):
@@ -473,26 +490,37 @@ class Handler(BrokerHandler):
                                     "the owner must let the stored key's user assume that role"), "role refused")
             except (OSError, http.client.HTTPException):
                 return self.deny(who, route, 502, "could not reach AWS for this route's role", "role unavailable")
+        held = {}
+        if r.direct and not r.oauth and not aws:  # fixed values that fnox cannot place
+            try:
+                held = held_keys(ctx, r)
+            except BwError:
+                return self.deny(who, route, 503, "bw-error", "bw-error")
+            lost = [split_ref(i)[0] for h, i in ((None, r.item), *r.also.items()) if held[h] is None]
+            if lost:
+                return self.deny(who, route, 502, f"this route's key {lost[0]} is not stored; ask the owner with: "
+                                 f"valetkey-broker request {lost[0]} --org {r.org}", "key missing")
 
         up = urllib.parse.urlsplit(r.upstream)
         if r.model:
             allowed = {"content-type", "content-encoding", "accept", "anthropic-version", "anthropic-beta"}
             headers = {k: v for k, v in self.headers.items() if k.lower() in allowed}
         else:
-            headers = {k: v for k, v in self.headers.items() if k.lower() not in DROP_IN}
-        headers["Host"] = up.hostname
+            headers = {k: v for k, v in self.headers.items() if k.lower() not in DROP_IN | r.own}
+        headers["Host"] = up.netloc
         if aws:
             target, headers = sigv4.sign(self.command, up.hostname, rest, query, headers, body, *aws_key[:2], *aws,
                                          now=ctx["now"](), token=aws_key[2])
         else:
-            headers[r.auth_header] = r.auth.format(token or placeholder(route))
-            target = up.path.rstrip("/") + rest + ("?" + query if query else "")
+            try:
+                target, headers = r.place(token or held.get(None) or placeholder(route), rest, query, headers)
+            except ValueError:
+                return self.deny(who, route, 502, "the stored key cannot be part of an address; ask the owner "
+                                 "to replace it", "bad key form")
+            headers.update({h: held[h] for h in r.also})
         try:
-            if ctx["upstream_scheme"] == "http":  # tests only: plain HTTP, no proxy
-                conn = http.client.HTTPConnection(up.hostname, up.port or 80, timeout=600)
-            elif r.oauth or aws:  # straight to the service: a token changes hourly, a signature per request
-                conn = http.client.HTTPSConnection(up.hostname, up.port or 443, timeout=600,
-                                                   context=ssl.create_default_context(cafile=SYSTEM_CAS))
+            if r.direct or ctx["upstream_scheme"] == "http":  # http: tests only, no proxy
+                conn = direct_conn(ctx, r)
             else:
                 conn = upstream_conn(up.hostname, up.port or 443)
             conn.request(self.command, target, body=body or None, headers=headers)
@@ -516,7 +544,10 @@ class Handler(BrokerHandler):
             return self.deny(who, route, resp.status, "model provider rejected the request")
         note = ""
         try:
-            hide = Hider(aws_key[1] if aws else token or ctx["cache"].peek(r.item))
+            hide = (Hider(aws_key[1]) if aws else Hider(token) if token else
+                    # a key sent in the address can come back escaped
+                    Hider(*held.values(), *(urllib.parse.quote(v, safe="") for v in held.values())) if held else
+                    Hider(ctx["cache"].peek(r.item)))
         except BwError:
             hide, note = Hider(None), "reply not checked: vault unavailable"
         if resp.getheader("Content-Encoding", "identity").lower() != "identity":
@@ -632,25 +663,27 @@ def list_tools(ctx, r):
     """The tools the route's MCP server lists now, as access_check describes them, asked the way a
     forwarded call goes (fnox swaps the placeholder for the key). None when the list cannot be had."""
     up = urllib.parse.urlsplit(r.upstream)
-    aws = None
-    if sigv4.scope(r.auth):  # nothing for fnox to swap: the list is asked signed, as the route's role
-        try:
+    aws, held = None, {None: placeholder(r.name)}
+    try:
+        if sigv4.scope(r.auth):  # nothing for fnox to swap: the list is asked signed, as the route's role
             aws = ctx["aws"].creds(r.name, r.auth, ctx["cache"].peek(r.item))[:3]
-        except (BwError, ValueError, sigv4.Refused, OSError, http.client.HTTPException):
-            return None
+        elif r.direct:
+            held = held_keys(ctx, r)
+            if None in held.values():
+                return None
+    except (BwError, ValueError, sigv4.Refused, OSError, http.client.HTTPException):
+        return None
 
     def connect(host):
-        if ctx["upstream_scheme"] == "http":  # tests only
-            return http.client.HTTPConnection(host, up.port or 80, timeout=access_check.TIMEOUT)
-        if aws:
-            return http.client.HTTPSConnection(host, up.port or 443, timeout=access_check.TIMEOUT,
-                                               context=ssl.create_default_context(cafile=SYSTEM_CAS))
+        if r.direct or ctx["upstream_scheme"] == "http":
+            return direct_conn(ctx, r, access_check.TIMEOUT)
         conn = upstream_conn(host, up.port or 443)
         conn.timeout = access_check.TIMEOUT
         return conn
     path = next((p for p in r.paths if access_check.looks_like_mcp(r, p)), r.paths[0])
     try:
-        return access_check.Session(r, path, placeholder(r.name), connect, aws).tools()["tools"]
+        return access_check.Session(r, path, held[None], connect, aws,
+                                    {h: held[h] for h in r.also}).tools()["tools"]
     except (access_check.Refused, access_check.NotMcp, OSError, http.client.HTTPException, ValueError):
         return None
 
