@@ -602,11 +602,11 @@ class Handler(BrokerHandler):
                 package = spec["source"].partition(":")[2]
                 release = f'https://www.npmjs.com/package/{package}/v/{spec["to"]}'  # built here, never sent in
                 card = (f'<div class="flow" role="img" aria-label="{e(sentence)}">'
-                        f'<div><span class="hint">Tool on {e(data["node"])}</span><b class="id">{e(spec["tool"])}</b>'
+                        f'<div><span class="hint">Tool on {e(data["node"])}:</span><b class="id">{e(spec["tool"])}</b>'
                         '</div><span class="to"></span>'
-                        f'<div><span class="hint">installed now</span><b class="id">{e(spec["from"])}</b></div>'
+                        f'<div><span class="hint">Installed now:</span><b class="id">{e(spec["from"])}</b></div>'
                         '<span class="to"></span>'
-                        f'<div class="adds"><span class="hint">would become</span><b class="id">{e(spec["to"])}</b>'
+                        f'<div class="adds"><span class="hint">Would become:</span><b class="id">{e(spec["to"])}</b>'
                         '</div></div>')
                 pill = {"pending": ("pending", "Waiting for approval"), "active": ("active", "Approved")}.get(
                     state, ("bad" if state == "rejected" else "", state.capitalize()))
@@ -628,11 +628,11 @@ class Handler(BrokerHandler):
                 line = " ".join([spec["tool"], *spec["words"]])
                 sentence = f'{spec["asker"]} asks to run {line} on the bellhop {data["node"]}.'
                 card = (f'<div class="flow" role="img" aria-label="{e(sentence)}">'
-                        f'<div><span class="hint">Agent machine</span><b class="id">{e(spec["asker"])}</b></div>'
+                        f'<div><span class="hint">Agent machine:</span><b class="id">{e(spec["asker"])}</b></div>'
                         '<span class="to"></span>'
-                        f'<div class="adds"><span class="hint">asks the bellhop</span><b class="id">{e(data["node"])}</b>'
+                        f'<div class="adds"><span class="hint">Asks the bellhop:</span><b class="id">{e(data["node"])}</b>'
                         '</div><span class="to"></span>'
-                        f'<div><span class="hint">to run</span><b class="id">{e(line)}</b></div></div>')
+                        f'<div><span class="hint">To run:</span><b class="id">{e(line)}</b></div></div>')
                 pill = {"pending": ("pending", "Waiting for approval"), "active": ("active", "Allowed")}.get(
                     state, ("bad" if state == "rejected" else "", state.capitalize()))
                 rows = [("Tool", f'<code>{e(spec["tool"])}</code>'),
@@ -656,11 +656,11 @@ class Handler(BrokerHandler):
                             f'to {spec["upstream"]}.' if joins else
                             f'{data["node"]} asks to use the key {raw_key} on {spec["upstream"]}.')
                 card = (f'<div class="flow" role="img" aria-label="{e(sentence)}">'
-                        f'<div><span class="hint">{"Machine joining the route" if joins else "Agent machine"}</span>'
+                        f'<div><span class="hint">{"Machine joining the route" if joins else "Agent machine"}:</span>'
                         f'<b class="id">{e(data["node"])}</b></div><span class="to"></span>'
-                        f'<div class="adds"><span class="hint">broker adds the key</span><b class="id">{key}</b></div>'
+                        f'<div class="adds"><span class="hint">Broker adds the key:</span><b class="id">{key}</b></div>'
                         '<span class="to"></span>'
-                        f'<div><span class="hint">and sends the call to</span><b class="id">{e(spec["upstream"])}</b>'
+                        f'<div><span class="hint">Sends the call to:</span><b class="id">{e(spec["upstream"])}</b>'
                         '</div></div>')
                 pill = {"pending": ("pending", "Waiting for approval"), "active": ("active", "Active")}.get(
                     state, ("bad" if state == "rejected" else "", state.capitalize()))

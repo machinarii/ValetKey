@@ -276,7 +276,7 @@ class BrokerEntryTest(unittest.TestCase):
                      "read &lt;the&gt; firewall state", "anything that touches the login", "Approve this command",
                      'name="lasts"', 'name="code"', 'name="reject" value="1" formnovalidate>Reject</button>'):
             self.assertIn(text, page)
-        self.assertNotIn("broker adds the key", page)
+        self.assertNotIn("Broker adds the key", page)
         # Reject is the same form with the button's own name: no code goes to the worker.
         token = re.search(r'name="token" value="([0-9a-f]+)"', page)[1]
         ctx["approval_rpc"].return_value = (200, "Request rejected")
