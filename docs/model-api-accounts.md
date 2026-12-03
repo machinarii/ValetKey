@@ -9,7 +9,7 @@ Use a funded Anthropic, OpenAI or OpenRouter API account with the native CLI. Th
 | Claude Code | `openrouter` | OpenRouter | `openrouter.ai/api/v1/messages` |
 | Codex | `openrouter` | OpenRouter | `openrouter.ai/api/v1/responses` |
 
-Claude Code uses the Anthropic Messages protocol. OpenRouter recommends Anthropic models for Claude Code. Codex uses the streaming Responses protocol and needs a model that supports the tools your session uses. Choose a model available to your account. The broker forwards the ID you select. [Claude gateway compatibility](https://code.claude.com/docs/en/llm-gateway) · [OpenRouter for Claude Code](https://openrouter.ai/docs/guides/coding-agents/claude-code-integration) · [OpenRouter for Codex](https://openrouter.ai/docs/guides/coding-agents/codex-cli)
+Claude Code uses the Anthropic Messages protocol. OpenRouter recommends Anthropic models for Claude Code. Codex uses the streaming Responses protocol and needs a model that supports the tools your session uses. Choose a model available to your account. For Google's Gemini and Amazon's Nova models, see [Gemini and Nova models](gemini-and-nova.md). The broker forwards the ID you select. [Claude gateway compatibility](https://code.claude.com/docs/en/llm-gateway) · [OpenRouter for Claude Code](https://openrouter.ai/docs/guides/coding-agents/claude-code-integration) · [OpenRouter for Codex](https://openrouter.ai/docs/guides/coding-agents/codex-cli)
 
 ## Requirements
 

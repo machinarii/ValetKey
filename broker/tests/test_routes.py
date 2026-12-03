@@ -160,6 +160,16 @@ class LoadRoutesTests(unittest.TestCase):
         self.assertEqual(routes.proposed_api(dict(spec, also={"X-Two": "other-key"}), "devbox").auth, "Bearer {}")
         self.assertTrue(routes.new_kind(dict(spec, query="key")))
         self.assertFalse(routes.new_kind(spec))
+        # A path may name one model and one action, the way Google's and Amazon's model APIs write them.
+        one = ["/v1beta/models/gemini-4-argon:generateContent", "/model/us.amazon.nova-pro-v1:0/converse"]
+        self.assertEqual(routes.proposed_api(dict(spec, paths=one), "devbox").paths, sorted(one))
+        for path, ok in (("/v1beta/models/gemini-4-argon:generateContent", True),
+                         ("/v1beta/models/gemini-4-argon%3AgenerateContent", True),
+                         ("/model/us.amazon.nova-pro-v1%3A0/converse", True),
+                         ("/v1beta/models/gemini-4-argon:streamGenerateContent", False),
+                         ("/v1beta/models/gemini-4-argon", False), ("/v1beta/models/other:generateContent", False),
+                         ("/model/us.amazon.nova-pro-v1:0/invoke", False)):
+            self.assertEqual(routes.api_path_allowed(path, one), ok, path)
         aws = "sigv4:us-east-1/s3@arn:aws:iam::123456789012:role/r"
         for bad in (dict(auth_header="xi-api-key", auth="basic"), dict(query="key", auth="bearer"),
                     dict(auth_header="X-Key", query="key"), dict(auth_header="Content-Length"), dict(query="a=b"),

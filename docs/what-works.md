@@ -22,6 +22,7 @@ it leaves out on purpose. In every row that works, the agent machine holds no ke
 | S3-compatible storage outside AWS (R2, B2, MinIO) | Yes | `--auth sigv4-key:REGION/SERVICE` |
 | A service on your own network: another port, its own certificate | Yes | The owner writes the route (`ca`, port) |
 | Git over HTTPS | Yes | [Git through the broker](git-through-the-broker.md) |
+| Google Gemini models (API key or Vertex AI) and Amazon Nova models (Bedrock or API key) | Yes | [Gemini and Nova models](gemini-and-nova.md) |
 | Model APIs for Claude Code and Codex (Anthropic, OpenAI, OpenRouter) | Yes | [Model API accounts](model-api-accounts.md) |
 | A WebSocket or another connection that stays open both ways (realtime voice, market streams) | No | The broker forwards one request and its reply, streamed replies included |
 | A signature of its own on each request (exchange HMAC schemes, OAuth 1.0a, keys that must be elliptic-curve) | No | Only AWS's signature is built in |

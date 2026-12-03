@@ -139,6 +139,7 @@ Pick the path by what the service or tool asks for, before asking the owner for 
 | A sign-in in a browser: most remote MCP servers | `request --oauth ADDRESS`, then `request-route --auth oauth`. If the service wants an app registered by hand, the owner registers it and enters its client ID on the entry page |
 | A client ID and secret, a Google service account, a GitHub App | `--auth client-credentials:TOKEN_URL`, `google:SCOPE` or `github-app:APP/INSTALLATION`; the last two with `request --notes`. The broker fetches the token |
 | AWS | `--auth sigv4:REGION/SERVICE@ROLE_ARN` |
+| Google Gemini or Amazon Nova models | `docs/gemini-and-nova.md`: `--header x-goog-api-key`, `google:SCOPE` for Vertex AI, `sigv4:REGION/bedrock@ROLE_ARN` for Bedrock |
 | S3-compatible storage outside AWS | `--auth sigv4-key:REGION/SERVICE` |
 | A command-line tool with its own login | The bellhop. Files you name go along, and a folder written with a slash (`dist/`) |
 | A tool that lets you set its API address (git, AWS CLI, SDKs) | Run it here, pointed at the broker route, with a placeholder where the key would go |

@@ -307,7 +307,7 @@ def proposed_api(spec, node):
             m not in ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS") for m in methods):
         raise RoutesError("invalid HTTP methods")
     if not isinstance(paths, list) or not 1 <= len(paths) <= 16 or any(
-            not isinstance(p, str) or not re.fullmatch(r"/[a-zA-Z0-9_~./-]{1,255}", p)
+            not isinstance(p, str) or not re.fullmatch(r"/[a-zA-Z0-9_~./:-]{1,255}", p)  # ":" for /models/NAME:action
             or canonical_api_path(p) != p for p in paths):
         raise RoutesError("use explicit canonical path prefixes")
     return ApiRoute(name, org, minted.item_ref(auth, item), origin, auth, sorted(set(methods)), sorted(set(paths)),
