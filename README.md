@@ -262,8 +262,11 @@ Sizes and details for each role are in the
 
 ## Updating procedure
 
-Run `valetkey-broker version` for the installed CLI version and `valetkey-broker update` for the latest public release.
-On the broker, `sudo valetkey-broker update` installs the broker's own update.
+`valetkey` is the same command as `valetkey-broker` on every machine, and `valetkey --help` lists what it does.
+Run `valetkey version` for the installed CLI version and `valetkey update` to update the machine you are on:
+it finds the machine's role (`valetkey role`). On the broker and the bellhop, `sudo valetkey update` shows the
+commits and asks before it installs them (`--dry-run` only shows them). On other machines it says how that
+machine is updated and prints the latest public release.
 The broker, vault, bellhop and clients have different update procedures.
 [Update by role](docs/updating-valetkey.md)
 

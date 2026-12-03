@@ -2,6 +2,21 @@
 
 Both version commands use Python 3.9+ and its standard library. `valetkey-broker version` works offline. `valetkey-broker update` (available since 0.2.1) checks public GitHub tags anonymously and prints the newest stable version. It needs DNS, direct outbound HTTPS to `api.github.com` on TCP 443 and a working TLS trust store. It bypasses environment proxy settings. The check runs independently of Git, the broker and the vault. On the broker with `sudo`, `valetkey-broker update` goes further and installs the broker's own update; it shows what changes and asks first.
 
+## One command on every machine
+
+`valetkey` is the same command as `valetkey-broker`, and `valetkey update` finds the machine's role
+before it does anything (`valetkey role` prints it):
+
+| Role | What `valetkey update` does |
+|---|---|
+| `broker`, `bellhop` | With `sudo`: fetches the branch, shows the commits and asks `y` or `n`, as described below. `sudo valetkey update --dry-run` (or `-n`) shows the same commits and installs nothing. |
+| `agent`, `trusted-server`, `approver` | Says how this machine is updated (the Homebrew or `install.sh` command for its role) and prints the newest public release. It installs nothing. |
+
+`valetkey update --role bellhop` names the role instead of finding it, for a machine where the
+role is not found; it refuses a role that is not installed there. A role cannot be installed this
+way: a new machine has no `valetkey` command yet, so its first installation stays `install.sh` or
+the package. `valetkey update --help` lists the options. There is deliberately no `--yes`.
+
 To update the version commands on an existing broker, vault, bellhop, bellhop-only agent or Proxmox
 host, run `sudo ./install.sh update` from the reviewed ValetKey checkout on that
 machine. This updates the CLI without restarting services or provisioning guests. For a

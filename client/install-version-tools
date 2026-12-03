@@ -43,6 +43,8 @@ mv -f -- "$tmp" "$target"
 if [ "$target" != "$link" ]; then
   ln -sfn valetkey-broker-version "$link"
 fi
+# The same command under the project's name: `valetkey update` finds this machine's role.
+if [ -L "$bin/valetkey" ] || [ ! -e "$bin/valetkey" ]; then ln -sfn valetkey-broker "$bin/valetkey"; fi
 # The earlier names: remove ours, leave anything else of that name alone.
 for old in "$bin/relay" "$bin/relay-version" "$bin/valetkey-relay" "$bin/valetkey-relay-version"; do
   if ours "$old"; then rm -f -- "${old:?}"; fi

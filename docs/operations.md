@@ -109,10 +109,19 @@ Every command you type starts with `valetkey-`. Since 0.4 each server has one na
 command is `valetkey-broker` and the bellhop's is `valetkey-bellhop`. The earlier names are gone:
 each installer removes them (only ValetKey's own files) when it next runs.
 
+`valetkey` is `valetkey-broker` under the project's name: every installer links it, unless a file
+of that name that is not ValetKey's is already there. `valetkey --help` lists the commands in
+groups, and `valetkey help <command>` or `valetkey <command> --help` explains one of them.
+`valetkey role` prints the machine's role (`broker`, `bellhop`, `agent`, `trusted-server` or
+`approver`), and `valetkey update` acts on it: on the broker and the bellhop it runs that server's
+updater (with `sudo`), elsewhere it says how the machine is updated. `--role ROLE` names the role
+instead of finding it and refuses a role that is not installed on the machine. `-n` or `--dry-run`
+shows the commits an update would install and installs nothing. There is no `--yes`.
+
 | Command | In 0.3 | Before 0.3 | Where |
 |---|---|---|---|
 | `valetkey-broker <command>` | `valetkey‑relay <command>` | `relay <command>` | every machine |
-| `sudo valetkey-broker update` | `sudo valetkey‑relay update` | `sudo relay‑update install` | broker |
+| `sudo valetkey update [--dry-run]`, the same as `sudo valetkey-broker update` or `sudo valetkey-bellhop update` | `sudo valetkey‑relay update` | `sudo relay‑update install` | broker, bellhop |
 | `sudo valetkey-broker rollback`, `sudo valetkey-broker setup <repo>` | `sudo valetkey‑relay rollback`, `… setup <repo>` | `sudo relay‑update rollback`, `… setup <repo>` | broker |
 | `sudo valetkey-broker routes check`, `sudo valetkey-broker routes install [org]` | `sudo valetkey‑relay routes …` | `sudo relay‑routes …` | broker |
 | `sudo valetkey-broker login <org> <email>` | `sudo valetkey‑relay login …` | `sudo relay‑login …` | broker |

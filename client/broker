@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""valetkey-broker: ask the credential broker about names and request new ones (no values ever pass through here)."""
+"""valetkey-broker: ask the credential broker about names and request new ones (no values ever pass through here).
+Also installed as `valetkey`: the same command, with `update` finding this machine's role."""
 import argparse
 import json
 import os
@@ -105,8 +106,38 @@ def cmd_version(a):
     print(CLIENT_VERSION)
 
 
+# The name it was run under, for help and usage: `valetkey` or `valetkey-broker`.
+PROG = os.path.basename(sys.argv[0]) if os.path.basename(sys.argv[0]) == "valetkey" else "valetkey-broker"
 BROKER_BIN = "/usr/local/libexec/valetkey-broker/bin"  # the broker's own tools, off the PATH
 BROKER_UPDATE = BROKER_BIN + "/valetkey-broker-update"
+BELLHOP_UPDATE = "/usr/local/libexec/valetkey-broker/valetkey-broker-update"  # the same updater, on a bellhop
+UPDATERS = {"broker": [BROKER_UPDATE, "install"], "bellhop": [BELLHOP_UPDATE, "--bellhop", "install"]}
+ROLES = ("broker", "bellhop", "agent", "trusted-server", "approver")
+HOMEBREW = r"/valetkey-(agent|trusted-server|approver)/"  # the formula's folder: Homebrew keeps those files
+
+
+def role():
+    """This machine's ValetKey role, from what its installer left: a server's updater, else the
+    role file `install.sh client` writes, else the Homebrew formula's name, else just "client"."""
+    for name, updater in UPDATERS.items():
+        if os.access(updater[0], os.X_OK):
+            return name
+    here = Path(__file__).resolve()
+    try:
+        said = (here.parent.parent / "share/valetkey/role").read_text(encoding="utf-8").strip()
+    except OSError:
+        said = ""
+    brew = re.search(HOMEBREW, str(here))
+    return said if said in ROLES else brew[1] if brew else "client"
+
+
+def how_to_update(here):
+    """For a machine with no updater of its own: the command that updates it."""
+    me = Path(__file__).resolve()
+    if re.search(HOMEBREW, str(me)):
+        return f"brew update && brew upgrade valetkey-{here}"
+    flag = {"agent": " --agent", "approver": " --owner", "trusted-server": ""}.get(here, " [--agent|--owner]")
+    return f"in a ValetKey checkout, git pull && ./install.sh client{flag} --prefix {me.parent}"
 
 
 # On the broker, `valetkey-broker <word> ...` runs the broker tool of that name.
@@ -120,18 +151,36 @@ def broker_tool(argv):
     version tool and the tool is installed, so `valetkey-broker check` on a client stays the client's."""
     tool = BROKER_TOOLS.get(argv[0]) if argv else None
     path = tool and BROKER_BIN + "/" + tool[0]
-    if path and Path(__file__).resolve().name == "valetkey-broker-version" and os.access(path, os.X_OK):
+    if not path or Path(__file__).resolve().name != "valetkey-broker-version":
+        return
+    if os.access(path, os.X_OK):
         os.execv(path, [path, *tool[1:], *argv[1:]])
+    elif path == BROKER_UPDATE and os.access(BELLHOP_UPDATE, os.X_OK):  # setup and rollback on a bellhop
+        os.execv(BELLHOP_UPDATE, [BELLHOP_UPDATE, "--bellhop", *tool[1:], *argv[1:]])
 
 
 def cmd_update(a):
-    """On the broker with sudo: install the broker's own update, which shows the changes and asks
-    first. Anywhere else, and without sudo: only report the latest public version."""
-    if os.access(BROKER_UPDATE, os.X_OK):
+    """On a server (broker, bellhop) with sudo: run its own updater, which shows the changes and
+    asks first. Anywhere else, and without sudo: say how this machine is updated and report the
+    latest public version. --role picks the role instead of finding it."""
+    here = role()
+    want = getattr(a, "role", None) or here
+    updater = UPDATERS.get(want)
+    if updater:
+        if not os.access(updater[0], os.X_OK):
+            sys.exit(f"{PROG}: no {want} is installed on this machine (its role is {here}); "
+                     f"a {want} is set up with ./install.sh {want}")
         if os.geteuid() == 0:
-            os.execv(BROKER_UPDATE, [BROKER_UPDATE, "install"])
-        print("valetkey-broker: this is the broker; `sudo valetkey-broker update` installs its update", file=sys.stderr)
+            os.execv(updater[0], updater + (["--dry-run"] if getattr(a, "dry_run", False) else []))
+        print(f"{PROG}: this is the {want}; `sudo {PROG} update` installs its update", file=sys.stderr)
+    else:
+        print(f"{PROG}: ValetKey {CLIENT_VERSION} is installed here ({want}). To update it: {how_to_update(want)}\n"
+              f"{PROG}: the newest public release is:", file=sys.stderr)
     return cmd_latest_version(a)
+
+
+def cmd_role(a):
+    print(role())
 
 
 def cmd_latest_version(a):
@@ -358,47 +407,128 @@ def cmd_model(a):
         sys.exit(f"valetkey-broker: could not start {a.client}: {exc.strerror}")
 
 
+# One line per command: the same text in `--help`, in each command's own help and in the docs.
+SUMMARY = {
+    "update": "update ValetKey here; shows what changes and asks first",
+    "role": "print this machine's role",
+    "version": "print the installed version (works offline)",
+    "latest-version": "print the newest public release",
+    "check": "is each named key stored, and allowed on this machine?",
+    "request": "ask the owner to enter a key, or to sign in",
+    "status": "where a request stands, and the routes for its key",
+    "backups": "list the dates of a key's backups",
+    "request-route": "ask the owner to approve a new API or MCP route",
+    "join-route": "ask the owner to add this machine to a route",
+    "model": "start Claude Code or Codex on a paid model route",
+    "guide": "print the credential rules for agents (works offline)",
+    "set-url": "save the broker's address",
+}
+GROUPS = [("this machine", ["update", "role", "version", "latest-version"]),
+          ("keys, by name (a value never passes through this command)", ["check", "request", "status", "backups"]),
+          ("routes", ["request-route", "join-route", "model"]),
+          ("setup and rules", ["set-url", "guide"])]
+UPDATER_WORDS = [("setup REPOSITORY", "say where updates come from (once)"),
+                 ("rollback", "put back the code the last update replaced")]
+SERVER_WORDS = {"bellhop": UPDATER_WORDS, "broker": UPDATER_WORDS + [
+    ("routes check|install", "check the route files; apply them"),
+    ("login ORG EMAIL", "sign a broker service in to the vault (hidden prompt)"),
+    ("check [ORG]", "lock state, items, routes, services, recent audit lines"),
+    ("approval pair DEVICE", "pair an approver device's authenticator")]}
+EXAMPLES = {
+    "update": "  {p} update                    on an agent or approver machine: says how it is updated\n"
+              "  sudo {p} update               on the broker or the bellhop: shows the commits, asks y or n\n"
+              "  sudo {p} update --dry-run     the same list of commits, and nothing installed\n"
+              "  sudo {p} update --role bellhop\n\n"
+              "There is no --yes: nothing fetched runs before you answer y at this machine's own console.",
+    "check": "  {p} check local github-token\n  {p} check infra deploy-key-app-prod sentry-token\n\n"
+             "Prints ok, missing or not-allowed per name. Exit status 1 unless every name is ok.\n"
+             "ok means a value is stored and this machine may use it, not that the service accepts it.",
+    "request": '  {p} request github-token --org local --purpose "GitHub API, build agent"\n'
+               '  {p} request notes-oauth --org local --purpose "Notes MCP" --oauth https://mcp.example.com/mcp\n\n'
+               "Prints the request id and where the owner enters the value. Never put a key in --purpose.",
+    "request-route": '  {p} request-route github --org local --item github-token \\\n'
+                     "      --upstream https://api.github.com --method GET --path /repos/\n\n"
+                     "Prints the approval link to give the owner. Nothing works until they approve it.",
+    "status": "  {p} status 3f9c2a7e",
+}
+
+
+def command(sub, name, **kw):
+    """A subcommand whose help line, description and examples come from the tables above."""
+    text = SUMMARY[name]
+    examples = EXAMPLES.get(name, "").format(p=PROG)
+    return sub.add_parser(name, help=text, description=text[0].upper() + text[1:] + ".",
+                          epilog=examples and "examples:\n" + examples,
+                          formatter_class=argparse.RawDescriptionHelpFormatter, **kw)
+
+
+def top_help(server):
+    """`--help`: what this machine is, then the commands that work on it, grouped, then examples."""
+    here = role()
+    groups = [(title, [(name, SUMMARY[name]) for name in names]) for title, names in GROUPS[:1 if server else None]]
+    if here in SERVER_WORDS:
+        groups.insert(1, (f"the {here}, with sudo", SERVER_WORDS[here]))
+    out = [f"ValetKey {CLIENT_VERSION}. Agents use your services through a broker and never hold the key.",
+           f"This machine's role: {here}", "", f"usage: {PROG} <command> [options]"]
+    for title, rows in groups:
+        out += ["", title + ":"] + [f"  {name:<21} {text}" for name, text in rows]
+    out += ["", "options:",
+            "  -h, --help            show this help; after a command, that command's options",
+            "  -V, --version         print the installed version", "", "examples:"]
+    if server:
+        out += [f"  sudo {PROG} update              show what would change, then ask before installing",
+                f"  sudo {PROG} update --dry-run    only show what would change",
+                f"  sudo {PROG} rollback            put the previous code back"]
+    else:
+        out += [f"  {PROG} check local github-token",
+                f'  {PROG} request github-token --org local --purpose "GitHub API, build agent"',
+                f"  {PROG} update"]
+    out += [f"  {PROG} help update              the same as: {PROG} update --help"]
+    return "\n".join(out) + "\n"
+
+
 def add_client_commands(sub):
-    model = sub.add_parser("model", help="launch a native CLI using an approved API-billed model route")
+    model = command(sub, "model")
     model.add_argument("--org", choices=("local", "infra"), default="local")
     model.add_argument("client", choices=("claude", "codex"))
     model.add_argument("route", help="broker model route name")
     model.add_argument("model", help="model ID on the route's provider")
     model.add_argument("args", nargs=argparse.REMAINDER, help="arguments passed to the native CLI")
     model.set_defaults(fn=cmd_model)
-    g = sub.add_parser("guide", help="print offline credential safety rules for agent memory")
+    g = command(sub, "guide")
     g.add_argument("topic", nargs="?", choices=GUIDE_TOPICS, help="show one section of the offline guide")
     g.set_defaults(fn=cmd_guide)
-    u = sub.add_parser("set-url", help="save the broker URL, e.g. https://broker.<tailnet>.ts.net")
-    u.add_argument("url")
+    u = command(sub, "set-url")
+    u.add_argument("url", help="https://broker.<tailnet>.ts.net")
     u.set_defaults(fn=cmd_set_url)
-    c = sub.add_parser("check")
-    c.add_argument("org")
-    c.add_argument("names", nargs="+")
+    c = command(sub, "check")
+    c.add_argument("org", help="local or infra: the side of the vault the consuming service is on")
+    c.add_argument("names", nargs="+", metavar="name", help="an item name, for example github-token")
     c.set_defaults(fn=cmd_check)
-    b = sub.add_parser("backups")
-    b.add_argument("org")
-    b.add_argument("name")
+    b = command(sub, "backups")
+    b.add_argument("org", help="local or infra")
+    b.add_argument("name", help="the item's name")
     b.set_defaults(fn=cmd_backups)
-    r = sub.add_parser("request")
-    r.add_argument("name")
-    r.add_argument("--org", required=True, choices=["local", "infra"])
-    r.add_argument("--project")
-    r.add_argument("--purpose", required=True)
-    r.add_argument("--notes", action="store_true")
-    r.add_argument("--replace", action="store_true")
+    r = command(sub, "request")
+    r.add_argument("name", help="the item's name: lower-case words joined by hyphens, <key>-<project>-<dev|qa|prod> "
+                   "for a project's key")
+    r.add_argument("--org", required=True, choices=["local", "infra"], help="the side of the vault the consuming service is on")
+    r.add_argument("--project", help="the project the key belongs to, for a project's key")
+    r.add_argument("--purpose", required=True, help="which service uses it and for what; never the key itself")
+    r.add_argument("--notes", action="store_true", help="the value has several lines (a certificate, a JSON key file)")
+    r.add_argument("--replace", action="store_true", help="replace a value that is already stored, when the owner agreed to")
     r.add_argument("--encode", choices=["basic"], help="the service uses HTTP Basic: the owner pastes the key "
                    "and the vault stores base64 of the key and a colon")
     r.add_argument("--oauth", metavar="ADDRESS", help="the service has no key to paste: the owner signs in "
                    "at this https address (an MCP server with OAuth) and the broker keeps and renews the token")
     r.set_defaults(fn=cmd_request)
-    route = sub.add_parser("request-route", help="request owner approval for a new API route (Bearer or Basic)")
-    route.add_argument("name")
-    route.add_argument("--org", choices=("local", "infra"), required=True)
-    route.add_argument("--item", required=True)
-    route.add_argument("--upstream", required=True)
-    route.add_argument("--method", action="append", required=True)
-    route.add_argument("--path", action="append", required=True)
+    route = command(sub, "request-route")
+    route.add_argument("name", help="the route's name: its address is <broker>/<org>/<name>/...")
+    route.add_argument("--org", choices=("local", "infra"), required=True, help="the side of the vault the item is on")
+    route.add_argument("--item", required=True, help="the stored key the broker adds to each call")
+    route.add_argument("--upstream", required=True, help="the service's origin, for example https://api.example.com")
+    route.add_argument("--method", action="append", required=True, help="an allowed method; give it again for each one")
+    route.add_argument("--path", action="append", required=True, help="an allowed path prefix; give it again for each one")
     route.add_argument("--auth", type=auth_kind, default="bearer", metavar="bearer|basic|oauth|sigv4:REGION/SERVICE@ROLE_ARN",
                        help="basic: the item holds base64 of the key and a colon (see valetkey-broker request --encode basic); "
                        "oauth: the item is the owner's sign-in (see valetkey-broker request --oauth); "
@@ -408,30 +538,42 @@ def add_client_commands(sub):
                        help="for an MCP server: the only tools this route may call, or read-only for "
                        "the tools the server labels read-only")
     route.set_defaults(fn=cmd_request_route)
-    join = sub.add_parser("join-route", help="ask the owner to add this machine to an existing API route")
-    join.add_argument("name")
+    join = command(sub, "join-route")
+    join.add_argument("name", help="the route's name")
     join.set_defaults(fn=cmd_join_route)
-    s = sub.add_parser("status")
-    s.add_argument("id")
+    s = command(sub, "status")
+    s.add_argument("id", help="the id that `request` printed")
     s.set_defaults(fn=cmd_status)
 
 
 def main():
     global BASE
-    broker_tool(sys.argv[1:])
-    p = argparse.ArgumentParser(prog="valetkey-broker")
-    p.add_argument("--version", action="version", version=CLIENT_VERSION)
-    sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("version", help="print the installed client version offline").set_defaults(fn=cmd_version)
-    sub.add_parser("update", help="print the latest stable public version; on the broker with sudo, "
-                   "install the broker's update").set_defaults(fn=cmd_update)
-    sub.add_parser("latest-version", help="print the latest stable public version").set_defaults(
-        cmd="update", fn=cmd_latest_version)
+    argv = sys.argv[1:]
+    if argv[:1] == ["help"]:  # `valetkey help update` is `valetkey update --help`
+        argv = argv[1:2] + ["--help"]
+    broker_tool(argv)
     # Infrastructure installs point valetkey-broker at the valetkey-broker-version executable.
-    if Path(__file__).resolve().name != "valetkey-broker-version":
+    server = Path(__file__).resolve().name == "valetkey-broker-version"
+    p = argparse.ArgumentParser(prog=PROG)
+    p.format_help = lambda: top_help(server)
+    p.format_usage = lambda: f"usage: {PROG} <command> [options]    ({PROG} --help lists the commands)\n"
+    p.add_argument("-V", "--version", action="version", version=CLIENT_VERSION)
+    sub = p.add_subparsers(dest="cmd", metavar="<command>")
+    u = command(sub, "update")
+    u.add_argument("--role", choices=ROLES, help=f"act as this role instead of the one found (see: {PROG} role)")
+    u.add_argument("-n", "--dry-run", action="store_true",
+                   help="on the broker or the bellhop: show what an update would install, and install nothing")
+    u.set_defaults(fn=cmd_update)
+    command(sub, "role").set_defaults(fn=cmd_role)
+    command(sub, "version").set_defaults(fn=cmd_version)
+    command(sub, "latest-version").set_defaults(cmd="update", fn=cmd_latest_version)
+    if not server:
         add_client_commands(sub)
-    a = p.parse_args()
-    if a.cmd not in ("guide", "version", "update", "set-url"):
+    a = p.parse_args(argv)
+    if not a.cmd:  # no command: the help, as `git`, `gh` and `docker` do
+        print(top_help(server), end="")
+        sys.exit(0)
+    if a.cmd not in ("guide", "version", "update", "set-url", "role"):
         BASE = _broker_url()
         if not BASE:
             sys.exit(f"valetkey-broker: {NO_URL}")

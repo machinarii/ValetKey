@@ -14,6 +14,7 @@ class ValetkeyAgent < Formula
 
   def install
     bin.install "client/broker" => "valetkey-broker"
+    bin.install_symlink bin/"valetkey-broker" => "valetkey"  # the same command; `valetkey update` says how to update
     # Claude Code and Codex rules and settings; the same step as `./install.sh claude`.
     (libexec/"agents").install "agents/claude-setup.py", "agents/credential-rules.md"
     (share/"valetkey").install_symlink libexec/"agents/credential-rules.md"  # `valetkey-broker guide` reads it here

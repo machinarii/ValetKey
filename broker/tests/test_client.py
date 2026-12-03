@@ -221,6 +221,105 @@ class LatestVersionTests(unittest.TestCase):
             self.assertEqual(output, "")
 
 
+class CommandTests(unittest.TestCase):
+    """`valetkey`: the client under the project's name. Its help, its role and what `update` runs."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.bin = os.path.join(tmp.name, "bin")
+        os.makedirs(os.path.join(tmp.name, "share/valetkey"))
+        os.mkdir(self.bin)
+        self.role_file = os.path.join(tmp.name, "share/valetkey/role")
+        self.cmd = os.path.join(self.bin, "valetkey")
+        with open(os.path.join(CLIENT, "broker"), encoding="utf-8") as src, \
+                open(os.path.join(self.bin, "valetkey-broker"), "w", encoding="utf-8") as dst:
+            dst.write(src.read())
+        os.symlink("valetkey-broker", self.cmd)
+
+    def run_cmd(self, *args, name="valetkey"):
+        return subprocess.run([PY, os.path.join(self.bin, name), *args], capture_output=True, text=True, timeout=30,
+                              env={"PATH": os.environ["PATH"], "HOME": self.bin})
+
+    def load(self):
+        from importlib.machinery import SourceFileLoader
+        return SourceFileLoader("valetkey_command_under_test", os.path.join(self.bin, "valetkey-broker")).load_module()
+
+    def test_help_names_the_role_groups_the_commands_and_gives_examples(self):
+        with open(self.role_file, "w") as f:
+            f.write("agent\n")
+        top = self.run_cmd("--help")
+        self.assertEqual((top.returncode, top.stderr), (0, ""))
+        for text in ("This machine's role: agent", "usage: valetkey <command> [options]", "this machine:", "routes:",
+                     "  -h, --help", "  -V, --version", "examples:", "  valetkey check local github-token"):
+            self.assertIn(text, top.stdout)
+        self.assertLessEqual(max(map(len, top.stdout.splitlines())), 84)  # reads in a narrow terminal
+        self.assertEqual(self.run_cmd().stdout, top.stdout)  # no command: the help, not an error
+        self.assertEqual(self.run_cmd("-h").stdout, top.stdout)
+        self.assertIn("usage: valetkey-broker <command>", self.run_cmd("--help", name="valetkey-broker").stdout)
+        client = self.load()
+        for name, summary in client.SUMMARY.items():  # every command is listed and explains itself
+            self.assertIn(f"  {name:<21} {summary}", top.stdout)
+            own = self.run_cmd(name, "--help")
+            self.assertEqual(own.returncode, 0, name)
+            self.assertIn(f"usage: valetkey {name}", own.stdout)
+            self.assertIn(summary[1:] + ".", own.stdout)
+            self.assertEqual(self.run_cmd("help", name).stdout, own.stdout)
+        self.assertIn("-n, --dry-run", self.run_cmd("update", "--help").stdout)
+        self.assertIn("There is no --yes", self.run_cmd("update", "--help").stdout)
+        self.assertEqual(self.run_cmd("-V").stdout, self.run_cmd("version").stdout)
+        self.assertEqual(self.run_cmd("role").stdout, "agent\n")
+        wrong = self.run_cmd("upgrade")
+        self.assertEqual(wrong.returncode, 2)
+        self.assertIn("valetkey --help lists the commands", wrong.stderr)
+
+    def test_role_comes_from_what_the_installer_left(self):
+        client = self.load()
+        with mock.patch.object(client.os, "access", return_value=False):
+            self.assertEqual(client.role(), "client")  # installed before roles were written down
+            for said, found in (("trusted-server\n", "trusted-server"), ("approver", "approver"),
+                                ("root\n", "client"), ("broker\nagent\n", "client")):
+                with open(self.role_file, "w") as f:
+                    f.write(said)
+                self.assertEqual(client.role(), found)
+            os.unlink(self.role_file)
+            brewed = client.Path("/opt/homebrew/Cellar/valetkey-approver/0.6.0/bin/valetkey-broker")
+            with mock.patch.object(client.Path, "resolve", return_value=brewed):
+                self.assertEqual(client.role(), "approver")
+                self.assertEqual(client.how_to_update("approver"), "brew update && brew upgrade valetkey-approver")
+            self.assertIn(f"./install.sh client --agent --prefix {os.path.realpath(self.bin)}", client.how_to_update("agent"))
+        with mock.patch.object(client.os, "access", side_effect=lambda path, mode: path == client.BELLHOP_UPDATE):
+            self.assertEqual(client.role(), "bellhop")
+        with mock.patch.object(client.os, "access", return_value=True):
+            self.assertEqual(client.role(), "broker")
+
+    def test_update_runs_the_updater_of_the_role_found_or_named(self):
+        client = self.load()
+        bellhop = client.BELLHOP_UPDATE
+        args = lambda **kw: mock.Mock(**{"role": None, "dry_run": False, **kw})  # noqa: E731
+        with mock.patch.object(client, "cmd_latest_version", return_value=0), \
+                mock.patch.object(client.os, "execv") as execv, \
+                mock.patch.object(client.os, "geteuid", return_value=0), \
+                mock.patch.object(client.os, "access", side_effect=lambda path, mode: path == bellhop):
+            client.cmd_update(args())
+            execv.assert_called_once_with(bellhop, [bellhop, "--bellhop", "install"])
+            execv.reset_mock()
+            client.cmd_update(args(dry_run=True))
+            execv.assert_called_once_with(bellhop, [bellhop, "--bellhop", "install", "--dry-run"])
+            execv.reset_mock()
+            with self.assertRaises(SystemExit) as refused:  # a role that is not installed here
+                client.cmd_update(mock.Mock(role="broker", dry_run=False))
+            self.assertIn("no broker is installed on this machine (its role is bellhop)", str(refused.exception))
+            with mock.patch.object(client.Path, "resolve", return_value=client.Path("/usr/local/bin/valetkey-broker-version")):
+                client.broker_tool(["rollback"])  # the updater's other words reach it too
+            execv.assert_called_once_with(bellhop, [bellhop, "--bellhop", "rollback"])
+        with open(self.role_file, "w") as f:
+            f.write("agent\n")
+        told = self.run_cmd("update", "--role", "agent")  # no updater of its own: says how, installs nothing
+        self.assertIn("is installed here (agent). To update it: in a ValetKey checkout, git pull && ./install.sh client --agent",
+                      told.stderr)
+
+
 class BrokerTests(ClientCase):
     def test_request_route_prints_owner_link(self):
         p = self.run_tool("broker", "request-route", "reports", "--org", "local", "--item", "reports-api-key",

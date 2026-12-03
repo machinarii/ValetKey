@@ -25,7 +25,34 @@ umask 077
 # bellhop/install-bellhop.sh, and that installer's own check (it ends by calling the bellhop) is the verdict.
 role=broker cmd=valetkey-broker etc=valetkey-broker
 if [ "${1:-}" = --bellhop ]; then role=bellhop cmd=valetkey-bellhop etc=bellhop; shift; fi
-usage="usage: $cmd setup <https://github.com/|git@github.com:><owner>/<repo>.git [branch] | update | rollback"
+usage="usage: $cmd setup <https://github.com/|git@github.com:><owner>/<repo>.git [branch] | update [-n|--dry-run] | rollback"
+help() {
+  cat <<EOF
+usage: sudo $cmd update [-n|--dry-run]
+       sudo $cmd setup REPOSITORY [BRANCH]
+       sudo $cmd rollback
+
+Updates the $role's ValetKey code from its repository, from this machine's own console.
+
+commands:
+  update          fetch the branch, show the commits that would be installed and ask y or n.
+                  After y: check this machine's settings with the new code, keep a copy of the
+                  installed code, run the new installer, and put the copy back if the $role
+                  does not come back.
+  setup           once: say where updates come from (the branch is main unless given).
+                  https://github.com/OWNER/REPO.git for a public repository, which needs no key.
+                  git@github.com:OWNER/REPO.git for a private one: makes a read-only deploy key
+                  and prints the public half to add on GitHub.
+  rollback        put back the code the last update replaced.
+
+options:
+  -n, --dry-run   with update: show what would be installed, then stop. Nothing is installed.
+  -h, --help      show this help
+
+There is no --yes: nothing from the repository runs before you answer y here.
+EOF
+}
+for arg in "$@"; do case $arg in -h|--help) help; exit 0 ;; esac; done
 
 # BROKER_UPDATE_ROOT (tests only): a directory used in place of /. sudo does not pass it on.
 root=${BROKER_UPDATE_ROOT:-}
@@ -152,6 +179,12 @@ cmd_setup() {
 }
 
 cmd_install() {
+  local only=''
+  case ${1:-} in
+    '') ;;
+    -n|--dry-run) only=yes ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
   local url='' branch=main key val tmp new cur short answer='' staged before count epoch_new epoch_cur why
   [ -f "$conf" ] || fail "not set up: sudo $cmd setup https://github.com/<owner>/<repo>.git"
   while IFS='=' read -r key val; do  # read, never sourced
@@ -164,7 +197,9 @@ cmd_install() {
   exec 9> "$state/lock"
   flock -n 9 || fail "another $cmd update is running"
 
-  if [ -f "$marker" ]; then
+  if [ -f "$marker" ] && [ -n "$only" ]; then
+    echo "note  an earlier update was cut off; the next real update puts the previous code back first"
+  elif [ -f "$marker" ]; then
     echo "An earlier update was cut off: putting the previous code back first."
     restore
     ok "previous code restored"
@@ -215,6 +250,10 @@ cmd_install() {
     echo "         Read \"Updating ValetKey\" in the new README and do them before typing y."
   fi
   echo
+  if [ -n "$only" ]; then
+    echo "Nothing installed (--dry-run). To install $short: sudo $cmd update"
+    return 0
+  fi
   while :; do
     IFS= read -r -p "Install $short? [y/n] " answer || answer=n
     case "$answer" in
@@ -282,7 +321,7 @@ except (OSError, ValueError, RoutesError) as err:
 
 case ${1:-} in
   setup) shift; cmd_setup "$@" ;;
-  install) cmd_install ;;
+  install|update) shift; cmd_install "$@" ;;
   rollback) restore; ok "previous code restored$check" ;;
   *) echo "$usage" >&2; exit 2 ;;
 esac

@@ -111,8 +111,7 @@ install -m 644 "$repo/bellhop/bellhop.example.toml" /etc/bellhop/bellhop.example
 cat > /usr/local/sbin/valetkey-bellhop <<EOF
 #!/bin/sh
 case "\${1:-}" in
-  update) shift; exec $lib/valetkey-broker-update --bellhop install "\$@" ;;
-  setup|rollback) exec $lib/valetkey-broker-update --bellhop "\$@" ;;
+  setup|update|rollback) exec $lib/valetkey-broker-update --bellhop "\$@" ;;
 esac
 exec /usr/bin/python3 -I $lib/server.py --config /etc/bellhop/bellhop.toml "\$@"
 EOF
@@ -227,5 +226,5 @@ Next, on this machine:
 Requests from agents:  valetkey-bellhop --requests
 Later updates of this code, from this console:
   sudo valetkey-bellhop setup https://github.com/<owner>/<repo>.git    (once; git@github.com:... for a private one)
-  sudo valetkey-bellhop update
+  sudo valetkey update          (or: sudo valetkey-bellhop update; --help lists the options)
 EOF

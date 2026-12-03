@@ -14,6 +14,7 @@ class ValetkeyApprover < Formula
 
   def install
     bin.install "client/broker" => "valetkey-broker"
+    bin.install_symlink bin/"valetkey-broker" => "valetkey"  # the same command; `valetkey update` says how to update
     bin.install "client/vault"  # fnox calls it by this name
     bin.install "client/vault-entry" => "valetkey-entry"
     bin.install "broker/tools/fnox-to-broker.py" => "valetkey-fnox-to-broker"

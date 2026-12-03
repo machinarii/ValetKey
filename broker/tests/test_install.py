@@ -52,6 +52,8 @@ class InstallClientTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
         broker = self.prefix / "valetkey-broker"
         self.assertEqual(os.readlink(broker), "valetkey-broker-version")
+        self.assertEqual(os.readlink(self.prefix / "valetkey"), "valetkey-broker")  # the same command, by the project's name
+        self.assertIn("usage: valetkey <command>", subprocess.check_output([self.prefix / "valetkey", "--help"], text=True))
         for old in ("relay", "relay-version", "valetkey-relay", "valetkey-relay-version"):
             self.assertFalse((self.prefix / old).exists() or (self.prefix / old).is_symlink(), old)
         for cmd in ("version", "--version"):
@@ -97,10 +99,18 @@ class InstallClientTests(unittest.TestCase):
                                env={"HOME": str(self.home), "PATH": os.environ["PATH"]}, timeout=10)
         self.assertIn("usage: valetkey-broker", named.stdout)
         self.assertFalse((self.prefix / "valetkey-entry").exists())  # owner tool only with --owner
+        named = subprocess.run([str(self.prefix / "valetkey"), "role"], capture_output=True, text=True, timeout=10)
+        self.assertEqual(named.stdout, "trusted-server\n")  # neither --agent nor --owner: it reads values
         for old in ("relay", "vault-entry", "fnox-to-relay"):  # the names before valetkey-*
             self.assertFalse((self.prefix / old).exists(), old)
         url = (self.home / ".config" / "valetkey" / "broker-url").read_text()
         self.assertEqual(url, "https://broker.example.ts.net\n")
+        (self.prefix / "valetkey").unlink()
+        (self.prefix / "valetkey").write_text("someone else's\n")  # a file of that name that is not ours stays
+        self.assertEqual(self.run_install("client", "--prefix", str(self.prefix)).returncode, 0)
+        self.assertEqual((self.prefix / "valetkey").read_text(), "someone else's\n")
+        self.assertEqual(self.run_install("uninstall-client", "--prefix", str(self.prefix)).returncode, 0)
+        self.assertEqual((self.prefix / "valetkey").read_text(), "someone else's\n")
 
     def test_client_keeps_the_address_saved_under_the_earlier_file_name(self):
         cfg = self.home / ".config" / "valetkey"
@@ -146,6 +156,7 @@ class InstallClientTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue((self.prefix / "valetkey-entry").exists())
         self.assertIn("no broker URL yet", r.stderr)
+        self.assertEqual(subprocess.check_output([self.prefix / "valetkey", "role"], text=True), "approver\n")
 
     def test_agent_install_and_offline_guidance(self):
         r = self.run_install("client", "--agent", "--prefix", str(self.prefix))
@@ -153,6 +164,10 @@ class InstallClientTests(unittest.TestCase):
         self.assertTrue((self.prefix / "valetkey-broker").exists())
         for tool in ("vault", "valetkey-entry", "valetkey-fnox-to-broker"):
             self.assertFalse((self.prefix / tool).exists())
+        self.assertEqual(subprocess.check_output([self.prefix / "valetkey", "role"], text=True), "agent\n")
+        self.assertEqual(self.run_install("uninstall-client", "--prefix", str(self.prefix)).returncode, 0)
+        self.assertFalse((self.prefix / "valetkey").is_symlink())
+        self.assertEqual(self.run_install("client", "--agent", "--prefix", str(self.prefix)).returncode, 0)
         r = subprocess.run([str(self.prefix / "valetkey-broker"), "guide"],
                            env={"PATH": os.environ["PATH"], "HOME": str(self.home)},
                            capture_output=True, text=True, timeout=10)

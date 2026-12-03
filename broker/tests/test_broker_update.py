@@ -138,6 +138,25 @@ class BrokerUpdateTests(unittest.TestCase):
         self.assertEqual(self.payload(), "old\n")
         self.assertEqual((self.libexec / "COMMIT").read_text().strip(), self.first)
 
+    def test_a_dry_run_shows_the_commits_and_installs_nothing(self):
+        self.commit("second", payload="new\n")
+        for words in (("update", "--dry-run"), ("install", "-n")):
+            r = sh("bash", str(TOOL), *words, env=self.env)  # no answer to give: it does not ask
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("Commits:   1", r.stdout)
+            self.assertIn("Nothing installed (--dry-run)", r.stdout)
+            self.assertNotIn("Install ", r.stdout + r.stderr)
+            self.assertEqual(self.payload(), "old\n")
+            self.assertFalse((self.root / "var/lib/valetkey-broker-update/backup").exists())
+        r = sh("bash", str(TOOL), "update", "--yes", env=self.env, stdin="y\n")
+        self.assertEqual((r.returncode, self.payload()), (2, "old\n"))  # an option it does not know stops it
+        for words in (("--help",), ("update", "-h"), ("--bellhop", "rollback", "--help")):
+            r = sh("bash", str(TOOL), *words, env=self.env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("-n, --dry-run", r.stdout)
+            self.assertIn("usage: sudo valetkey-b" + ("ellhop" if "--bellhop" in words else "roker") + " update", r.stdout)
+        self.assertEqual(self.payload(), "old\n")  # rollback --help put nothing back
+
     def test_nothing_from_the_repository_runs_or_lands_without_yes(self):
         self.commit("second", payload="new\n")
         for answer in ("", "n\n", "yes\n", "no\n", "\n", "Y\n", "yes\nn\n"):

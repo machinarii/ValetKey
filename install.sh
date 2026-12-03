@@ -132,9 +132,16 @@ sys.exit(0 if good else 1)
   if [ "$agent" = no ]; then
     install -m 755 "$repo/broker/tools/fnox-to-broker.py" "$prefix/valetkey-fnox-to-broker"
   fi
+  # The same command under the project's name, unless something else of that name is there.
+  if [ -L "$prefix/valetkey" ] || [ ! -e "$prefix/valetkey" ]; then ln -sfn valetkey-broker "$prefix/valetkey"; fi
   remove_old_names "$prefix"
   install -d -m 755 "$prefix/../share/valetkey"
   install -m 644 "$repo/agents/credential-rules.md" "$prefix/../share/valetkey/credential-rules.md"
+  # What `valetkey role` and `valetkey update` go by on this machine.
+  local role=trusted-server
+  [ "$owner" = no ] || role=approver
+  [ "$agent" = no ] || role=agent
+  printf '%s\n' "$role" > "$prefix/../share/valetkey/role"
   ok "ValetKey $version client tools in $prefix: $tools"
   [ "$deps" = no ] || client_deps "$prefix" "$agent"
 
@@ -204,6 +211,8 @@ cmd_uninstall_client() {
   local prefix="$HOME/.local/bin"
   [ "${1:-}" = --prefix ] && prefix=${2:?--prefix needs a directory}
   remove_old_names "$prefix"
+  if [ -L "$prefix/valetkey" ] && [ "$(readlink "$prefix/valetkey")" = valetkey-broker ]; then rm -f "${prefix:?}/valetkey"; fi
+  rm -f "${prefix:?}/../share/valetkey/role"
   for t in valetkey-broker valetkey-entry valetkey-fnox-to-broker vault; do
     # Only our Python scripts: never a real HashiCorp vault binary of the same name.
     if [ -f "$prefix/$t" ] && head -n 3 "$prefix/$t" | grep -q 'python3'; then rm -f "${prefix:?}/${t:?}"; ok "removed $prefix/$t"; fi
