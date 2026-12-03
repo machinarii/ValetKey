@@ -268,6 +268,9 @@ class BrokerEntryTest(unittest.TestCase):
             broker_entry.auth_label("Authorization", "sigv4:us-east-1/aws-mcp@arn:aws:iam::123456789012:role/agent-mcp"),
             "AWS signature made by the broker as the role arn:aws:iam::123456789012:role/agent-mcp (aws-mcp in "
             "us-east-1); the stored key only fetches that role and is never sent to the service")
+        self.assertEqual(broker_entry.auth_label("Authorization", "sigv4-key:auto/s3"),
+                         "signature made by the broker with the stored key (s3 in auto), the way S3-compatible "
+                         "storage takes it; the stored secret itself is never sent")
         spec = dict(spec, auth="basic", name="motion")
         del spec["join"], spec["auth_header"], spec["nodes"]
         ctx["approval_rpc"].return_value = (200, {"node": "kls5", "spec": spec, "state": "pending"})

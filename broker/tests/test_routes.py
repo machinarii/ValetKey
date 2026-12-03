@@ -222,8 +222,22 @@ class LoadRoutesTests(unittest.TestCase):
                     "sigv4"):
             with self.assertRaises(routes.RoutesError):
                 self.load_text(api + f'auth = "{bad}"\n')
+        # Storage outside AWS has no roles and signs with its own key; that form never signs for AWS.
+        own = 'auth = "sigv4-key:auto/s3"\n'
+        with self.assertRaisesRegex(routes.RoutesError, "takes a role"):
+            self.load_text(api + own)
+        files = api.replace("https://aws-mcp.us-east-1.api.aws", "https://account.r2.example.com")
+        loaded = self.load_text(files + own).api["aws"]
+        self.assertEqual((loaded.auth, loaded.direct), ("sigv4-key:auto/s3", True))
+        with self.assertRaises(routes.RoutesError):
+            self.load_text(files + own + 'header = "X-Key"\n')
         spec = dict(name="aws", org="local", item="aws-mcp-key", upstream="https://aws-mcp.us-east-1.api.aws",
                     methods=["POST"], paths=["/mcp"], auth=aws)
+        outside = dict(spec, upstream="https://account.r2.example.com", auth="sigv4-key:auto/s3")
+        self.assertEqual(routes.proposed_api(outside, "devbox").auth, "sigv4-key:auto/s3")
+        self.assertEqual((routes.new_kind(outside), routes.new_kind(spec)), (True, False))
+        with self.assertRaisesRegex(routes.RoutesError, "takes a role"):
+            routes.proposed_api(dict(spec, auth="sigv4-key:us-east-1/s3"), "devbox")
         route = routes.proposed_api(spec, "devbox")
         self.assertEqual((route.auth, route.oauth), (aws, False))
         self.assertEqual(routes.join_binding(route)["auth"], aws)  # a join is tied to the service and the role

@@ -148,6 +148,15 @@ class AccessCheckTests(unittest.TestCase):
         self.assertEqual(r["check"], "refused")
         self.assertIn("401", r["detail"])
 
+    def test_a_key_that_signs_requests_itself_is_checked_by_its_form_only(self):
+        files = route()
+        files.auth = "sigv4-key:auto/s3"
+        [r] = self.run_check(files, value="0a1b2c3d4e5f:lower/Case+secret=")["routes"]
+        self.assertEqual((r["check"], "right form" in r["detail"]), ("not-tested", True))
+        [r] = self.run_check(files, value="one-fixed-token")["routes"]
+        self.assertEqual(r["check"], "refused")
+        self.assertEqual(FakeMcp.calls, [])  # nothing was sent to the service
+
     def test_an_aws_route_is_asked_with_signed_requests(self):
         aws = route()
         aws.auth = fake_sts.AUTH

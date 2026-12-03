@@ -277,6 +277,8 @@ def proposed_api(spec, node):
         raise RoutesError("auth must be bearer, basic, oauth, sigv4:<region>/<service>@<role ARN>, client-credentials:<token URL>, google:<scopes> or github-app:<app>/<installation>")
     if aws and aws[1] in sigv4.NOT_PROPOSED:
         raise RoutesError("that AWS service hands out credentials or stored secrets; only the owner can add such a route")
+    if sigv4.key_problem(kind, spec["upstream"]):
+        raise RoutesError(sigv4.key_problem(kind, spec["upstream"]))
     # A key in a header of its own, or in a query parameter, is sent as it is stored.
     header, query = spec.get("auth_header", "Authorization"), spec.get("query", "")
     also = placement(header, query, "", spec.get("also"))
@@ -333,7 +335,9 @@ def spec_binding(spec):
 
 def new_kind(spec):
     """True for a proposed route that versions before 0.7 cannot load (see GRANT_SUFFIXES)."""
-    return any(k in spec for k in ("auth_header", "query", "also")) or bool(minted.scope(spec.get("auth")))
+    auth = spec.get("auth")
+    return (any(k in spec for k in ("auth_header", "query", "also")) or bool(minted.scope(auth))
+            or bool(sigv4.scope(auth) and not sigv4.role(auth)))
 
 
 # Fixed upstream origins and protocols for API-billed model traffic.
@@ -430,6 +434,8 @@ def load_routes(path, now=None):
                             or any(c in auth.replace("{}", "") for c in "{}\r\n")):
             _fail("api", name, "auth must be a string containing {}, sigv4:<region>/<service>@<role ARN>, "
                   "client-credentials:<token URL>, google:<scopes> or github-app:<app>/<installation>")
+        if sigv4.key_problem(auth, upstream):
+            _fail("api", name, sigv4.key_problem(auth, upstream))
         if (query or prefix) and auth != "{}":
             _fail("api", name, "auth has no meaning with query or prefix: the key is sent as it is stored")
         if (fetched or e.get("oauth")) and (also or query or prefix or header != "Authorization"):

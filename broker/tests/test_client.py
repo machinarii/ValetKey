@@ -366,6 +366,9 @@ class BrokerTests(ClientCase):
         self.assertEqual(self.run_tool(*args, aws).returncode, 0)
         self.assertEqual(self.srv.log[-1][2]["auth"], aws)
         sent = len(self.srv.log)
+        self.assertEqual(self.run_tool(*args, "sigv4-key:auto/s3").returncode, 0)  # storage outside AWS: no role
+        self.assertEqual(self.srv.log[-1][2]["auth"], "sigv4-key:auto/s3")
+        sent = len(self.srv.log)
         for bad in ("sigv4", "sigv4:us-east-1", "sigv4:us-east-1/aws-mcp", "token"):  # an AWS route names a role
             self.assertEqual(self.run_tool(*args, bad).returncode, 2)
         self.assertEqual(len(self.srv.log), sent)

@@ -1,3 +1,4 @@
+import hashlib
 import http.client
 import io
 import json
@@ -1140,6 +1141,53 @@ nodes = ["devbox"]
         self.assertEqual((status, len(seen), len(sts)), (502, 2, 3))
         self.assertIn(b"<access key ID>:<secret access key>", body)
         self.assertTrue(self.audit_has("POST /stripe-shop/v1/mcp 502 bad key form"))
+
+    def test_storage_outside_aws_is_signed_with_the_stored_key_which_the_agent_never_holds(self):
+        key, seen = ("0a1b2c3d4e5f", "lower/Case+secret="), []
+
+        class Upstream(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                sent = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                seen.append((self.path, {k.lower(): v for k, v in self.headers.items()}, sent))
+                body = b"echo " + key[1].encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        up = serve(Upstream)
+        self.addCleanup(up.server_close)
+        self.addCleanup(up.shutdown)
+        vault = lambda value: self.state(items=base_items() + [  # noqa: E731
+            item("6", "stripe-api-key-shop-live", "org-local", ["c-local"], pw=value)])
+        vault("%s:%s" % key)
+        self.start(org="local", machine="devbox", upstream_port=up.server_address[1])
+        ctx = self.srv.ctx
+        ctx["routes"].api["stripe-shop"].auth = "sigv4-key:auto/s3"
+        ctx["now"] = lambda: 1440938160
+        mine = {"Authorization": "AWS4-HMAC-SHA256 Credential=placeholder/20150830/auto/s3/aws4_request, "
+                "SignedHeaders=host, Signature=00", "X-Amz-Content-Sha256": "UNSIGNED-PAYLOAD",
+                "X-Amz-Security-Token": "from-the-agent", "Content-Type": "text/plain"}
+        status, _, body = self.get("/stripe-shop/v1/bucket/a%20file.txt", method="POST", data=b"hello", headers=mine)
+        path, headers, sent = seen[0]
+        target, want = sigv4.sign("POST", "127.0.0.1", "/v1/bucket/a%20file.txt", "", {"Content-Type": "text/plain"},
+                                  b"hello", *key, "auto", "s3", 1440938160)
+        self.assertEqual((status, path, sent), (200, target, b"hello"))
+        self.assertEqual(headers["authorization"], want["Authorization"])  # the broker's signature, not the caller's
+        self.assertEqual(headers["x-amz-content-sha256"], hashlib.sha256(b"hello").hexdigest())
+        self.assertNotIn("x-amz-security-token", headers)
+        self.assertEqual(body, b"echo " + b"*" * len(key[1]))  # an echo of the secret is masked
+        self.assertNotIn(key[1], self.audit.getvalue())
+        vault("one-fixed-token")  # nothing is sent unsigned
+        ctx["cache"].invalidate()
+        status, _, body = self.get("/stripe-shop/v1/bucket/a.txt", method="POST", data=b"x", headers=mine)
+        self.assertEqual((status, len(seen)), (502, 1))
+        self.assertIn(b"<access key ID>:<secret access key>", body)
 
     def test_model_inference_forwards_only_approved_operations_and_headers(self):
         seen = []

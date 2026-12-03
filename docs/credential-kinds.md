@@ -196,6 +196,32 @@ installation was given.
 - Tested against synthetic token services and with signatures checked by OpenSSL, not against
   the real services.
 
+## S3-compatible storage outside AWS
+
+Cloudflare R2, Backblaze B2, Wasabi, MinIO and others take AWS's request signature (SigV4) with
+a fixed access key, and have no roles. The broker signs each request with the stored key:
+
+```sh
+valetkey-broker request files-s3-key --org local --purpose "object storage, one bucket"
+valetkey-broker request-route files --org local --item files-s3-key --auth sigv4-key:auto/s3 \
+  --upstream https://ACCOUNT.r2.example.com --method GET --method PUT --path /my-bucket
+```
+
+The owner enters `<access key ID>:<secret access key>` as one value. The part after
+`sigv4-key:` is the region and the signing name the service's guide gives; for S3-compatible
+storage the name is `s3`, and the region is often `auto` or `us-east-1`. Point the tool at
+`https://<broker>/local/files` as its endpoint, with path-style addresses and any placeholder
+key: the broker drops the caller's signature and makes its own.
+
+- Make the key at the service as narrow as it allows: one bucket, read only where that is
+  enough. The route's methods and paths narrow it further.
+- AWS addresses are refused for this form. AWS takes a role: see [AWS services](aws-sigv4.md).
+- The entry page checks only the key's form. The first request tests the key.
+- A body is signed whole and held in memory, within the broker's body limit. Large uploads in
+  parts work part by part; uploads that sign each chunk (`aws-chunked`) are not covered.
+  In recent AWS SDKs and the AWS CLI, set `request_checksum_calculation = when_required`.
+- Tested against synthetic services, not against the real ones.
+
 ## A sign-in with your own account (OAuth)
 
 For a service with no key at all, where a person signs in: most remote MCP servers. The request
@@ -208,6 +234,6 @@ ID on the entry page. See [Services you sign in to](oauth-sign-in.md).
 
 fnox swaps a fixed key into one header on port 443, and the read service never sees the value.
 For everything else on this page except a header of its own (two keys, a key in the address,
-another port, a certificate file, a token the broker fetches), the read service reads the value
+another port, a certificate file, a token the broker fetches, a request the broker signs), the read service reads the value
 from the vault, adds it or exchanges it, and connects straight to the service. The entry page's check of a new key does not test routes with
 two keys or on your own network.

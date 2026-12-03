@@ -81,6 +81,28 @@ class SigV4Tests(unittest.TestCase):
         for bad in (key[0], key[1], ":" + key[1], key[0] + ":", "a:b", "%s:%s:x y" % key, "%s:%s" % KEY, None):
             self.assertIsNone(sigv4.split_key(bad), bad)
 
+    def test_a_route_outside_aws_signs_with_its_stored_key_and_never_for_aws(self):
+        auth = "sigv4-key:auto/s3"
+        self.assertEqual((sigv4.scope(auth), sigv4.role(auth), sigv4.role(None)), (("auto", "s3"), None, None))
+        for bad in ("sigv4-key:", "sigv4-key:auto", "sigv4-key:AUTO/s3", "sigv4-key:auto/s3@" + fake_sts.ROLE,
+                    "sigv4-key:auto/s3\n"):
+            self.assertIsNone(sigv4.scope(bad), bad)
+        for aws in ("https://s3.us-east-1.amazonaws.com", "https://bucket.s3.cn-north-1.amazonaws.com.cn",
+                    "https://amazonaws.com", "https://aws-mcp.us-east-1.api.aws", "https://x.lambda-url.us-east-1.on.aws"):
+            self.assertIn("takes a role", sigv4.key_problem(auth, aws), aws)
+        for other in ("https://account.r2.example.com", "https://notamazonaws.com", "https://files.lan:9000",
+                      "https://amazonaws.com.example.net"):
+            self.assertIsNone(sigv4.key_problem(auth, other), other)
+        self.assertIsNone(sigv4.key_problem(fake_sts.AUTH, "https://s3.us-east-1.amazonaws.com"))  # a role may
+        sts = fake_sts.Sts()
+        roles = sigv4.Roles(sts)
+        self.assertEqual(roles.creds("files", auth, " 0a1b2c3d4e5f:lower/Case+secret=\n"),
+                         ("0a1b2c3d4e5f", "lower/Case+secret=", "", float("inf")))
+        for bad in ("one-fixed-token", "id:short", ":secret-secret", "", None):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                roles.creds("files", auth, bad)
+        self.assertEqual(sts.asked, [])  # no token service is asked: there is no role
+
     def test_the_stored_key_only_fetches_the_role(self):
         sts = fake_sts.Sts()
         self.assertEqual(sigv4.assume_role(fake_sts.AUTH, fake_sts.STORED, sts, "aws mcp!", NOW),

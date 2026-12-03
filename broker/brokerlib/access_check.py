@@ -53,6 +53,12 @@ def probe(route, value, connect):
         # the read service's daily look at the tools covers these routes
         return {"check": "not-tested", "detail": "This route sends more than one key, or its service is on your "
                 "own network, so the key was not tested here."}
+    if sigv4.scope(route.auth) and not sigv4.role(route.auth):
+        # shortcut: the stored key signs each request and no harmless request fits every service;
+        # only the key's form is checked here, and the first call tests the rest
+        return ({"check": "not-tested", "detail": "The key has the right form. The broker signs each request "
+                 "with it, so the first request tests it."} if sigv4.split_key(value, own=True) else
+                {"check": "refused", "detail": "Not a key in the form <access key ID>:<secret access key>."})
     if sigv4.scope(route.auth):  # the key's one job is to get the route's role: ask for it
         try:
             aws = sigv4.assume_role(route.auth, value, connect, route.name)[:3]

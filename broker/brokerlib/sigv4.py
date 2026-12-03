@@ -9,6 +9,11 @@ rotate together. It is used for one thing only: asking AWS for the route's role.
 requests are signed with that role's temporary credentials, never with the stored key. A request
 signed with a user's key can ask AWS for credentials of its own, and no policy can stop that; a
 request signed with a role's cannot.
+
+Storage that speaks S3's protocol outside AWS (Cloudflare R2, Backblaze B2, MinIO and others)
+has no roles. For those the auth is "sigv4-key:<region>/<service>" and each request is signed
+with the stored key itself. A signature holds for one host only, and `key_problem` refuses that
+form for any AWS address, so no route signs for AWS with a user's key.
 """
 import datetime
 import hashlib
@@ -21,6 +26,9 @@ import urllib.parse
 AUTH_RE = re.compile(r"sigv4:([a-z0-9-]{1,32})/([a-z0-9-]{1,64})"
                      r"@(arn:aws[a-z-]{0,16}:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,128})")
 KEY_RE = re.compile(r"([A-Z0-9]{16,128}):([A-Za-z0-9/+=]{16,256})")
+OWN_KEY_AUTH_RE = re.compile(r"sigv4-key:([a-z0-9-]{1,32})/([a-z0-9-]{1,64})")
+OWN_KEY_RE = re.compile(r"([A-Za-z0-9_.-]{3,128}):([A-Za-z0-9/+=_.-]{8,256})")  # other services' keys are looser
+AWS_HOST_RE = re.compile(r"(?:^|\.)(?:amazonaws\.com(?:\.cn)?|aws)$")
 # Services that hand out credentials or stored secrets in their replies. An agent cannot propose
 # a route to one; the owner can still write it in routes.toml.
 NOT_PROPOSED = {"sts", "iam", "secretsmanager"}
@@ -43,13 +51,22 @@ class Refused(Exception):
 
 def scope(auth):
     """(region, service) for a SigV4 route's auth, else None."""
-    m = AUTH_RE.fullmatch(auth) if isinstance(auth, str) else None
+    m = (AUTH_RE.fullmatch(auth) or OWN_KEY_AUTH_RE.fullmatch(auth)) if isinstance(auth, str) else None
     return m.groups()[:2] if m else None
 
 
 def role(auth):
-    """The role a SigV4 route's requests are signed as."""
-    return AUTH_RE.fullmatch(auth).group(3)
+    """The role a SigV4 route's requests are signed as; None for one signed with the stored key."""
+    m = AUTH_RE.fullmatch(auth) if isinstance(auth, str) else None
+    return m.group(3) if m else None
+
+
+def key_problem(auth, upstream):
+    """Why this route may not sign with its stored key itself, or None."""
+    host = (urllib.parse.urlsplit(upstream).hostname or "") if isinstance(upstream, str) else ""
+    if isinstance(auth, str) and OWN_KEY_AUTH_RE.fullmatch(auth) and AWS_HOST_RE.search(host):
+        return "an AWS address takes a role: use sigv4:<region>/<service>@<role ARN>"
+    return None
 
 
 def assume_role(auth, value, connect, name="route", now=None):
@@ -99,6 +116,11 @@ class Roles:
         self.connect, self.now, self.known, self.lock = connect, now, {}, threading.Lock()
 
     def creds(self, name, auth, value):
+        if not role(auth):  # no role to ask for: the stored key signs, with no session token and no end
+            key = split_key(value, own=True)
+            if not key:
+                raise ValueError("not a signing key")
+            return (*key, "", float("inf"))
         with self.lock:  # one request asks; the others wait and find the answer
             key, got = self.known.get(name, (None, None))
             if key != (auth, value) or got[3] - self.now() < 300:
@@ -107,9 +129,10 @@ class Roles:
             return got
 
 
-def split_key(value):
-    """(access key ID, secret access key) from a stored item, or None if it is not that."""
-    m = KEY_RE.fullmatch(value.strip()) if isinstance(value, str) else None
+def split_key(value, own=False):
+    """(access key ID, secret access key) from a stored item, or None if it is not that.
+    `own` is for a service outside AWS, whose keys follow no one form."""
+    m = (OWN_KEY_RE if own else KEY_RE).fullmatch(value.strip()) if isinstance(value, str) else None
     return m.groups() if m else None
 
 

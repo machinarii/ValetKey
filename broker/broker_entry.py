@@ -1160,6 +1160,9 @@ def auth_label(header, auth, query="", prefix=""):
         return (f"the query parameter {query} of the address" if query else
                 f"part of the address: {prefix.replace('{}', '<key>')}")
     aws = sigv4.scope(auth)
+    if aws and not sigv4.role(auth):
+        return (f"signature made by the broker with the stored key ({aws[1]} in {aws[0]}), the way S3-compatible "
+                "storage takes it; the stored secret itself is never sent")
     if aws:
         return (f"AWS signature made by the broker as the role {sigv4.role(auth)} ({aws[1]} in {aws[0]}); "
                 "the stored key only fetches that role and is never sent to the service")

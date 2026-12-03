@@ -5,6 +5,9 @@ key, so an ordinary route, where the broker puts a stored value into a header, c
 A SigV4 route makes the broker do the signing: the agent sends a plain request with no key, the
 broker signs it and sends it to AWS. The agent never holds any part of a key.
 
+For storage that speaks S3's protocol outside AWS (Cloudflare R2, Backblaze B2, MinIO), see
+[S3-compatible storage outside AWS](credential-kinds.md#s3-compatible-storage-outside-aws).
+
 The broker signs as an **IAM role**, never with the stored key itself. The stored key belongs to
 an IAM user who may do one thing: assume that role. Why: the holder of a user's key can ask AWS
 for temporary credentials of its own, and
@@ -119,7 +122,7 @@ Nothing is sent to the service when the role cannot be had:
 
 | Reply to the agent | Cause |
 |---|---|
-| `502`, "not an AWS key in the form…" | The stored value is not `<access key ID>:<secret access key>`. |
+| `502`, "not a signing key in the form…" | The stored value is not `<access key ID>:<secret access key>`. |
 | `502`, "it refused the stored key" | AWS does not accept the key (deleted, deactivated, mistyped). The entry page then suggests replacing it. |
 | `502`, "must let the stored key's user assume that role" | AWS knows the key, but the user's policy or the role's trust policy does not allow it. AWS's own code is shown, usually `AccessDenied`. |
 

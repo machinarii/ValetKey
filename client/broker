@@ -309,9 +309,10 @@ def cmd_request(a):
 def auth_kind(s):
     if s in ("bearer", "basic", "oauth") or re.fullmatch(
             r"sigv4:[a-z0-9-]+/[a-z0-9-]+@arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+"
+            r"|sigv4-key:[a-z0-9-]+/[a-z0-9-]+"
             r"|client-credentials:https://\S+|google:[A-Za-z0-9._:/,-]+|github-app:[A-Za-z0-9]+/[0-9]+", s):
         return s
-    raise argparse.ArgumentTypeError("use bearer, basic, oauth, sigv4:REGION/SERVICE@ROLE_ARN, "
+    raise argparse.ArgumentTypeError("use bearer, basic, oauth, sigv4:REGION/SERVICE@ROLE_ARN, sigv4-key:REGION/SERVICE, "
                                      "client-credentials:TOKEN_URL, google:SCOPE or github-app:APP/INSTALLATION")
 
 
@@ -557,6 +558,8 @@ def add_client_commands(sub):
                        "oauth: the item is the owner's sign-in (see valetkey-broker request --oauth); "
                        "sigv4:REGION/SERVICE@ROLE_ARN: an AWS service; the broker signs each request as that IAM "
                        "role, and the item holds <access key ID>:<secret access key> of a user who may assume it. "
+                       "sigv4-key:REGION/SERVICE: S3-compatible storage outside AWS (for example sigv4-key:auto/s3); "
+                       "the broker signs each request with the stored <access key ID>:<secret access key>. "
                        "The broker fetches a short-lived token itself for: client-credentials:TOKEN_URL (the item "
                        "holds <client ID>:<client secret>; add ?scope=… or ?audience=… to the URL if the service "
                        "wants one), google:SCOPE[,SCOPE] (the item's notes hold a service account key file) and "

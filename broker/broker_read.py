@@ -480,7 +480,7 @@ class Handler(BrokerHandler):
             except BwError:
                 return self.deny(who, route, 503, "bw-error", "bw-error")
             except ValueError:
-                return self.deny(who, route, 502, "the stored item is missing or is not an AWS key in the form "
+                return self.deny(who, route, 502, "the stored item is missing or is not a signing key in the form "
                                  "<access key ID>:<secret access key>; ask the owner to replace it", "bad key form")
             except sigv4.Refused as e:
                 if e.bad_key:
