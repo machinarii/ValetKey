@@ -302,6 +302,24 @@ class Approvals:
         return [dict(id=r["id"], tool=r["tool"], source=r["source"], version=r["version"]) for r in
                 self.db.execute("SELECT * FROM bellhop_update WHERE node=? ORDER BY rowid", (who,)).fetchall()]
 
+    def updates_waiting(self, who):
+        """What an agent machine may know about the updates that wait for the owner, so it can hand
+        over the link: the machine, what would be updated, the two versions and the request's id.
+        Commit titles stay out: they are the pusher's text, and an agent would read them."""
+        routes, _ = self.policy()
+        if who not in routes.agent_nodes:
+            raise Refused(403, "only configured agent machines can list the updates that wait")
+        found = []
+        for r in self.db.execute("SELECT * FROM proposal WHERE state='pending' AND expires>? ORDER BY rowid DESC",
+                                 (int(self.clock()),)).fetchall():
+            s = json.loads(r["spec"])
+            if "code" in s:
+                found.append({"id": r["id"], "machine": "broker" if s["code"] == "broker" else r["node"],
+                              "what": "valetkey", "from": s["from"][:7], "to": s["to"][:7]})
+            elif s.get("bellhop") == "update":
+                found.append({"id": r["id"], "machine": r["node"], "what": s["tool"], "from": s["from"], "to": s["to"]})
+        return found[:20]
+
     def pending(self, who):
         """Bellhop proposals an approver device can open: nobody hands the owner a link for an update."""
         _, conf = self.policy()

@@ -403,6 +403,15 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual([(p["id"], p["node"], p["spec"]["code"], p["spec"]["to"]) for p in self.store.pending("laptop")],
                          [(broker, "-", "broker", b), (own, "vault", "vault", b), (rid, "bellhop", "bellhop", c)])
         self.assertEqual(self.store.review("laptop", rid)["spec"], dict(kept, to=c, count=3))
+        # An agent machine may learn that these wait, to hand the owner the link: names and versions, no titles.
+        agent = Mock()
+        agent.identity.return_value = ("devbox", True)
+        self.assertEqual(approval_worker.dispatch(self.store, agent, dict(op="updates", peer="127.0.0.1"), False), [
+            {"id": broker, "machine": "broker", "what": "valetkey", "from": a[:7], "to": b[:7]},
+            {"id": own, "machine": "vault", "what": "valetkey", "from": "", "to": b[:7]},
+            {"id": rid, "machine": "bellhop", "what": "valetkey", "from": a[:7], "to": c[:7]}])
+        with self.assertRaises(Refused):
+            approval_worker.dispatch(self.store, bellhop, dict(op="updates", peer="127.0.0.1"), False)
         self.now += 60
         self.routes.write_text('[security]\nagent_nodes=["devbox"]\nvault_nodes=["vault"]\n')
         with self.assertRaises(Refused) as refused:  # no longer a bellhop: its request is void

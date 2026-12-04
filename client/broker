@@ -59,7 +59,7 @@ RETRY_DELAY = 0.3
 TRANSIENT = (urllib.error.URLError, ConnectionError, socket.timeout, TimeoutError)
 
 
-def call(method, path, body=None, retry=False):
+def call(method, path, body=None, retry=False, timeout=15):
     """(status, text). Network failures exit 1 with a one-line reason; bodies are only returned, never printed here.
 
     retry (idempotent GETs only): one more attempt after 0.3 s on a connection error or timeout,
@@ -73,7 +73,7 @@ def call(method, path, body=None, retry=False):
         if data is not None:
             req.add_header("Content-Type", "application/json")
         try:
-            with OPENER.open(req, timeout=15) as r:
+            with OPENER.open(req, timeout=timeout) as r:
                 return r.status, r.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
             return e.code, e.read().decode("utf-8", "replace")
@@ -255,6 +255,28 @@ def cmd_set_url(a):
     return 0
 
 
+def waiting_updates():
+    """One line per update that waits for the owner's approval, ending in its link. Empty on any
+    failure: this is a notice, never the reason a command fails."""
+    plain = re.compile(r"[A-Za-z0-9._-]{0,64}")  # names and version numbers only: an agent reads these lines
+    try:
+        status, text = call("GET", "/entry/v1/updates", timeout=3)
+        found = json.loads(text)["updates"] if status == 200 else []
+        return [f"{u['machine']}: {u['what']} {u['from'] or '(not known)'} -> {u['to']}  "
+                f"{BASE.rstrip('/')}/entry/approve/{u['id']}" for u in found
+                if isinstance(u, dict)
+                and all(isinstance(u.get(k), str) and plain.fullmatch(u[k]) for k in ("machine", "what", "from", "to"))
+                and re.fullmatch("[0-9a-f]{40}", str(u.get("id")))]
+    except (SystemExit, ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
+def cmd_updates(a):
+    lines = waiting_updates()
+    print("\n".join(lines) if lines else "No update waits for the owner's approval.")
+    return 0
+
+
 def cmd_check(a):
     status, text = call("GET", f"/{a.org}/check?names=" + ",".join(urllib.parse.quote(n, safe="") for n in a.names),
                           retry=True)
@@ -271,6 +293,8 @@ def cmd_check(a):
         st = res.get(n, "missing")
         print(f"{st}  {n}")
         bad = bad or st != "ok"
+    for line in waiting_updates():  # the owner hears of an update from whoever is at work: give them the link
+        print(f"valetkey-broker: an update waits for the owner's approval: {line}", file=sys.stderr)
     return 1 if bad else 0
 
 
@@ -432,6 +456,7 @@ SUMMARY = {
     "request": "ask the owner to enter a key, or to sign in",
     "status": "where a request stands, and the routes for its key",
     "backups": "list the dates of a key's backups",
+    "updates": "updates that wait for the owner's approval, with their links",
     "request-route": "ask the owner to approve a new API or MCP route",
     "join-route": "ask the owner to add this machine to a route",
     "model": "start Claude Code or Codex on a paid model route",
@@ -441,6 +466,7 @@ SUMMARY = {
 GROUPS = [("this machine", ["update", "role", "version", "latest-version"]),
           ("keys, by name (a value never passes through this command)", ["check", "request", "status", "backups"]),
           ("routes", ["request-route", "join-route", "model"]),
+          ("updates of ValetKey, Vaultwarden and bellhop tools", ["updates"]),
           ("setup and rules", ["set-url", "guide"])]
 UPDATER_WORDS = [("setup REPOSITORY", "say where updates come from (once)"),
                  ("rollback", "put back the code the last update replaced"),
@@ -521,6 +547,7 @@ def add_client_commands(sub):
     c.add_argument("org", help="local or infra: the side of the vault the consuming service is on")
     c.add_argument("names", nargs="+", metavar="name", help="an item name, for example github-token")
     c.set_defaults(fn=cmd_check)
+    command(sub, "updates").set_defaults(fn=cmd_updates)
     b = command(sub, "backups")
     b.add_argument("org", help="local or infra")
     b.add_argument("name", help="the item's name")

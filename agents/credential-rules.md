@@ -191,6 +191,15 @@ concern, stop and ask the owner before installing. A tool that needs a key or lo
 recipe in ValetKey's `docs/recipe-new-tool-with-credential.md`: a broker route or the bellhop, never a
 local login.
 
+## Updates that wait for the owner
+
+`valetkey-broker updates` lists the updates that wait for the owner's approval (ValetKey on the
+broker, a bellhop or the vault, Vaultwarden, a bellhop tool), each with its approval link.
+`valetkey-broker check` prints the same notice when one waits. Tell the owner once in a session
+and give them the link as it is. Only the owner approves, on an approver device with their
+authenticator. Never open the link, install or update anything on those machines, or run their
+update commands yourself.
+
 ## Changing agent settings
 
 Never change Claude Code or Codex settings on your own: `settings.json`, `CLAUDE.md`,

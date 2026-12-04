@@ -51,6 +51,8 @@ def dispatch(store, identity, msg, admin):
         raise Refused(403, "unknown device")
     if op == "propose":
         return store.propose(who, msg["spec"])
+    if op == "updates":
+        return store.updates_waiting(who)
     if op == "bellhop-grants":
         return {"grants": store.bellhop_grants(who), "updates": store.bellhop_updates(who)}
     if tagged or who not in store.policy()[1].owner_nodes:

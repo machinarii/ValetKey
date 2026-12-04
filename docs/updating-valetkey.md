@@ -193,6 +193,12 @@ setup scripts and the version commands. It reads them from a public repository o
 only proposes commits that change those files. The files it replaces stay in
 `/opt/vaultwarden/code-before`.
 
+An agent can tell you that an update waits. On an agent machine, `valetkey-broker updates` lists
+the waiting updates (ValetKey's, Vaultwarden's and bellhop tools') with the machine, the two
+versions and the approval link, and `valetkey-broker check` prints the same notice. The agent gets
+names, versions and the link only, not the commit titles, and the link opens only on an approver
+device. The agents' rules tell it to hand you the link and do nothing else with it.
+
 Not proposed, and left for the console: a branch that was rewritten, and a broker update that
 needs manual steps first. The hourly pass says so (`systemctl status valetkey-broker-update-web`).
 

@@ -500,6 +500,14 @@ class Handler(BrokerHandler):
                     self.send_json(201, {"id": rid})
                     self.audit(who, "proposal", 201)
             return
+        if path == "/v1/updates":  # an agent machine asks which updates wait, to hand the owner their links
+            if self.command != "GET":
+                return self.deny(who, "updates", 405, "GET required")
+            found = self.approval_call(who, op="updates")
+            if found is not None:
+                self.send_json(200, {"updates": found})
+                self.audit(who, "updates", 200)
+            return
         if path == "/v1/bellhop-grants":  # a bellhop fetches the commands the owner approved for it
             if self.command != "GET":
                 return self.deny(who, "bellhop", 405, "GET required")

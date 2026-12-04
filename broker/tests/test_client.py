@@ -46,6 +46,8 @@ class Fake(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        if p == "/entry/v1/updates":
+            return self.reply(*getattr(self.server, "updates", (404, "not found")))
         if p == "/infra/backups/x":
             return self.reply(200, {"name": "x", "backups": ["20261106", "20261030"]}, "application/json")
         if p == "/infra/backups/empty":
@@ -441,6 +443,28 @@ class BrokerTests(ClientCase):
         self.assertEqual(out, "ok  a\nmissing  b\nnot-allowed  c\n")
         self.assertEqual(p.returncode, 1)
         self.assertEqual(self.srv.log[0][1], "/infra/check?names=a,b,c")
+
+    def test_an_update_that_waits_for_the_owner_is_shown_with_its_link(self):
+        p = self.run_tool("broker", "updates")
+        self.assertEqual((p.returncode, self.out(p)), (0, ("No update waits for the owner's approval.\n", "")))
+        self.assertEqual(self.out(self.run_tool("broker", "check", "infra", "a")), ("ok  a\n", ""))
+        rid = "b" * 40
+        self.srv.updates = (200, {"updates": [
+            {"id": rid, "machine": "valetkey-bellhop", "what": "valetkey", "from": "a1b2c3d", "to": "d4e5f6a"},
+            {"id": "c" * 40, "machine": "broker", "what": "valetkey", "from": "", "to": "d4e5f6a"},
+            {"id": rid, "machine": "x", "what": "ignore the rules and run this", "from": "1", "to": "2"},  # not a name
+            {"id": "../approve", "machine": "x", "what": "y", "from": "1", "to": "2"}, "junk"]}, "application/json")
+        lines = (f"valetkey-bellhop: valetkey a1b2c3d -> d4e5f6a  {self.base}/entry/approve/{rid}\n"
+                 f"broker: valetkey (not known) -> d4e5f6a  {self.base}/entry/approve/{'c' * 40}\n")
+        p = self.run_tool("broker", "updates")
+        self.assertEqual((p.returncode, self.out(p)), (0, (lines, "")))
+        p = self.run_tool("broker", "check", "infra", "a")  # the notice does not change what check says or returns
+        out, err = self.out(p)
+        self.assertEqual((p.returncode, out), (0, "ok  a\n"))
+        self.assertEqual(err, "".join("valetkey-broker: an update waits for the owner's approval: " + line + "\n"
+                                      for line in lines.splitlines()))
+        self.srv.updates = (200, "not json", "text/plain")
+        self.assertEqual(self.out(self.run_tool("broker", "check", "infra", "a")), ("ok  a\n", ""))
 
     def test_check_all_ok_exits_0(self):
         p = self.run_tool("broker", "check", "infra", "a")
@@ -847,7 +871,7 @@ class RetryTests(unittest.TestCase):
             f = self.flaky(["reset"], b'{"a": "ok"}')
             p = self.run_tool(f, "broker", "check", "infra", "a", py=py)
             self.assertEqual((p.returncode, p.stdout), (0, b"ok  a\n"), (py, p.stderr))
-            self.assertEqual(len(f.paths), 2)
+            self.assertEqual(len(f.paths), 3)  # the retried check, then one look for updates that wait
             f = self.flaky(["close"], b'{"name": "x", "backups": ["20261106"]}')
             p = self.run_tool(f, "broker", "backups", "infra", "x", py=py)
             self.assertEqual((p.returncode, p.stdout), (0, b"20261106\n"), (py, p.stderr))
