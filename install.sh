@@ -142,6 +142,9 @@ sys.exit(0 if good else 1)
   [ "$owner" = no ] || role=approver
   [ "$agent" = no ] || role=agent
   printf '%s\n' "$role" > "$prefix/../share/valetkey/role"
+  if [ "$agent" = yes ]; then  # an update also refreshes ValetKey's rules where Claude Code and Codex have them
+    python3 -I "$repo/agents/claude-setup.py" --repo "$repo" --refresh-rules || warn "the agent rules were not refreshed"
+  fi
   ok "ValetKey $version client tools in $prefix: $tools"
   [ "$deps" = no ] || client_deps "$prefix" "$agent"
 

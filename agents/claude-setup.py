@@ -17,8 +17,10 @@ import argparse
 import copy
 import json
 import os
+import pwd
 import re
 import shutil
+import stat
 import sys
 import time
 import urllib.parse
@@ -229,11 +231,61 @@ def read_text(path):
 
 def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    if os.path.exists(path):
-        shutil.copy2(path, f"{path}.before-valetkey-{time.strftime('%Y%m%d-%H%M%S')}")
+    old = os.stat(path) if os.path.exists(path) else None
+    keep = f"{path}.before-valetkey-{time.strftime('%Y%m%d-%H%M%S')}"
+    if old:
+        shutil.copy2(path, keep)
     with open(path + ".new", "w") as f:
         f.write(text)
+    if old:  # an update runs as root: the agent's own files stay theirs, the policy stays root's
+        os.chmod(path + ".new", stat.S_IMODE(old.st_mode))
+        if os.geteuid() == 0:
+            for p in (path + ".new", keep):
+                os.chown(p, old.st_uid, old.st_gid)
     os.replace(path + ".new", path)
+
+
+def user_path(path):
+    """~ is the agent's user, also under a plain sudo, which sets HOME to root's."""
+    who = os.environ.get("SUDO_USER")
+    if os.geteuid() == 0 and who and path.startswith("~/") and os.path.expanduser("~") == pwd.getpwuid(0).pw_dir:
+        return os.path.join(pwd.getpwnam(who).pw_dir, path[2:])
+    return os.path.expanduser(path)
+
+
+def refresh_rules(args):
+    """For an update: bring ValetKey's rules up to date where an earlier setup put them, nothing else.
+
+    The root policy's claudeMd and the marked blocks in CLAUDE.md and AGENTS.md. The bellhop's rules
+    go along where they were before. Settings, MCP limits and places without the rules are left alone."""
+    rules = open(os.path.join(args.repo, "agents", "credential-rules.md")).read()
+    bellhop = open(os.path.join(args.repo, "bellhop", "agent-rules.md")).read()
+    head, bellhop_head = rules.splitlines()[0], bellhop.splitlines()[0]
+
+    def fresh(old):
+        return rules + ("\n" + bellhop if bellhop_head in old else "")
+
+    try:
+        with open(args.policy) as f:
+            policy = json.load(f)
+    except (OSError, ValueError):
+        policy = None
+    old = policy.get("claudeMd") if isinstance(policy, dict) else None
+    if isinstance(old, str) and head in old and old != fresh(old):
+        if os.access(args.policy, os.W_OK):
+            policy["claudeMd"] = fresh(old)
+            write(args.policy, json.dumps(policy, indent=2) + "\n")
+            print(f"{args.policy}: ValetKey's rules updated (MCP limits unchanged)")
+        else:
+            print(f"{args.policy}: holds older ValetKey rules; run the update with sudo to refresh them")
+    for path in (user_path(args.claude_md), user_path(args.codex_md)):
+        text = read_text(path)
+        if BEGIN in text and END in text:
+            new = plan_rules(text, fresh(text[text.index(BEGIN):text.index(END)]))
+            if new is not None:
+                write(path, new)
+                print(f"{path}: ValetKey's rules updated")
+    return 0
 
 
 NAME_RE = r"[A-Za-z_][A-Za-z0-9_]*"
@@ -253,7 +305,11 @@ def main(argv=None):
     ap.add_argument("--broker-url", default=None, help="the broker's address (default: what the client saved)")
     ap.add_argument("--bellhop-url", default=None, help="the bellhop's address (default: /etc/bellhop/url)")
     ap.add_argument("--hide-env", default=None, help="comma-separated variable names to remove from the agent's commands")
+    ap.add_argument("--refresh-rules", action="store_true",
+                    help="only update ValetKey's rules where an earlier setup put them (run by the client update)")
     args = ap.parse_args(argv)
+    if args.refresh_rules:
+        return refresh_rules(args)
     print("Claude subscription login options: claude setup-token or native web login with claude auth login.\n"
           "Run valetkey-broker guide claude for steps. This installer preserves your current login method.\n"
           "ValetKey works with or without claude-mem. Run valetkey-broker guide claude-mem for memory capture setup.")
@@ -294,7 +350,7 @@ def main(argv=None):
         sys.exit("claude-setup: --hide-env takes variable names only, never values")
 
     block = open(os.path.join(args.repo, "agents", "credential-rules.md")).read()
-    in_policy = block.strip() in policy_rules(args.policy)  # `install.sh agent` put them there: twice costs tokens
+    in_policy = block.splitlines()[0] in policy_rules(args.policy)  # `install.sh agent` put them there: twice costs tokens
     if bellhop:
         block += "\n" + open(os.path.join(args.repo, "bellhop", "agent-rules.md")).read()
     claude_md, codex_md = read_text(rules_path), read_text(codex_path)

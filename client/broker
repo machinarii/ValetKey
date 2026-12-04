@@ -135,7 +135,7 @@ def how_to_update(here):
     """For a machine with no updater of its own: the command that updates it."""
     me = Path(__file__).resolve()
     if re.search(HOMEBREW, str(me)):
-        return f"brew update && brew upgrade valetkey-{here}"
+        return f"brew update && brew upgrade valetkey-{here}" + (" && valetkey-agent-setup --refresh-rules" if here == "agent" else "")
     flag = {"agent": " --agent", "approver": " --owner", "trusted-server": ""}.get(here, " [--agent|--owner]")
     return f"in a ValetKey checkout, git pull && ./install.sh client{flag} --prefix {me.parent}"
 

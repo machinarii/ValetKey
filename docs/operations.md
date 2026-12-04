@@ -152,7 +152,7 @@ before 0.5 is moved over by its installer the first time it runs.
 | Command | Runs on | Does |
 |---|---|---|
 | `sudo ./install.sh vaultwarden` | vault host | Installs Docker and Tailscale, runs Vaultwarden and publishes it on the tailnet only. |
-| `./install.sh client [--broker-url URL] [--agent\|--owner] [--prefix DIR] [--with-deps]` | client | `--agent`: metadata CLI and guidance only. Otherwise installs consumer tools; `--owner` adds private entry; `--with-deps` adds Tailscale and fnox. |
+| `./install.sh client [--broker-url URL] [--agent\|--owner] [--prefix DIR] [--with-deps]` | client | `--agent`: metadata CLI and guidance only, and it brings ValetKey's rules up to date where Claude Code's policy, `CLAUDE.md` or Codex's `AGENTS.md` already has them (run it with sudo for the policy). Otherwise installs consumer tools; `--owner` adds private entry; `--with-deps` adds Tailscale and fnox. |
 | `sudo ./install.sh update` | existing Linux installation | Refreshes just the version commands from the checkout. Preserves the commands of an existing full client. Use `--prefix BIN_DIR` for a nondefault install. |
 | `valetkey-broker version` or `valetkey-broker --version` | all roles | Prints the installed ValetKey CLI version offline, for example `0.1.2`. |
 | `sudo valetkey-broker approval add NAME_OR_ADDRESS` | trusted broker console | Make one of your own devices (a phone, tablet or computer on the tailnet, without a tag) an approver device: lists it in `entry.toml` and restarts the entry service. `approval devices` shows the candidates. |
@@ -172,7 +172,7 @@ before 0.5 is moved over by its installer the first time it runs.
 | `sudo valetkey-broker check [local\|infra\|entry]` | broker | Lock state, `ok`/`FAIL` per item and route, unit state, recent audit lines. |
 | `sudo valetkey-broker routes check \| install [local\|infra]` | broker | Validates the configs; regenerates fnox proxy rules and restarts the read services. |
 | `sudo ./install.sh agent [--broker-url URL] [--bellhop-url URL] [--tools a,b] [--user NAME] [--no-policy] [--t3-url URL \| --no-t3]` | agent machine (Linux) | Everything an agent machine needs, as root-owned files: `valetkey-broker` in agent mode, the `bellhop` stand-in and tool links, the sweep and its timer, the MCP policy (with T3 Code's own tools when T3 is installed; see [T3 Code](t3-code.md)). No keys. |
-| `./install.sh claude [--yes] [--dry-run] [--hide-env NAMES]` | agent machine, as the agent's user | Asks what to block, then merges ValetKey's rules into `~/.claude/CLAUDE.md` and `~/.claude/settings.json`. Keeps what is there; backs both files up. |
+| `./install.sh claude [--yes] [--dry-run] [--hide-env NAMES]` | agent machine, as the agent's user | Asks what to block, then merges ValetKey's rules into `~/.claude/CLAUDE.md` and `~/.claude/settings.json`. Keeps what is there; backs both files up. `--refresh-rules` only updates the rules where they already are, and is what the client update runs. |
 | `sudo ./install.sh bellhop` | bellhop | Installs or updates the bellhop behind the same TLS front door. No tools, no logins. |
 | `<tool> [args…]` · `valetkey-bellhop --list` | agent machine | Runs a listed tool on the bellhop · shows what this machine may use. Link it under a tool's name to use that name. |
 | `valetkey-bellhop --request cli <name> [source] [why]` | agent machine | Asks the owner to install a tool on the bellhop. |

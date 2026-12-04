@@ -164,6 +164,39 @@ class ClaudeSetup(unittest.TestCase):
         self.assertFalse(self.rules.exists())
         self.assertTrue(json.loads(self.settings.read_text())["sandbox"]["enabled"])
 
+    def test_refresh_updates_the_rules_where_they_are_and_nothing_else(self):
+        rules = (ROOT / "agents" / "credential-rules.md").read_text()
+        bellhop = (ROOT / "bellhop" / "agent-rules.md").read_text()
+        policy = Path(self.tmp.name) / "policy.json"
+        policy.write_text(json.dumps({"allowManagedMcpServersOnly": True, "allowedMcpServers": [{"serverUrl": "x"}],
+                                      "claudeMd": rules.replace("\n## ", "\nold line\n## ", 1) + "\n" + bellhop}))
+        self.codex.parent.mkdir()
+        begin = "<!-- valetkey:begin (written by `install.sh claude`; edit the source files, not this block) -->"
+        self.codex.write_text("# Mine\n\n" + begin + "\n" + rules.splitlines()[0] + "\nold\n<!-- valetkey:end -->\nafter\n")
+        self.settings.parent.mkdir()
+        self.rules.write_text("# Only my notes\n")
+        r = self.run_setup("--refresh-rules", "--policy", str(policy))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        p = json.loads(policy.read_text())
+        self.assertEqual(p["claudeMd"], rules + "\n" + bellhop)        # the bellhop's rules stay with them
+        self.assertEqual(p["allowedMcpServers"], [{"serverUrl": "x"}])
+        codex = self.codex.read_text()
+        self.assertTrue(codex.startswith("# Mine\n\n") and codex.endswith("<!-- valetkey:end -->\nafter\n"))
+        self.assertIn(rules.strip(), codex)
+        self.assertNotIn("\nold\n", codex)
+        self.assertNotIn(bellhop.splitlines()[0], codex)               # it had none before
+        self.assertEqual(self.rules.read_text(), "# Only my notes\n")  # no rules there: none added
+        self.assertFalse(self.settings.exists())
+        self.assertEqual(self.run_setup("--refresh-rules", "--policy", str(policy)).stdout, "")  # up to date: no writes
+        self.assertEqual(len(list(Path(self.tmp.name).rglob("*.before-valetkey-*"))), 2)
+
+    def test_older_rules_in_the_policy_still_count_as_there(self):
+        policy = Path(self.tmp.name) / "policy.json"
+        policy.write_text(json.dumps({"claudeMd": "# Credential safety memory — ValetKey\nan older text\n"}))
+        r = self.run_setup("--yes", "--policy", str(policy))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(self.rules.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
