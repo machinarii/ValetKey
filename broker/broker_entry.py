@@ -1390,9 +1390,10 @@ def render_lists(ctx, result="", rid=""):
                 'app unless you enter another.</p>'
                 '<div class="actions"><button type="submit" class="quiet">Use this app</button></div></form></details>')
             out.append(
-                f'<li><div class="head"><span class="name">{e(r.name)}</span>'
-                f'<span class="age">{e(age_text(now - r.created))} · {timer(r.created + EXPIRE_AFTER - now)}</span></div>'
-                f'<p class="meta">{e(where)}</p><p class="purpose">{e(r.purpose)}</p>{flags}'
+                f'<li><div class="head"><span class="name">{e(r.name)}</span></div>'
+                f'<p class="meta">{e(where)}</p>'  # who asks, then how long it has waited
+                f'<p class="meta age">{e(age_text(now - r.created))} · {timer(r.created + EXPIRE_AFTER - now)}</p>'
+                f'<p class="purpose">{e(r.purpose)}</p>{flags}'
                 f'<p class="check">You sign in at <b class="id">{e(host)}</b> with your own account. Continue '
                 'only if that is the service you expect. The broker keeps the token and renews it; '
                 f'agents never see it.</p>{using}'
@@ -1406,9 +1407,9 @@ def render_lists(ctx, result="", rid=""):
                  '</textarea>' if r.field == "notes" else
                  f'<input id="{fid}" type="password" name="value" required autocomplete="off">')
         out.append(
-            f'<li><div class="head"><span class="name">{e(r.name)}</span>'
-            f'<span class="age">{e(age_text(now - r.created))} · {timer(r.created + EXPIRE_AFTER - now)}</span></div>'
+            f'<li><div class="head"><span class="name">{e(r.name)}</span></div>'
             f'<p class="meta">{e(where)}</p>'
+            f'<p class="meta age">{e(age_text(now - r.created))} · {timer(r.created + EXPIRE_AFTER - now)}</p>'
             f'<p class="purpose">{e(r.purpose)}</p>{flags}'
             f'<form method="post" action="{prefix}/submit">'
             f'<input type="hidden" name="id" value="{e(r.id)}">{hidden}'
