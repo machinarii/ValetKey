@@ -391,7 +391,7 @@ class BrokerEntryTest(unittest.TestCase):
         for name, label, what in (("route buffer", "Tools", "2 added, 1 removed, 1 can change data"),
                                   ("route notes", "Tools", "9 to approve, 4 can change data"),
                                   ("bellhop", "Update", "vercel 66.5.0 to 66.6.0"),
-                                  ("bellhop", "Asked by", "devbox")):
+                                  ("bellhop", "Requested by", "devbox")):
             self.assertIn(card.format(name, label, what), page)
         self.assertIn("<dt>Command</dt><dd><code>vercel firewall overview</code></dd>", page)
         # The card's main button; its label names the card, since every card says "Review".
@@ -1004,7 +1004,7 @@ class BrokerEntryTest(unittest.TestCase):
         # After the press the button says so; its label is the last node, after the spinner.
         self.assertIn("button.lastChild.textContent = 'Saving…'", page)
         self.assertIn('aria-live="polite"><span class="spin" aria-hidden="true"></span>Store secret</button>', page)
-        self.assertIn("Asked by devbox", page)
+        self.assertIn('<p class="meta who">Requested by <b>devbox</b> · Org <b>local</b></p>', page)
         self.assertIn(f'name="expires" value="{broker_entry.default_expiry(self.now)}"', page)
 
     def test_page_shows_only_result_text_it_signed_itself(self):

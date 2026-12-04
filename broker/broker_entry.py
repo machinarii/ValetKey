@@ -1179,7 +1179,7 @@ class Handler(BrokerHandler):
                 elif s["bellhop"] == "update":
                     name, rows = p["node"], [("Update", e(f'{s["tool"]} {s["from"]} to {s["to"]}'))]
                 else:
-                    name, rows = p["node"], [("Asked by", e(s["asker"])),
+                    name, rows = p["node"], [("Requested by", e(s["asker"])),
                                              ("Command", f'<code>{e(" ".join([s["tool"], *s["words"]]))}</code>')]
                 # The label says which card a "Review" belongs to when a screen reader lists the links.
                 return (f'<li><div class="head"><span class="name">{e(name)}</span></div><dl class="spec">'
@@ -1346,12 +1346,14 @@ def render_lists(ctx, result="", rid=""):
                        f'<p class="meta">In the {e(r.org)} org.</p>{note}</li>')
             placed = True
             continue
-        where = ((f"Asked by {r.requester}" if r.requester else "Requested") + f" for the {r.org} org"
-                 + (f", project {r.project}" if r.project else "") + "."
-                 + (" Multi-line value." if r.field == "notes" else "")
-                 + (" Paste the key as it is; it is stored for Basic auth." if r.encode == "basic" else
-                    " Enter the user name, a colon and the password (name:password); it is stored for Basic auth."
-                    if r.encode == "basic-pair" else ""))
+        # Who asked and for what, as labelled parts: each value stands out from its label.
+        where = " · ".join(f'{k} <b>{e(v)}</b>' for k, v in (("Requested by", r.requester), ("Org", r.org),
+                                                               ("Project", r.project)) if v)
+        # How to enter the value belongs under the field, not with who asked.
+        how = ("A value of several lines." if r.field == "notes" else
+               "Paste the key as it is; it is stored for Basic auth." if r.encode == "basic" else
+               "Enter the user name, a colon and the password (name:password); it is stored for Basic auth."
+               if r.encode == "basic-pair" else "")
         flags = ""
         twin = next((o.name for o in pending if o.id != r.id and o.org == r.org
                      and (o.name == r.name or one_segment_apart(o.name, r.name))), None)
@@ -1391,7 +1393,7 @@ def render_lists(ctx, result="", rid=""):
                 '<div class="actions"><button type="submit" class="quiet">Use this app</button></div></form></details>')
             out.append(
                 f'<li><div class="head"><span class="name">{e(r.name)}</span></div>'
-                f'<p class="meta">{e(where)}</p>'  # who asks, then how long it has waited
+                f'<p class="meta who">{where}</p>'  # who asks, then how long it has waited
                 f'<p class="meta age">{e(age_text(now - r.created))} · {timer(r.created + EXPIRE_AFTER - now)}</p>'
                 f'<p class="purpose">{e(r.purpose)}</p>{flags}'
                 f'<p class="check">You sign in at <b class="id">{e(host)}</b> with your own account. Continue '
@@ -1408,22 +1410,20 @@ def render_lists(ctx, result="", rid=""):
                  f'<input id="{fid}" type="password" name="value" required autocomplete="off">')
         out.append(
             f'<li><div class="head"><span class="name">{e(r.name)}</span></div>'
-            f'<p class="meta">{e(where)}</p>'
+            f'<p class="meta who">{where}</p>'
             f'<p class="meta age">{e(age_text(now - r.created))} · {timer(r.created + EXPIRE_AFTER - now)}</p>'
             f'<p class="purpose">{e(r.purpose)}</p>{flags}'
             f'<form method="post" action="{prefix}/submit">'
             f'<input type="hidden" name="id" value="{e(r.id)}">{hidden}'
-            f'<label for="{fid}">Value</label>{field}'
+            f'<label for="{fid}">Value</label>{field}' + (f'<p class="hint">{e(how)}</p>' if how else "") +
             f'<label for="x-{e(r.id)}">Expires</label>'
             f'<div class="expiry"><input id="x-{e(r.id)}" class="date" type="date" name="expires" '
             f'value="{expiry}" min="{e(tomorrow)}">'
             '<label class="never"><input type="checkbox" name="never" value="1"> No expiration</label></div>'
+            '<p class="working" role="status" hidden>This can take up to 30 seconds. Do not close this page.</p>'
             f'<div class="actions main">{drop}<button type="submit" class="submit" aria-live="polite">'
             f'<span class="spin" aria-hidden="true"></span>'
-            f'{"Replace secret" if r.replace else "Store secret"}</button></div>'
-            '<p class="working" role="status" hidden><span class="bar" aria-hidden="true"></span>'
-            'Storing the key in the vault, then checking what it opens. This can take up to half a '
-            'minute; keep this page open.</p></form>'
+            f'{"Replace secret" if r.replace else "Store secret"}</button></div></form>'
             f'{drop_form}{note if r.id == rid else ""}</li>')
         if r.id == rid:
             placed = True
