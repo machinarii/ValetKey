@@ -69,8 +69,9 @@ fi
 
 docker compose up -d
 tailscale serve --bg --https=443 http://127.0.0.1:8080
-# valetkey-vault update: later Vaultwarden releases, from this machine's console.
-[ ! -f "$DIR/valetkey-vault.sh" ] || ln -sfn "$DIR/valetkey-vault.sh" /usr/local/sbin/valetkey-vault
+# valetkey-vault update: later Vaultwarden releases, from this machine's console. In /usr/sbin
+# because a shell from `pct enter` searches only /sbin, /bin, /usr/sbin and /usr/bin.
+[ ! -f "$DIR/valetkey-vault.sh" ] || ln -sfn "$DIR/valetkey-vault.sh" /usr/sbin/valetkey-vault
 
 echo
 echo "Vaultwarden is up at: https://${FQDN}"

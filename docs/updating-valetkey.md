@@ -120,7 +120,8 @@ vault's own data and stay on the vault machine.
 
 A vault installed before this command existed gets it from one copy of
 `deploy/vaultwarden/valetkey-vault.sh` to `/opt/vaultwarden/`, mode 755, and a link to it at
-`/usr/local/sbin/valetkey-vault`.
+`/usr/sbin/valetkey-vault`. The link is there, not under `/usr/local`, because a shell opened with
+`pct enter` does not search `/usr/local`.
 
 `broker/CONFIG_EPOCH` is a number that changes whenever an update needs you to do something
 first (edit `/etc/valetkey-broker`, change the vault or the tailnet). `install` warns when it differs from
