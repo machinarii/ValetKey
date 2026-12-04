@@ -164,6 +164,71 @@ def broker_call(cfg, method, path, body=None):
         conn.close()
 
 
+UNITS = ("bellhop", "valetkey-broker-front", "valetkey-broker-cert.timer", "bellhop-update.timer")
+
+
+def own_address(name):
+    """(days the certificate still has, status of one call) for this bellhop under its tailnet name."""
+    conn = http.client.HTTPSConnection(name, timeout=10, context=ssl.create_default_context())
+    try:
+        conn.connect()
+        left = ssl.cert_time_to_seconds(conn.sock.getpeercert()["notAfter"]) - time.time()
+        conn.request("GET", "/bellhop/tools")
+        return int(left // 86400), conn.getresponse().status
+    finally:
+        conn.close()
+
+
+def check(cfg, run=subprocess.run, call=own_address, reach=broker_call):
+    """`sudo valetkey-bellhop check`, at the console: the units, the tailnet name and its certificate,
+    one call to itself, what the settings list and whether the broker answers. Names and states only,
+    never a key or a login. True if nothing failed."""
+    bad = []
+
+    def row(name, state, ok=True):
+        print(f"{name:<28} {state if ok else 'FAIL  ' + state}")
+        ok or bad.append(name)
+
+    print("== units")
+    for unit in UNITS:
+        state = run(["systemctl", "is-active", unit], capture_output=True, text=True).stdout.strip() or "unknown"
+        row(unit, state, state == "active")
+    print("== address")
+    try:
+        me = json.loads(run(["tailscale", "status", "--json"], capture_output=True, text=True, timeout=15).stdout)["Self"]
+        name = me["DNSName"].rstrip(".")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        me, name = {}, ""
+    row("tailnet name", name or "none (is Tailscale up?)", bool(name))
+    row("tailnet tags", ", ".join(me.get("Tags") or []) or "none")
+    if name:
+        try:
+            days, status = call(name)
+            # 14 days: the weekly renewal has failed more than once by then.
+            row("certificate", f"{days} days left", days >= 14)
+            row("https call to itself", str(status), status == 200)
+        except (OSError, http.client.HTTPException) as err:  # a certificate for another name lands here
+            row("https call to itself", f"{type(err).__name__}: {err}"[:200], False)
+    print("== code and settings")
+    try:
+        with open(os.path.join(HERE, "COMMIT")) as f:
+            commit = f.read().strip()[:12]
+    except OSError:
+        commit = ""
+    row("installed commit", commit or "unknown (installed by hand, not by update)")
+    row("tools", ", ".join(sorted(cfg["tools"])) or "none")
+    row("mcp servers", ", ".join(sorted(cfg["mcp"])) or "none")
+    row("install requests waiting", str(len(waiting(cfg))))
+    if cfg["broker"]:
+        try:
+            row("broker", f"{cfg['broker'].hostname} answers ({reach(cfg, 'GET', '/')[0]})")
+        except (OSError, http.client.HTTPException) as err:  # a renamed broker lands here
+            row("broker", f"{cfg['broker'].hostname}: {type(err).__name__}: {err}"[:200], False)
+    else:
+        row("broker", "not set (commands are allowed only in bellhop.toml)")
+    return not bad
+
+
 class Approved:
     """Commands the owner approved on the broker's page. Asked for only when a call is not on the
     list in bellhop.toml, and kept for a minute. If the broker cannot be asked there are none."""
@@ -523,7 +588,10 @@ def main(argv=None):
     ap.add_argument("--bind", help="HOST:PORT, overrides bellhop.listen")
     ap.add_argument("--requests", action="store_true", help="list install requests that are waiting")
     ap.add_argument("--done", metavar="ID", help="remove a handled install request")
+    ap.add_argument("--check", action="store_true", help="this bellhop's health: units, certificate, settings")
     args = ap.parse_args(argv)
+    if args.check:
+        sys.exit(0 if check(load(args.config)) else 1)
     if args.requests or args.done:
         cfg = load(args.config)
         items = waiting(cfg)

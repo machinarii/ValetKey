@@ -83,6 +83,7 @@ The bellhop updates the same way, from its own console:
 ```sh
 sudo valetkey-bellhop setup https://github.com/machinarii/valetkey.git   # once
 sudo valetkey-bellhop update                                           # each update
+sudo valetkey-bellhop check                                            # afterwards: its health in one go
 ```
 
 It shows the same commits and asks the same question. It then checks `/etc/bellhop/bellhop.toml`

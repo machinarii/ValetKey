@@ -2,6 +2,7 @@
 
 Run from the repository root:  python3 -m unittest bellhop/test_bellhop.py
 """
+import contextlib
 import hashlib
 import http.client
 import http.server
@@ -10,6 +11,7 @@ import io
 import json
 import os
 import shutil
+import ssl
 import subprocess
 import sys
 import tarfile
@@ -568,6 +570,50 @@ class Config(unittest.TestCase):
         for what, text in bad.items():
             with self.subTest(what):
                 self.assertRaises(ValueError, self.check, text)
+
+    def test_check_reports_the_bellhops_health_and_fails_on_what_a_rename_breaks(self):
+        cfg = bellhop_server.load(os.path.join(HERE, "bellhop.example.toml"))
+        cfg["spool"] = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, cfg["spool"])
+        status = {"Self": {"DNSName": "bellhop.example.ts.net.", "Tags": ["tag:bellhop"]}}
+        down = set()
+
+        def run(argv, **kw):
+            out = json.dumps(status) if argv[0] == "tailscale" else "inactive" if argv[-1] in down else "active"
+            return subprocess.CompletedProcess(argv, 0, out + "\n", "")
+
+        def report(**kw):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                ok = bellhop_server.check(cfg, run=run, **kw)
+            return ok, out.getvalue()
+
+        ok, text = report(call=lambda name: (60, 200))
+        self.assertTrue(ok, text)
+        for line in ("bellhop.example.ts.net", "tag:bellhop", "60 days left", *cfg["tools"], *cfg["mcp"],
+                     "install requests waiting     0", "not set"):
+            self.assertIn(line, text)
+        self.assertNotIn("FAIL", text)
+
+        # The machine was renamed and still holds the old certificate; one unit is down; the broker moved.
+        def old_certificate(name):
+            raise ssl.SSLCertVerificationError("certificate is not valid for " + name)
+
+        def moved(cfg, method, path):
+            raise OSError("Name or service not known")
+
+        down.add("bellhop-update.timer")
+        cfg["broker"] = urllib.parse.urlsplit("https://broker.example.ts.net")
+        ok, text = report(call=old_certificate, reach=moved)
+        self.assertFalse(ok)
+        self.assertIn("bellhop-update.timer         FAIL  inactive", text)
+        self.assertIn("https call to itself         FAIL  SSLCertVerificationError", text)
+        self.assertIn("broker                       FAIL  broker.example.ts.net: OSError", text)
+        ok, text = report(call=lambda name: (5, 200), reach=lambda cfg, method, path: (403, b""))
+        self.assertIn("certificate                  FAIL  5 days left", text)  # the renewal stopped working
+        self.assertIn("broker.example.ts.net answers (403)", text)
+        status.clear()  # Tailscale is down: no name, so nothing to call
+        self.assertIn("tailnet name                 FAIL  none", report()[1])
 
     def test_example_configuration_loads(self):
         cfg = bellhop_server.load(os.path.join(HERE, "bellhop.example.toml"))

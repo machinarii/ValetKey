@@ -73,7 +73,7 @@ ours=(-name 'valetkey-broker-*')  # this role's own files in $sbin and $units
 if [ $role = bellhop ]; then PORTS="8460 443"; ours+=(-o -name 'bellhop*' -o -name valetkey-bellhop); fi
 
 check=" (check: sudo valetkey-broker check)"
-[ $role = broker ] || check=" (check: systemctl status bellhop)"
+[ $role = broker ] || check=" (check: sudo valetkey-bellhop check, or systemctl status bellhop)"
 ok()   { echo "ok    $*"; }
 fail() { echo "FAIL  $*" >&2; exit 1; }
 git_() { git -c core.hooksPath=/dev/null "$@"; }
@@ -316,7 +316,7 @@ except (OSError, ValueError, RoutesError) as err:
   chmod 644 "$libexec/COMMIT"
   rm -rf "$staged" "$marker"
   ok "installed $short; ports listening:${before:- none before, none checked}"
-  [ $role = bellhop ] || echo "Next: sudo valetkey-broker check"
+  echo "Next: sudo $cmd check"
 }
 
 case ${1:-} in

@@ -202,6 +202,12 @@ bellhop/proxmox-bellhop-run.sh bellhop/install-bellhop.sh          # later: upda
 them with cautious allow lists. It signs nothing in; it prints the sign-in steps. Use it as a
 pattern for your own tools.
 
+`sudo valetkey-bellhop check` at the bellhop's console shows its health in one go: its services, its
+tailnet name and tags, how long the certificate has left, one call to itself over HTTPS, the tools
+and MCP servers it lists, the install requests waiting, and whether the broker answers if one is
+set. A failed line starts with `FAIL`. Run it after an update, and after renaming the bellhop or
+the broker.
+
 The bellhop can also update its own code from its console, like the broker: `sudo valetkey-bellhop
 setup <repository>` once, then `sudo valetkey-bellhop update`. It shows what would change, asks
 first and puts the previous code back if the new one does not start. See

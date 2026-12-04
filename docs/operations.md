@@ -177,6 +177,7 @@ before 0.5 is moved over by its installer the first time it runs.
 | `<tool> [args…]` · `valetkey-bellhop --list` | agent machine | Runs a listed tool on the bellhop · shows what this machine may use. Link it under a tool's name to use that name. |
 | `valetkey-bellhop --request cli <name> [source] [why]` | agent machine | Asks the owner to install a tool on the bellhop. |
 | `sudo valetkey-bellhop --requests` · `sudo valetkey-bellhop --done <id>` | bellhop | Lists waiting install requests · clears one. |
+| `sudo valetkey-bellhop check` | bellhop | The bellhop's health: services, tailnet name, certificate, one call to itself, what it lists, and the broker if one is set. |
 | `sweep.py [--accept]` | agent machine, as root | Reports logins and new tools by name · takes the current tools as known. |
 | `sudo valetkey-broker setup <repo> \| install \| rollback` | broker | Fetches a new version, shows what changes, installs after `y`; puts the previous code back if the broker services do not return, or on request. |
 | `sudo valetkey-bellhop setup <repo> \| update \| rollback` | bellhop | The same for the bellhop's own code: installs after `y`; puts the previous code back if its installer fails, or on request. |

@@ -106,12 +106,13 @@ install -m 644 "$repo"/broker/brokerlib/*.py "$lib/brokerlib/"
 install -m 755 "$repo/broker/broker_front.py" "$repo/bellhop/server.py" "$repo/bellhop/updates.py" \
   "$repo/broker/bin/valetkey-broker-cert" "$repo/broker/bin/valetkey-broker-update" "$lib/"
 install -m 644 "$repo/bellhop/bellhop.example.toml" /etc/bellhop/bellhop.example.toml
-# valetkey-bellhop: the bellhop's own commands (--requests, --done ID) without the long path, and
-# setup, update and rollback of its own code: the broker's updater, told it is on the bellhop.
+# valetkey-bellhop: the bellhop's own commands (check, --requests, --done ID) without the long path,
+# and setup, update and rollback of its own code: the broker's updater, told it is on the bellhop.
 cat > /usr/local/sbin/valetkey-bellhop <<EOF
 #!/bin/sh
 case "\${1:-}" in
   setup|update|rollback) exec $lib/valetkey-broker-update --bellhop "\$@" ;;
+  check) exec /usr/bin/python3 -I $lib/server.py --config /etc/bellhop/bellhop.toml --check ;;
 esac
 exec /usr/bin/python3 -I $lib/server.py --config /etc/bellhop/bellhop.toml "\$@"
 EOF
@@ -224,6 +225,7 @@ Next, on this machine:
      agent machines that may use it, then: systemctl restart bellhop
   3. In the tailnet policy, let agent machines reach this machine on tcp:443 and nothing else.
 Requests from agents:  valetkey-bellhop --requests
+This bellhop's health: sudo valetkey-bellhop check
 Later updates of this code, from this console:
   sudo valetkey-bellhop setup https://github.com/<owner>/<repo>.git    (once; git@github.com:... for a private one)
   sudo valetkey update          (or: sudo valetkey-bellhop update; --help lists the options)
