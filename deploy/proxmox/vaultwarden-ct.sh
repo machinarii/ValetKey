@@ -44,7 +44,7 @@ for _ in $(seq 1 30); do
 done
 
 pct exec "$CTID" -- mkdir -p /opt/vaultwarden
-for f in vaultwarden-setup.sh set-admin-token.sh close-signups.sh; do
+for f in vaultwarden-setup.sh set-admin-token.sh close-signups.sh valetkey-vault.sh; do
   pct push "$CTID" "$HERE/vaultwarden/$f" "/opt/vaultwarden/$f" --perms 0755
 done
 pct exec "$CTID" -- mkdir -p /opt/vaultwarden/client

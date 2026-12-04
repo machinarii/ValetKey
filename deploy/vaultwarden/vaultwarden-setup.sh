@@ -5,8 +5,13 @@
 # on the tailnet only, over HTTPS, with `tailscale serve`.
 set -euo pipefail
 
-VW_VERSION=${VW_VERSION:-1.37.4}   # keep >= 1.37.2 for Bitwarden clients 2026.8+; check https://github.com/dani-garcia/vaultwarden/releases
 DIR=/opt/vaultwarden
+# A second run keeps the version `valetkey-vault update` installed: writing the default back would
+# start an older Vaultwarden on newer data.
+if [ -z "${VW_VERSION:-}" ] && [ -f "$DIR/compose.yaml" ]; then
+  VW_VERSION=$(sed -n 's|^ *image: *vaultwarden/server:\([0-9][0-9.]*\)$|\1|p' "$DIR/compose.yaml" | head -1)
+fi
+VW_VERSION=${VW_VERSION:-1.37.4}   # keep >= 1.37.2 for Bitwarden clients 2026.8+; check https://github.com/dani-garcia/vaultwarden/releases
 VAULT_HOSTNAME=${VAULT_HOSTNAME:-vault}
 
 export DEBIAN_FRONTEND=noninteractive
@@ -64,7 +69,10 @@ fi
 
 docker compose up -d
 tailscale serve --bg --https=443 http://127.0.0.1:8080
+# valetkey-vault update: later Vaultwarden releases, from this machine's console.
+[ ! -f "$DIR/valetkey-vault.sh" ] || ln -sfn "$DIR/valetkey-vault.sh" /usr/local/sbin/valetkey-vault
 
 echo
 echo "Vaultwarden is up at: https://${FQDN}"
 echo "Sign-ups are OPEN until you run /opt/vaultwarden/close-signups.sh."
+echo "Later Vaultwarden releases: valetkey-vault update   (asks first; keeps a copy of the data)"

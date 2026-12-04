@@ -22,8 +22,8 @@ host, run `sudo ./install.sh update` from the reviewed ValetKey checkout on that
 machine. This updates the CLI without restarting services or provisioning guests. For a
 user-local client, use `./install.sh update --prefix "$HOME/.local/bin"`. A full
 client keeps its existing subcommands. Run `valetkey-broker version` for the installed ValetKey CLI
-and `valetkey-broker update` to check the latest public release. The vault server image and
-bellhop services have their own update procedures.
+and `valetkey-broker update` to check the latest public release. The vault's Vaultwarden has its
+own command: see [Updating the vault](#updating-the-vault).
 
 From a reviewed release checkout on an existing Proxmox host, run
 `bash deploy/proxmox/update-version-tools.sh VAULT_CT_ID BROKER_VM_ID BELLHOP_VM_ID`
@@ -93,6 +93,34 @@ ends by calling the bellhop over HTTPS. If that installer fails, the previous co
 `/etc/bellhop/bellhop.toml` are not touched either way. For a private repository the bellhop makes
 its own deploy key: add it beside the broker's. A bellhop installed before this command existed
 gets it from one more run of its installer.
+
+## Updating the vault
+
+Vaultwarden on the vault machine has its own command, run as root at that machine's console
+(for a Proxmox container: `pct enter <id>` on the Proxmox host):
+
+```sh
+valetkey-vault update --dry-run    # the running version and the newest release; installs nothing
+valetkey-vault update              # asks y or n first
+valetkey-vault update 1.2.3        # a version you name, in place of the newest
+valetkey-vault rollback            # the version and data from before the last update
+```
+
+After `y` it fetches the new image first, so a version that does not exist stops there with nothing
+touched. Then it stops Vaultwarden, keeps a copy of its data in `/opt/vaultwarden/before-update`,
+starts the new version and waits until it answers. If it does not answer within 90 seconds, the
+copy and the previous version are put back. Vaultwarden is down for about a minute, and the broker
+answers from what it already holds meanwhile. An older version than the running one is refused:
+Vaultwarden's data does not go back a version.
+
+`rollback` is for a version that starts but misbehaves. It puts back the data from before the
+update, so whatever was saved to the vault since then is lost; it says so and asks first. The data
+it replaces stays in `data.replaced` until the next update. Both copies are as sensitive as the
+vault's own data and stay on the vault machine.
+
+A vault installed before this command existed gets it from one copy of
+`deploy/vaultwarden/valetkey-vault.sh` to `/opt/vaultwarden/`, mode 755, and a link to it at
+`/usr/local/sbin/valetkey-vault`.
 
 `broker/CONFIG_EPOCH` is a number that changes whenever an update needs you to do something
 first (edit `/etc/valetkey-broker`, change the vault or the tailnet). `install` warns when it differs from
