@@ -87,10 +87,19 @@
   label { display: block; margin: 10px 0 4px; }
   /* Fields are light with dark text in both themes (white on the light page, light gray on the dark one): a field the colour of the page reads as switched off.
      color-scheme keeps the browser's own parts (the date picker's icon) dark on them. */
-  input[type=password], input.text, input.date, textarea, select { box-sizing: border-box; width: 100%; font: inherit;
+  input[type=password], .reveal input, input.text, input.date, textarea, select { box-sizing: border-box; width: 100%; font: inherit;
          padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;
          background: var(--field); color: #1d1d1f; color-scheme: light; }
   textarea { min-height: 8rem; font-family: ui-monospace, Menlo, monospace; }
+  /* A secret field with a button inside its right edge that shows or hides what was typed. The field
+     is light in both themes, so the icon keeps one grey (4.6:1 on white). */
+  .reveal { position: relative; }
+  .reveal input { padding-right: 48px; }
+  button.eye { position: absolute; top: 0; right: 0; bottom: 0; display: flex; align-items: center;
+               justify-content: center; width: 44px; min-height: 0; margin: 0; padding: 0; color: #6e6e73;
+               background: none; border: 0; border-radius: 0 8px 8px 0; }
+  button.eye svg { width: 20px; height: 20px; }
+  @media (hover: hover) { button.eye:hover { filter: none; color: #1d1d1f; } }
   button { min-height: 44px; margin-top: 10px; padding: 0 20px; font: inherit; font-weight: 600;
            color: #1d1d1f; background: var(--accent); border: 1px solid var(--accent-line); border-radius: 10px; }
   /* A link that leaves for a service's own sign-in page, shown as the card's main button. */
@@ -280,6 +289,34 @@
   // with this submission; the button has no name, so disabling it changes nothing sent.
   // Every button also says "Saving…", so each press is acknowledged: storing takes several
   // seconds, and a spinner alone says nothing to a screen reader or with reduced motion.
+  // A secret field gets a button at its right that shows or hides what was typed. It is a plain
+  // button, so nothing about it is sent, and the field is hidden again when its form is sent.
+  var EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+    + 'stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/>'
+    + '<circle cx="12" cy="12" r="3"/>';
+  Array.prototype.forEach.call(document.querySelectorAll('input[type=password]:not(.code)'), function (f) {
+    var wrap = document.createElement('div'), b = document.createElement('button');
+    wrap.className = 'reveal';
+    f.parentNode.insertBefore(wrap, f);
+    wrap.appendChild(f);
+    wrap.appendChild(b);
+    b.type = 'button';
+    b.className = 'eye';
+    b.setAttribute('aria-label', 'Show value');
+    b.setAttribute('aria-pressed', 'false');
+    b.innerHTML = EYE + '</svg>';
+    b.addEventListener('click', function () {
+      var show = f.type === 'password';
+      f.type = show ? 'text' : 'password';
+      b.setAttribute('aria-pressed', String(show));
+      b.innerHTML = EYE + (show ? '<path d="M3 3l18 18"/>' : '') + '</svg>';  // shown: the eye is struck through
+    });
+    f.form && f.form.addEventListener('submit', function () {
+      f.type = 'password';
+      b.setAttribute('aria-pressed', 'false');
+      b.innerHTML = EYE + '</svg>';
+    });
+  });
   // An authenticator code field becomes six one-digit boxes. Typing moves to the next box,
   // Backspace to the previous one; a pasted or autofilled code fills every box and submits.
   // The digits are copied into the original field, which stays the one that is sent.
