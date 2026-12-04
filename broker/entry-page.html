@@ -106,12 +106,12 @@
   button.danger { color: var(--bad); background: transparent; border: 1px solid var(--bad); }
   /* Under a pointer and while pressed: a filled button darkens a little, an outlined one takes a
      faint fill of its own colour. */
-  button, a.button { cursor: pointer; transition: filter 0.12s, background-color 0.12s; }
+  button, a.button, a.back { cursor: pointer; transition: filter 0.12s, background-color 0.12s; }
   @media (hover: hover) {
     button:hover, a.button:hover { filter: brightness(0.94); }
-    button:is(.secondary, .quiet, .danger):enabled:hover { filter: none; background: color-mix(in srgb, currentColor 10%, transparent); }
+    button:is(.secondary, .quiet, .danger):enabled:hover, a.back:hover { filter: none; background: color-mix(in srgb, currentColor 10%, transparent); }
   }
-  button:active, a.button:active { filter: brightness(0.88); }
+  button:active, a.button:active, a.back:active { filter: brightness(0.88); }
   button:disabled { cursor: default; filter: none; }
   /* Buttons. On a phone each one fills the width, one under the other, the main one first. On a
      wider screen they keep their own width and sit in a row at the right, the main one last. */
@@ -185,7 +185,12 @@
               border-top: 1px solid var(--line); }
   .tools li:first-child { border-top: 0; }
   .tools .hint { display: block; }
-  a.back { font-weight: 600; }
+  /* The way back to the list (or "Try again"), as a secondary button: the page's width on a phone,
+     its own width on a wider screen. */
+  a.back { display: block; box-sizing: border-box; min-height: 44px; padding: 0 20px; font-weight: 600;
+           line-height: 42px; text-align: center; text-decoration: none; color: var(--fg);
+           border: 1px solid var(--fg); border-radius: 10px; }
+  @media (min-width: 600px) { a.back { display: inline-block; min-width: 11rem; } }
   /* While a value is stored and checked: an indeterminate bar and what is happening. */
   .working { margin: 12px 0 0; color: var(--muted); font-size: 0.875rem; }
   .working .bar { display: block; position: relative; overflow: hidden; height: 4px; margin-bottom: 8px;
