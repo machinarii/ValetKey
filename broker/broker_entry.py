@@ -1180,23 +1180,27 @@ class Handler(BrokerHandler):
             status, waiting = 503, None
         if status == 200 and isinstance(waiting, list) and waiting:
             def line(p):
-                s = p["spec"]
+                # Like every card on these pages: the name as the heading, the facts as rows with
+                # a line between them, and the main button under them at the right.
+                s, e = p["spec"], html.escape
                 if "mcp" in s:
-                    what = (f'{s["total"]} tools to approve' if s["first"] else
-                            f'{s["added"]} tools added, {s["removed"]} removed') + f', {s["can_change"]} can change data'
-                    p = dict(p, node="route " + s["mcp"])
+                    name = "route " + s["mcp"]
+                    rows = [("Tools", e((f'{s["total"]} to approve' if s["first"] else
+                                         f'{s["added"]} added, {s["removed"]} removed')
+                                        + f', {s["can_change"]} can change data'))]
                 elif "code" in s:
-                    what = f'Update ValetKey {s["from"][:7] or "(not known)"} to {s["to"][:7]}'
-                    p = dict(p, node="broker" if s["code"] == "broker" else p["node"])
+                    name = "broker" if s["code"] == "broker" else p["node"]
+                    rows = [("Update", e(f'ValetKey {s["from"][:7] or "(not known)"} to {s["to"][:7]}'))]
+                elif s["bellhop"] == "update":
+                    name, rows = p["node"], [("Update", e(f'{s["tool"]} {s["from"]} to {s["to"]}'))]
                 else:
-                    what = (f'Update {s["tool"]} {s["from"]} to {s["to"]}' if s["bellhop"] == "update" else
-                            f'{s["asker"]} asks to run {" ".join([s["tool"], *s["words"]])}')
-                # Like the cards under it: the name in the name's type, what waits in a quieter line.
-                # The label says which row a "Review" belongs to when a screen reader lists the links.
-                name = html.escape(p["node"])
-                return (f'<li><div class="head go"><div><span class="name">{name}</span>'
-                        f'<p class="meta">{html.escape(what)}</p></div><a class="button" aria-label="Review {name}" '
-                        f'href="{html.escape(ctx["prefix"])}/approve/{p["id"]}">Review</a></div></li>')
+                    name, rows = p["node"], [("Asked by", e(s["asker"])),
+                                             ("Command", f'<code>{e(" ".join([s["tool"], *s["words"]]))}</code>')]
+                # The label says which card a "Review" belongs to when a screen reader lists the links.
+                return (f'<li><div class="head"><span class="name">{e(name)}</span></div><dl class="spec">'
+                        + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in rows)
+                        + f'</dl><div class="actions"><a class="button" aria-label="Review {e(name)}" '
+                        f'href="{e(ctx["prefix"])}/approve/{p["id"]}">Review</a></div></li>')
             intro, end, rest = lists.partition("</p>")  # the page's opening line stays under its title
             lists = intro + end + "<h2>Waiting for your approval</h2><ul>" + "".join(map(line, waiting)) + "</ul>" + rest
         parts = {"pending": lists, "result": (
