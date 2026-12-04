@@ -11,6 +11,8 @@ LIMIT = 65536  # one line; an MCP server's tool list, with what changed in it, m
 
 HEADER = "X-Broker-Approval-Front"
 # How long an approval can last, in seconds; 0 is until the owner removes it.
+# The one thing a vault machine may ask to update; the approval page words such a request for the vault.
+VAULT_SOURCE = "docker:vaultwarden/server"
 LASTS = {0: "until I remove it", 3600: "1 hour", 28800: "8 hours", 86400: "1 day",
          604800: "7 days", 2592000: "30 days"}
 

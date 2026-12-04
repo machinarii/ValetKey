@@ -1,7 +1,9 @@
-"""valetkey-vault update and rollback against a temporary folder. docker and curl are stubs: the
-"container" is a file naming its image, a start appends to the data, and a version listed in
-`broken` never answers. Nothing here needs root, Docker or a network.
+"""valetkey-vault update, rollback and approval against a temporary folder. docker, curl and
+systemctl are stubs: the "container" is a file naming its image, a start appends to the data, a
+version listed in `broken` never answers, and the "broker" is two files (what it approved, how
+it answers a proposal). Nothing here needs root, Docker or a network.
 """
+import datetime
 import json
 import os
 import shutil
@@ -24,6 +26,8 @@ esac
 CURL = r'''#!/bin/bash
 case "$*" in
   *api.github.com*) cat "$FAKE/latest" ;;
+  *bellhop-grants*) cat "$FAKE/approved" ;;
+  *route-requests*) echo "$*" >> "$FAKE/proposed"; cat "$FAKE/answer" ;;
   *) if grep -qxF "$(cat "$FAKE/running")" "$FAKE/broken" 2>/dev/null; then printf 000; else printf 200; fi ;;
 esac
 '''
@@ -41,11 +45,16 @@ class VaultUpdateTests(unittest.TestCase):
         (self.dir / "compose.yaml").write_text("services:\n  vaultwarden:\n    image: vaultwarden/server:1.37.4\n")
         (self.fake / "running").write_text("vaultwarden/server:1.37.4\n")
         (self.fake / "latest").write_text('{\n  "tag_name": "1.38.0",\n  "name": "x"\n}\n')
-        for name, text in (("docker", DOCKER), ("curl", CURL)):
+        (self.fake / "approved").write_text('{"grants": [], "updates": []}')
+        (self.fake / "answer").write_text("201")
+        (self.fake / "units").mkdir()
+        for name, text in (("docker", DOCKER), ("curl", CURL),
+                           ("systemctl", '#!/bin/bash\necho "$*" >> "$FAKE/systemctl.log"\n')):
             (self.fake / "bin" / name).write_text(text)
             (self.fake / "bin" / name).chmod(0o755)
         self.env = {"PATH": f"{self.fake}/bin:{os.environ['PATH']}", "FAKE": str(self.fake),
-                    "VALETKEY_VAULT_DIR": str(self.dir), "VAULT_START_WAIT": "1"}
+                    "VALETKEY_VAULT_DIR": str(self.dir), "VAULT_START_WAIT": "1",
+                    "VALETKEY_VAULT_UNITS": str(self.fake / "units")}
 
     def run_tool(self, *args, stdin="y\n"):
         return subprocess.run(["bash", str(TOOL), *args], env=self.env, input=stdin, capture_output=True,
@@ -135,6 +144,80 @@ class VaultUpdateTests(unittest.TestCase):
         self.assertEqual(self.run_tool().returncode, 2)
         self.assertEqual(self.run_tool("update", "--yes").returncode, 2)  # there is no --yes
         self.assertIn("valetkey-vault update [VERSION]", self.run_tool("--help").stdout)
+        self.assertTrue(self.run_tool("--help").stdout.rstrip().endswith("the next update replaces it."))
+
+    BROKER = "https://valetkey-broker.example.ts.net"
+
+    def release(self, version, days_out):
+        out = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days_out, hours=1)
+        (self.fake / "latest").write_text(json.dumps({"tag_name": version, "published_at": out.strftime("%Y-%m-%dT%H:%M:%SZ")}))
+        return out.date().isoformat()
+
+    def approve(self, *updates):
+        (self.fake / "approved").write_text(json.dumps({"grants": [], "updates": [
+            {"id": f"{n:040x}", "tool": "vaultwarden", "source": "docker:vaultwarden/server", "version": v, **more}
+            for n, (v, more) in enumerate(updates, 1)]}))
+
+    @unittest.skipUnless(shutil.which("jq"), "jq not installed")
+    def test_web_approval_proposes_a_release_that_has_been_out_and_installs_only_what_was_approved(self):
+        self.assertIn("web approval is off", self.run_tool("approval", "run").stderr)
+        for bad in ("http://valetkey-broker.example.ts.net", "https://broker.example.ts.net/x?y", "https://a b"):
+            self.assertNotEqual(self.run_tool("approval", bad).returncode, 0, bad)
+        self.assertFalse((self.dir / "approval-broker").exists())
+        self.release("1.38.0", 1)  # out since yesterday: not proposed yet
+        r = self.run_tool("approval", self.BROKER)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("proposed once it has been out 3 days", r.stdout)
+        self.assertIn("ExecStart=" + str(TOOL) + " approval run",
+                      (self.fake / "units/valetkey-vault-approval.service").read_text())
+        self.assertIn("enable --now valetkey-vault-approval.timer", (self.fake / "systemctl.log").read_text())
+        self.assertFalse((self.fake / "proposed").exists())
+        out = self.release("1.38.0", 3)
+        r = self.run_tool("approval", "run", stdin="")  # the timer has no one to answer
+        self.assertIn(f"1.38.0 proposed: approve it at {self.BROKER}/entry", r.stdout)
+        sent = (self.fake / "proposed").read_text()
+        self.assertIn(f'{{"vault":"update","from":"1.37.4","to":"1.38.0","released":"{out}"}}', sent)
+        self.assertIn(self.BROKER + "/entry/v1/route-requests", sent)
+        self.assertEqual(self.image(), "vaultwarden/server:1.37.4")  # a proposal installs nothing
+        self.assertNotIn("pull", self.log())
+        (self.fake / "answer").write_text("403")
+        self.assertIn("not proposed: you rejected it", self.run_tool("approval", "run").stdout)
+        (self.fake / "answer").write_text("500")
+        self.assertEqual(self.run_tool("approval", "run").returncode, 1)
+
+        # What the broker hands back is checked here again: only a newer plain version of Vaultwarden counts.
+        self.approve(("1.2.0", {}), ("1.39.0;id", {}), ("1.39.0", {"tool": "vercel"}),
+                     ("1.39.0", {"source": "docker:evil/server"}), ("1.39.0", {"id": "../x"}))
+        r = self.run_tool("approval", "run")
+        self.assertEqual((self.image(), self.log().count("pull")), ("vaultwarden/server:1.37.4", 0), r.stdout)
+        self.approve(("1.38.0", {"id": "a" * 40}))
+        (self.fake / "answer").write_text("409")
+        r = self.run_tool("approval", "run", stdin="")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Approved on the broker's page: 1.37.4 -> 1.38.0", r.stdout)
+        self.assertEqual(self.image(), "vaultwarden/server:1.38.0")
+        self.assertEqual((self.dir / "before-update/data/db").read_text(), "items of 1.37.4\n")
+        self.assertIn("1.38.0 is the newest release", r.stdout)
+        self.assertEqual(self.run_tool("approval", "run").returncode, 0)
+        self.assertEqual(self.log().count("compose stop"), 1)  # an approval is used once
+
+        self.assertEqual(self.run_tool("approval", "off").returncode, 0)
+        self.assertEqual(list((self.fake / "units").iterdir()), [])
+        self.assertIn("web approval is off", self.run_tool("approval", "run").stderr)
+
+    @unittest.skipUnless(shutil.which("jq"), "jq not installed")
+    def test_an_approved_version_that_does_not_answer_is_put_back_and_not_tried_again(self):
+        (self.dir / "approval-broker").write_text(self.BROKER + "\n")
+        (self.fake / "broken").write_text("vaultwarden/server:1.38.0\n")
+        self.approve(("1.38.0", {}))
+        r = self.run_tool("approval", "run")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("1.38.0 not installed; 1.37.4 is running again with its data", r.stderr)
+        self.release("1.37.4", 30)
+        r = self.run_tool("approval", "run")  # the next hour: the same approval does not stop the vault again
+        self.assertEqual((r.returncode, self.log().count("compose stop")), (0, 2), r.stderr)  # 2: the update and its undo
+        (self.fake / "approved").write_text("<html>sign in</html>")
+        self.assertIn("could not ask the broker", self.run_tool("approval", "run").stderr)
 
 
 @unittest.skipUnless(shutil.which("jq"), "jq not installed")

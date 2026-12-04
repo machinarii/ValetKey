@@ -16,7 +16,7 @@ import time
 import urllib.parse
 
 from . import sigv4
-from .approval_rpc import LASTS
+from .approval_rpc import LASTS, VAULT_SOURCE
 from .routes import (GRANT_SUFFIXES, join_binding, load_entry_config, load_routes, new_kind, proposed_api,
                      spec_binding,
                      ROUTE_NAME_RE, RoutesError)
@@ -159,6 +159,15 @@ class Approvals:
             pass  # tools_seen built and checked it
         elif isinstance(spec, dict) and "bellhop" in spec:
             spec = self.bellhop_spec(routes, who, spec)
+        elif isinstance(spec, dict) and "vault" in spec:
+            if who not in routes.vault_nodes:
+                raise Refused(403, "only a configured vault machine can propose a Vaultwarden update")
+            if spec.get("vault") != "update" or set(spec) != {"vault", "from", "to", "released"}:
+                raise Refused(400, "expected the running and the new Vaultwarden version and the release date")
+            # Kept in the form of a tool update: the vault names two versions, never an image or a command.
+            spec = self.update_spec(who, {"bellhop": "update", "tool": "vaultwarden", "source": VAULT_SOURCE,
+                                          "from": spec["from"], "to": spec["to"], "released": spec["released"]},
+                                    VAULT_SOURCE.__eq__)
         elif who not in routes.agent_nodes:
             raise Refused(403, "only configured agent machines can propose routes")
         elif isinstance(spec, dict) and set(spec) == {"join"}:
@@ -236,13 +245,13 @@ class Approvals:
             raise Refused(409, "that command is already approved for that machine")
         return spec
 
-    def update_spec(self, who, spec):
+    def update_spec(self, who, spec, source=UPDATE_SOURCE.fullmatch):
         """A newer release of a tool on the bellhop: which tool, from where, and the two versions."""
         try:
             fields = [spec[k] for k in ("tool", "source", "from", "to", "released")]
             ok = (set(spec) == {"bellhop", "tool", "source", "from", "to", "released"}
                   and all(isinstance(x, str) for x in fields) and ROUTE_NAME_RE.fullmatch(spec["tool"])
-                  and UPDATE_SOURCE.fullmatch(spec["source"]) and spec["from"] != spec["to"]
+                  and source(spec["source"]) and spec["from"] != spec["to"]
                   and all(UPDATE_VERSION.fullmatch(spec[k]) for k in ("from", "to"))
                   and re.fullmatch("[0-9]{4}-[0-9]{2}-[0-9]{2}", spec["released"])
                   and datetime.date.fromisoformat(spec["released"]))
@@ -257,8 +266,8 @@ class Approvals:
     def bellhop_updates(self, who):
         """The updates the owner approved for one bellhop. Each is kept a week, for the bellhop to fetch."""
         routes, _ = self.policy()
-        if who not in routes.bellhop_nodes:
-            raise Refused(403, "only a configured bellhop can read its approved updates")
+        if who not in routes.bellhop_nodes + routes.vault_nodes:
+            raise Refused(403, "only a configured bellhop or vault machine can read its approved updates")
         self.db.execute("DELETE FROM bellhop_update WHERE until<=?", (int(self.clock()),))
         return [dict(id=r["id"], tool=r["tool"], source=r["source"], version=r["version"]) for r in
                 self.db.execute("SELECT * FROM bellhop_update WHERE node=? ORDER BY rowid", (who,)).fetchall()]
@@ -282,7 +291,7 @@ class Approvals:
     def bellhop_grants(self, who=None):
         """The approved commands of one bellhop, as that bellhop fetches them; all of them for the console."""
         routes, _ = self.policy()
-        if who is not None and who not in routes.bellhop_nodes:
+        if who is not None and who not in routes.bellhop_nodes + routes.vault_nodes:  # a vault has none
             raise Refused(403, "only a configured bellhop can read its approved commands")
         self.db.execute("DELETE FROM bellhop_grant WHERE until>0 AND until<=?", (int(self.clock()),))
         rows = self.db.execute("SELECT * FROM bellhop_grant ORDER BY rowid").fetchall()
@@ -415,7 +424,8 @@ class Approvals:
         if "bellhop" in spec:
             # Nothing is installed and no route changes: the answer is kept, and the bellhop fetches it.
             update = spec["bellhop"] == "update"  # an update is for the bellhop itself: no asking machine
-            if node not in routes.bellhop_nodes or not update and (
+            vault = spec.get("source") == VAULT_SOURCE  # then the asking machine is the vault, not a bellhop
+            if node not in (routes.vault_nodes if vault else routes.bellhop_nodes) or not update and (
                     spec["asker"] not in routes.agent_nodes or len(self.bellhop_grants(node)) >= MAX_BELLHOP_GRANTS):
                 raise Refused(409, "bellhop or agent policy changed, or too many commands are approved; "
                               "proposal cannot be applied")
@@ -424,7 +434,9 @@ class Approvals:
                 self.db.execute("INSERT INTO bellhop_update VALUES(?,?,?,?,?,?,?)", (
                     rid, node, spec["tool"], spec["source"], spec["to"], int(self.clock()) + UPDATE_WAITS, who))
                 self.db.execute("UPDATE proposal SET state='active', approver=? WHERE id=?", (who, rid))
-                return "Update approved\nThe bellhop installs it within the hour. Nothing more to do."
+                return ("Update approved\nThe vault installs it within the hour. Vaultwarden stops for about a "
+                        "minute; nothing more to do." if vault else
+                        "Update approved\nThe bellhop installs it within the hour. Nothing more to do.")
             self.db.execute("INSERT INTO bellhop_grant VALUES(?,?,?,?,?,?,?)", (
                 rid, node, spec["tool"], json.dumps(spec["words"]), spec["asker"],
                 int(self.clock()) + lasts if lasts else 0, who))

@@ -178,6 +178,7 @@ before 0.5 is moved over by its installer the first time it runs.
 | `valetkey-bellhop --request cli <name> [source] [why]` | agent machine | Asks the owner to install a tool on the bellhop. |
 | `sudo valetkey-bellhop --requests` · `sudo valetkey-bellhop --done <id>` | bellhop | Lists waiting install requests · clears one. |
 | `valetkey-vault update [version] [--dry-run]` · `valetkey-vault rollback` | vault, as root | Shows the running and the newest Vaultwarden version and installs after `y`, keeping a copy of the data; puts the previous version and data back if the new one does not answer, or on request. |
+| `valetkey-vault approval <broker address>` · `approval run` · `approval off` | vault, as root | Optional: once an hour the vault proposes a Vaultwarden release that has been out 3 days on the broker's entry page and installs the one you approved there with your authenticator code. Needs the vault in `[security] vault_nodes` on the broker and a tailnet grant from the vault to the broker. |
 | `sudo valetkey-bellhop check` | bellhop | The bellhop's health: services, tailnet name, certificate, one call to itself, what it lists, and the broker if one is set. |
 | `sweep.py [--accept]` | agent machine, as root | Reports logins and new tools by name · takes the current tools as known. |
 | `sudo valetkey-broker setup <repo> \| install \| rollback` | broker | Fetches a new version, shows what changes, installs after `y`; puts the previous code back if the broker services do not return, or on request. |

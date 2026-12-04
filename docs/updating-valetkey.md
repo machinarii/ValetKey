@@ -118,6 +118,50 @@ update, so whatever was saved to the vault since then is lost; it says so and as
 it replaces stays in `data.replaced` until the next update. Both copies are as sensitive as the
 vault's own data and stay on the vault machine.
 
+### Approving a Vaultwarden update on the broker's page
+
+Optional, and off until you turn it on. The vault then looks once an hour. When a Vaultwarden
+release has been out for 3 days, it appears under **Waiting for your approval** on the broker's
+entry page (`https://valetkey-broker.<tailnet>.ts.net/entry`) on an approver device. You read the
+release notes from the link there and approve with your authenticator code. Within the hour the
+vault installs that release in the same steps as `valetkey-vault update`: image first, a copy of
+the data, and the previous version back if the new one does not answer. Rejecting it changes
+nothing, and the same release is not asked again for a week.
+
+Turn it on in three places, in this order:
+
+1. **Tailnet policy:** let the vault reach the broker:
+   `{"src": ["tag:vault"], "dst": ["tag:broker"], "ip": ["tcp:443"]}`
+   (in [`acl.example.hujson`](../deploy/tailscale/acl.example.hujson)).
+2. **Broker console:** name the vault in `/etc/valetkey-broker/routes.toml`, then install it:
+
+   ```toml
+   [security]
+   vault_nodes = ["valetkey-vault"]
+   ```
+
+   ```sh
+   sudo valetkey-broker routes install
+   ```
+
+3. **Vault console**, as root:
+
+   ```sh
+   valetkey-vault approval https://valetkey-broker.<tailnet>.ts.net
+   ```
+
+   It does one pass at once and says what it found: a release it proposed, one that is still
+   too new, or that the broker did not let it in (step 1 or 2 is missing).
+
+`valetkey-vault approval run` does one pass by hand, `valetkey-vault approval off` turns it off,
+and `systemctl status valetkey-vault-approval` shows the last hourly pass. The wait is
+`VAULT_UPDATE_WAIT_DAYS` (3) in the environment of the pass.
+
+What an approval carries is a version number. The vault installs
+`vaultwarden/server:<that version>` and only if it is newer than the running one; it takes no
+image name, address or command from the broker, and uses each approval once, also when the
+version fails to start. `valetkey-vault update` at the console keeps working either way.
+
 A vault installed before this command existed gets it from one copy of
 `deploy/vaultwarden/valetkey-vault.sh` to `/opt/vaultwarden/`, mode 755, and a link to it at
 `/usr/sbin/valetkey-vault`. The link is there, not under `/usr/local`, because a shell opened with

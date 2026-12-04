@@ -332,6 +332,46 @@ class ApprovalTests(unittest.TestCase):
         self.now += 7 * 86400  # an approved update is kept a week for the bellhop to fetch
         self.assertEqual(self.store.bellhop_updates("bellhop"), [])
 
+    def test_a_vaultwarden_update_is_asked_for_by_the_vault_only_and_names_two_versions(self):
+        self.routes.write_text('[security]\nagent_nodes=["devbox"]\nbellhop_nodes=["bellhop"]\nvault_nodes=["vault"]\n')
+        seed = self.enroll()
+        ask = {"vault": "update", "from": "1.37.4", "to": "1.38.0", "released": "2026-11-20"}
+        kept = {"bellhop": "update", "tool": "vaultwarden", "source": "docker:vaultwarden/server", "from": "1.37.4",
+                "to": "1.38.0", "released": "2026-11-20"}
+        for who, spec, status in (
+                ("devbox", ask, 403), ("bellhop", ask, 403), ("laptop", ask, 403),
+                ("bellhop", kept, 400),  # a bellhop cannot speak for the vault, nor the vault for a tool
+                ("vault", dict(kept, tool="vercel", source="npm:vercel"), 403),
+                ("vault", dict(ask, image="evil/server"), 400), ("vault", dict(ask, vault="rollback"), 400),
+                ("vault", dict(ask, to="latest"), 400), ("vault", dict(ask, to="1.38.0-alpine"), 400),
+                ("vault", dict(ask, to="1.37.4"), 400), ("vault", dict(ask, released="soon"), 400)):
+            with self.subTest(who=who, spec=spec), self.assertRaises(Refused) as refused:
+                self.store.propose(who, spec)
+            self.assertEqual(refused.exception.status, status)
+        rid = self.store.propose("vault", ask)
+        self.assertEqual(self.store.propose("vault", ask), rid)  # the hourly timer asks again: one proposal
+        self.assertEqual(self.store.pending("laptop"), [dict(id=rid, node="vault", spec=kept)])
+        self.assertEqual(self.store.bellhop_updates("vault"), [])
+        self.now += 60  # a code of a later step than the one that paired the device
+        self.routes.write_text('[security]\nagent_nodes=["devbox"]\nbellhop_nodes=["vault"]\n')
+        with self.assertRaises(Refused) as refused:  # the vault left vault_nodes: its request is void
+            self.store.approve("laptop", rid, totp(seed, self.now // 30))
+        self.assertEqual(refused.exception.status, 409)
+        self.routes.write_text('[security]\nagent_nodes=["devbox"]\nbellhop_nodes=["bellhop"]\nvault_nodes=["vault"]\n')
+        self.assertEqual(self.store.approve("laptop", rid, totp(seed, self.now // 30)),
+                         "Update approved\nThe vault installs it within the hour. Vaultwarden stops for about a "
+                         "minute; nothing more to do.")
+        self.install.assert_not_called()
+        update = dict(id=rid, tool="vaultwarden", source="docker:vaultwarden/server", version="1.38.0")
+        vault = Mock()
+        vault.identity.return_value = ("vault", True)
+        self.assertEqual(approval_worker.dispatch(self.store, vault, dict(op="bellhop-grants", peer="127.0.0.1"), False),
+                         {"grants": [], "updates": [update]})
+        self.assertEqual(self.store.bellhop_updates("bellhop"), [])  # each machine fetches its own
+        with self.assertRaises(Refused) as refused:
+            self.store.propose("vault", ask)
+        self.assertEqual(refused.exception.status, 409)
+
     def test_an_mcp_servers_tool_list_binds_only_once_the_owner_approves_it(self):
         api = ('[security]\nagent_nodes=["devbox"]\n[api.buffer]\norg="local"\nitem="buffer-api-key"\n'
                'upstream="https://mcp.buffer.example"\nauth="Bearer {}"\nmethods=["POST"]\npaths=["/mcp"]\n'

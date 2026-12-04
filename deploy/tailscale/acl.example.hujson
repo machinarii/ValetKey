@@ -50,6 +50,11 @@
         // The broker reads from Vaultwarden.
         {"src": ["tag:broker"], "dst": ["tag:vault"], "ip": ["tcp:443"]},
 
+        // Optional, for approving a Vaultwarden update on the broker's page: the vault files the
+        // proposal and fetches your answer (valetkey-vault approval). Leave this grant out if you
+        // update only with `valetkey-vault update` at the vault's console.
+        {"src": ["tag:vault"], "dst": ["tag:broker"], "ip": ["tcp:443"]},
+
         // No SSH to the broker over the tailnet: manage it from its console or LAN SSH.
     ],
 
@@ -61,5 +66,6 @@
         {"src": "tag:server", "accept": ["tag:broker:443"], "deny": ["tag:vault:443", "tag:broker:22", "tag:bellhop:443", "tag:agent:22", "laptop:22", "phone:443"]},
         {"src": "tag:broker", "accept": ["tag:vault:443"], "deny": ["tag:bellhop:443"]},
         {"src": "tag:bellhop", "accept": ["tag:broker:443"], "deny": ["tag:vault:443", "tag:broker:22", "tag:agent:22", "tag:agent:443"]},
+        {"src": "tag:vault", "accept": ["tag:broker:443"], "deny": ["tag:broker:22", "tag:bellhop:443", "tag:agent:22", "tag:agent:443"]},
     ],
 }

@@ -629,11 +629,15 @@ class Handler(BrokerHandler):
                          + "</dl>")
             elif data["spec"].get("bellhop") == "update":
                 spec, state, e = data["spec"], data["state"], html.escape
-                show_form, command, title = state == "pending", "update", "Approve a tool update"
-                sentence = (f'The bellhop {data["node"]} asks to update {spec["tool"]} from {spec["from"]} '
-                            f'to {spec["to"]}.')
+                vault = spec["source"] == approval_rpc.VAULT_SOURCE  # the vault's own Vaultwarden, not a tool on the bellhop
+                show_form, command = state == "pending", "vault" if vault else "update"
+                title = "Approve a vault update" if vault else "Approve a tool update"
+                sentence = (f'The {"vault" if vault else "bellhop"} {data["node"]} asks to update {spec["tool"]} '
+                            f'from {spec["from"]} to {spec["to"]}.')
                 package = spec["source"].partition(":")[2]
-                release = f'https://www.npmjs.com/package/{package}/v/{spec["to"]}'  # built here, never sent in
+                # built here, never sent in
+                release = (f'https://github.com/dani-garcia/vaultwarden/releases/tag/{spec["to"]}' if vault else
+                           f'https://www.npmjs.com/package/{package}/v/{spec["to"]}')
                 card = (f'<div class="flow" role="img" aria-label="{e(sentence)}">'
                         f'<div><span class="hint">Tool on {e(data["node"])}:</span><b class="id">{e(spec["tool"])}</b>'
                         '</div><span class="to"></span>'
@@ -644,14 +648,19 @@ class Handler(BrokerHandler):
                 pill = {"pending": ("pending", "Waiting for approval"), "active": ("active", "Approved")}.get(
                     state, ("bad" if state == "rejected" else "", state.capitalize()))
                 rows = [("Tool", f'<code>{e(spec["tool"])}</code>'),
-                        ("Source", f'<code>{e(spec["source"])}</code><br><span class="hint">set in bellhop.toml at the '
-                         "bellhop's console. The bellhop installs exactly this release from there, and nothing else."
-                         "</span>"),
+                        ("Source", f'<code>{e(spec["source"])}</code><br><span class="hint">'
+                         + ("Vaultwarden's own image on Docker Hub. The vault fetches exactly this release from "
+                            "there, and nothing else." if vault else
+                            "set in bellhop.toml at the bellhop's console. The bellhop installs exactly this "
+                            "release from there, and nothing else.") + "</span>"),
                         ("Released", f'{e(spec["released"])}<br><a href="{e(release)}" rel="noreferrer">'
                          "Read about this release</a>"),
-                        ("After it", '<span class="hint">Look at the tool\'s allow list: a release can add commands '
-                         "under words you already allow. The earlier version can be put back at the bellhop's "
-                         "console.</span>"),
+                        ("After it", '<span class="hint">'
+                         + ("Vaultwarden stops for about a minute. The vault keeps a copy of its data first, and "
+                            "puts the copy and the earlier version back if the new one does not answer."
+                            if vault else
+                            "Look at the tool's allow list: a release can add commands under words you already "
+                            "allow. The earlier version can be put back at the bellhop's console.") + "</span>"),
                         ("Status", f'<span class="pill {pill[0]}">{e(pill[1])}</span>')]
                 card += ('<dl class="spec">' + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in rows)
                          + "</dl>")
@@ -725,7 +734,7 @@ class Handler(BrokerHandler):
                 card += ('<dl class="spec">' + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in rows)
                          + "</dl>")
             if show_form:
-                button = ("Confirm pairing" if pairing else "Approve this update" if command == "update" else
+                button = ("Confirm pairing" if pairing else "Approve this update" if command in ("update", "vault") else
                           "Approve this tool list" if command == "tools" else
                           "Approve this command" if command else "Approve this route")
                 # One wrapper for the request and the form: on a wide screen they sit side by side.
@@ -735,6 +744,8 @@ class Handler(BrokerHandler):
                          '<p class="intro">A newer release of a tool on the bellhop has been '
                          'out for a few days. The bellhop installs it only if you approve, with your authenticator '
                          'code.</p>' if command == "update" else
+                         '<p class="intro">A newer release of Vaultwarden has been out for a few days. The vault '
+                         'installs it only if you approve, with your authenticator code.</p>' if command == "vault" else
                          '<p class="intro">An agent machine asks to run one more command of a '
                          'tool that is signed in on the bellhop. Check the command, then approve with your '
                          'authenticator code.</p>' if command else
@@ -745,7 +756,7 @@ class Handler(BrokerHandler):
                          f'<input type="hidden" name="token" value="{token}">'
                          + (f'<p class="deadline">{timer(expires - ctx["clock"](), "This link expires in ", "This link has expired")}</p>'
                             if expires else "") +
-                         ("" if pairing or command in ("update", "tools") else
+                         ("" if pairing or command in ("update", "vault", "tools") else
                           '<label for="lasts">Access lasts</label><select id="lasts" name="lasts">'
                           + "".join(f'<option value="{n}">{html.escape(text[0].upper() + text[1:])}</option>'
                                     for n, text in approval_rpc.LASTS.items()) + "</select>") +

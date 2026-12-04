@@ -220,6 +220,18 @@ class LoadRoutesTests(unittest.TestCase):
         with self.assertRaises(routes.RoutesError):
             loaded.validate_owners(["laptop", "bellhop"])
 
+    def test_the_vault_machine_is_named_apart_from_every_other_kind(self):
+        loaded = self.load_text('[security]\nagent_nodes = ["devbox"]\nvault_nodes = ["vault"]\n')
+        self.assertEqual((loaded.vault_nodes, loaded.for_org("infra").vault_nodes), (["vault"], ["vault"]))
+        self.assertEqual(self.load_text('[security]\nagent_nodes = ["devbox"]\n').vault_nodes, [])
+        for bad in ('agent_nodes = ["devbox"]\nvault_nodes = ["devbox"]', 'vault_nodes = "vault"',
+                    'trusted_value_nodes = ["srv"]\nvault_nodes = ["srv"]',
+                    'bellhop_nodes = ["bellhop"]\nvault_nodes = ["bellhop"]'):
+            with self.subTest(bad=bad), self.assertRaises(routes.RoutesError):
+                self.load_text("[security]\n" + bad + "\n")
+        with self.assertRaises(routes.RoutesError):
+            loaded.validate_owners(["laptop", "vault"])
+
     def test_an_aws_route_names_its_region_service_and_role(self):
         role = "@arn:aws:iam::123456789012:role/agent-mcp"
         aws = "sigv4:us-east-1/aws-mcp" + role

@@ -77,3 +77,4 @@ echo
 echo "Vaultwarden is up at: https://${FQDN}"
 echo "Sign-ups are OPEN until you run /opt/vaultwarden/close-signups.sh."
 echo "Later Vaultwarden releases: valetkey-vault update   (asks first; keeps a copy of the data)"
+echo "To approve them on the broker's entry page instead: valetkey-vault --help   (approval)"

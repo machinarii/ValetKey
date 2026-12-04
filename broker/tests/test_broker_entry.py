@@ -320,6 +320,17 @@ class BrokerEntryTest(unittest.TestCase):
             self.assertIn(text, page)
         self.assertNotIn('name="lasts"', page)  # an update is one act, not access that lasts
 
+        vault = dict(update, tool="vaultwarden", source="docker:vaultwarden/server", to="1.38.0")
+        vault["from"] = "1.37.4"
+        ctx["approval_rpc"] = mock.Mock(return_value=(200, {"node": "valetkey-vault", "spec": vault, "state": "pending"}))
+        page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
+        for text in ("Approve a vault update", "The vault valetkey-vault asks to update vaultwarden from 1.37.4 to 1.38.0",
+                     'href="https://github.com/dani-garcia/vaultwarden/releases/tag/1.38.0"', "keeps a copy of its data",
+                     "A newer release of Vaultwarden", "Approve this update", 'name="code"'):
+            self.assertIn(text, page)
+        for text in ('name="lasts"', "npmjs", "bellhop"):
+            self.assertNotIn(text, page)
+
         tools = {"mcp": "buffer", "org": "local", "upstream": "https://mcp.buffer.example",
                  "tools": {"create_post": "change", "delete_post": "delete", "get_stats": "read"}}
         diff = {"first": False, "total": 3, "added": {"delete_post": "delete", "get_stats": "read"},

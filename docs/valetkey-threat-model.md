@@ -241,3 +241,21 @@ secret on the broker; a public one is read over https and adds none.
 `y` at the bellhop's console. What it installs runs as root on the machine that holds the tool
 logins, so the review matters as much there. A private repository adds a second read-only deploy
 key, on the bellhop.
+
+### Vaultwarden updates approved on the entry page
+
+Optional (`valetkey-vault approval`), and unlike the two updaters above it can be approved from
+the entry page, because what an approval can name is far narrower: one version number. The vault
+installs `vaultwarden/server:<version>` from Docker Hub, only a plain version newer than the
+running one, after copying its data. It takes no image name, address, command or code from the
+broker, so the reasoning that rules out page approval for `valetkey-broker update` (push access
+plus a compromised entry service reaches root) does not carry over.
+
+What it adds: a tailnet path from the vault to the broker's front door, where the vault is named
+in `vault_nodes` and can do two things: propose a version and read its own approved versions.
+It gets no route and no key. A compromised broker or entry service could make the vault install
+a genuine newer Vaultwarden release early, or stop Vaultwarden for about a minute once per forged
+approval; it could not choose another image or an older version. That broker already reads the
+vault's items, so this adds little to what it can do. A compromised Docker Hub account or
+Vaultwarden release is the same exposure as `valetkey-vault update` at the console; the 3-day
+wait before a release is proposed gives a bad one time to be withdrawn.
