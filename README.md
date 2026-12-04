@@ -272,7 +272,8 @@ commits and asks before it installs them (`--dry-run` only shows them). On other
 machine is updated and prints the latest public release.
 The vault updates its Vaultwarden with `valetkey-vault update`, which also asks first and keeps a copy of
 the data. If you turn it on (`valetkey-vault approval`), a new Vaultwarden release waits on the broker's
-entry page for your approval instead. `sudo valetkey-broker check` and `sudo valetkey-bellhop check` show each machine's health afterwards.
+entry page for your approval instead. ValetKey's own updates on the broker, the bellhop and the vault can
+wait there too (`web-update on`, off by default). `sudo valetkey-broker check` and `sudo valetkey-bellhop check` show each machine's health afterwards.
 New installations name their machines `valetkey-broker`, `valetkey-vault` and `valetkey-bellhop`; an existing
 installation keeps its names.
 [Update by role](docs/updating-valetkey.md) · [Machine names](docs/updating-valetkey.md#machine-names)

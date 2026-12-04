@@ -627,6 +627,38 @@ class Handler(BrokerHandler):
                         ("Status", f'<span class="pill {pill[0]}">{e(pill[1])}</span>')]
                 card += ('<dl class="spec">' + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in rows)
                          + "</dl>")
+            elif "code" in data["spec"]:
+                spec, state, e = data["spec"], data["state"], html.escape
+                show_form, command, title = state == "pending", "code", "Approve a ValetKey update"
+                role, old, new = spec["code"], spec["from"], spec["to"]
+                machine = "The broker" if role == "broker" else f'The {role} {data["node"]}'
+                sentence = (f'{machine} asks to update its ValetKey code from {old[:7] or "a version it does not know"} '
+                            f'to {new[:7]}.')
+                # built here from a checked owner/name and two commits, never sent in
+                review = (f'https://github.com/{spec["repo"]}/compare/{old}...{new}' if old else
+                          f'https://github.com/{spec["repo"]}/tree/{new}')
+                card = (f'<div class="flow" role="img" aria-label="{e(sentence)}">'
+                        f'<div><span class="hint">ValetKey on:</span><b class="id">'
+                        f'{e(role if role == "broker" else data["node"])}</b></div><span class="to"></span>'
+                        f'<div><span class="hint">Installed now:</span><b class="id">{e(old[:7] or "not known")}</b></div>'
+                        '<span class="to"></span>'
+                        f'<div class="adds"><span class="hint">Would become:</span><b class="id">{e(new[:7])}</b>'
+                        '</div></div>')
+                pill = {"pending": ("pending", "Waiting for approval"), "active": ("active", "Approved")}.get(
+                    state, ("bad" if state == "rejected" else "", state.capitalize()))
+                rows = [("Repository", f'<code>{e(spec["repo"])}</code><br><a href="{e(review)}" rel="noreferrer">'
+                         "Read the changes on GitHub</a>"),
+                        ("Commit", f'<code>{e(new)}</code><br><span class="hint">The {e(role)} fetches exactly this '
+                         "commit from its own repository, and only if it continues the code it runs.</span>"),
+                        ("Changes", (f'{spec["count"]} commits' if spec["count"] != 1 else "1 commit")
+                         + "".join(f'<br><span class="chip">{e(t)}</span>' for t in spec["titles"])
+                         + '<br><span class="hint">The newest titles, as written by whoever pushed them.</span>'),
+                        ("After it", f'<span class="hint">The new code runs as root on the {e(role)}, so read the '
+                         "changes first. The machine keeps a copy of the code it runs and puts it back if the new "
+                         "code does not come up.</span>"),
+                        ("Status", f'<span class="pill {pill[0]}">{e(pill[1])}</span>')]
+                card += ('<dl class="spec">' + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in rows)
+                         + "</dl>")
             elif data["spec"].get("bellhop") == "update":
                 spec, state, e = data["spec"], data["state"], html.escape
                 vault = spec["source"] == approval_rpc.VAULT_SOURCE  # the vault's own Vaultwarden, not a tool on the bellhop
@@ -734,7 +766,7 @@ class Handler(BrokerHandler):
                 card += ('<dl class="spec">' + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in rows)
                          + "</dl>")
             if show_form:
-                button = ("Confirm pairing" if pairing else "Approve this update" if command in ("update", "vault") else
+                button = ("Confirm pairing" if pairing else "Approve this update" if command in ("update", "vault", "code") else
                           "Approve this tool list" if command == "tools" else
                           "Approve this command" if command else "Approve this route")
                 # One wrapper for the request and the form: on a wide screen they sit side by side.
@@ -746,6 +778,8 @@ class Handler(BrokerHandler):
                          'code.</p>' if command == "update" else
                          '<p class="intro">A newer release of Vaultwarden has been out for a few days. The vault '
                          'installs it only if you approve, with your authenticator code.</p>' if command == "vault" else
+                         '<p class="intro">This machine found newer ValetKey code in its repository. It installs '
+                         'it only if you approve, with your authenticator code.</p>' if command == "code" else
                          '<p class="intro">An agent machine asks to run one more command of a '
                          'tool that is signed in on the bellhop. Check the command, then approve with your '
                          'authenticator code.</p>' if command else
@@ -756,7 +790,7 @@ class Handler(BrokerHandler):
                          f'<input type="hidden" name="token" value="{token}">'
                          + (f'<p class="deadline">{timer(expires - ctx["clock"](), "This link expires in ", "This link has expired")}</p>'
                             if expires else "") +
-                         ("" if pairing or command in ("update", "vault", "tools") else
+                         ("" if pairing or command in ("update", "vault", "code", "tools") else
                           '<label for="lasts">Access lasts</label><select id="lasts" name="lasts">'
                           + "".join(f'<option value="{n}">{html.escape(text[0].upper() + text[1:])}</option>'
                                     for n, text in approval_rpc.LASTS.items()) + "</select>") +
@@ -1143,6 +1177,9 @@ class Handler(BrokerHandler):
                     what = (f'{s["total"]} tools to approve' if s["first"] else
                             f'{s["added"]} tools added, {s["removed"]} removed') + f', {s["can_change"]} can change data'
                     p = dict(p, node="route " + s["mcp"])
+                elif "code" in s:
+                    what = f'update ValetKey {s["from"][:7] or "(not known)"} to {s["to"][:7]}'
+                    p = dict(p, node="broker" if s["code"] == "broker" else p["node"])
                 else:
                     what = (f'update {s["tool"]} {s["from"]} to {s["to"]}' if s["bellhop"] == "update" else
                             f'{s["asker"]} asks to run {" ".join([s["tool"], *s["words"]])}')

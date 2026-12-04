@@ -4,6 +4,8 @@ version listed in `broken` never answers, and the "broker" is two files (what it
 it answers a proposal). Nothing here needs root, Docker or a network.
 """
 import datetime
+import io
+import tarfile
 import json
 import os
 import shutil
@@ -25,9 +27,12 @@ esac
 '''
 CURL = r'''#!/bin/bash
 case "$*" in
+  *codeload.github.com*) echo "$*" >> "$FAKE/fetched"; cat "$FAKE/tarball" ;;
+  */compare/*) cat "$FAKE/compare" ;;
+  */commits/*) cat "$FAKE/head" ;;
   *api.github.com*) cat "$FAKE/latest" ;;
   *bellhop-grants*) cat "$FAKE/approved" ;;
-  *route-requests*) echo "$*" >> "$FAKE/proposed"; cat "$FAKE/answer" ;;
+  *route-requests*) { echo "$*"; cat; } >> "$FAKE/proposed"; cat "$FAKE/answer" ;;
   *) if grep -qxF "$(cat "$FAKE/running")" "$FAKE/broken" 2>/dev/null; then printf 000; else printf 200; fi ;;
 esac
 '''
@@ -152,6 +157,80 @@ class VaultUpdateTests(unittest.TestCase):
         out = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days_out, hours=1)
         (self.fake / "latest").write_text(json.dumps({"tag_name": version, "published_at": out.strftime("%Y-%m-%dT%H:%M:%SZ")}))
         return out.date().isoformat()
+
+    def code(self, *words):
+        return self.run_tool("web-update", *words)
+
+    def test_the_vaults_own_files_come_from_a_commit_it_proposed_and_the_owner_approved(self):
+        a, b, c, d = ("a" * 40, "b" * 40, "c" * 40, "d" * 40)
+        repo = "https://github.com/example/valetkey.git"
+        (self.dir / "valetkey-vault.sh").write_text("#!/bin/bash\n# old\n")
+        (self.dir / "client").mkdir()
+        (self.dir / "client/broker").write_text("old\n")
+        files = {"deploy/vaultwarden/valetkey-vault.sh": TOOL.read_text() + "# new\n",
+                 "deploy/vaultwarden/vaultwarden-setup.sh": "#!/bin/bash\n", "client/broker": "new\n",
+                 "client/install-version-tools": '#!/bin/bash\necho ran > "$FAKE/tools-ran"\n',
+                 "install.sh": "exit 1\n", "README.md": "not for the vault\n"}
+        with tarfile.open(self.fake / "tarball", "w:gz") as tar:
+            for name, text in files.items():
+                info = tarfile.TarInfo("valetkey-" + b + "/" + name)
+                info.size = len(text.encode())
+                tar.addfile(info, io.BytesIO(text.encode()))
+        for bad in ("https://evil.example/x.git", "https://github.com/example/valetkey", "https://github.com/../x.git"):
+            self.assertNotEqual(self.code(bad).returncode, 0, bad)
+        self.assertIn("turn on approval first", self.code(repo).stderr)
+        (self.dir / "approval-broker").write_text(self.BROKER + "\n")
+
+        def sent():
+            text = (self.fake / "proposed").read_text()
+            return json.loads(text[text.rindex('{"'):])
+        (self.fake / "head").write_text(json.dumps({"sha": a}))
+        r = self.code(repo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(sent(), {"valetkey": "update", "repo": "example/valetkey", "from": "", "to": a, "count": 0,
+                                  "titles": []})  # what runs here is not known yet: nothing to compare with
+        (self.fake / "head").write_text(json.dumps({"sha": b}))
+        self.release("1.37.4", 30)
+        # Approved, but not proposed by this machine, or for another repository: ignored.
+        self.approve((c, {"tool": "valetkey", "source": "git:example/valetkey"}),
+                     (b, {"tool": "valetkey", "source": "git:evil/valetkey"}), (b, {}))
+        r = self.run_tool("approval", "run")  # the hourly pass does Vaultwarden and these files
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(sent()["to"], b)
+        self.assertFalse((self.fake / "fetched").exists())
+        self.assertNotIn("pull", self.log())  # nor does an approval for ValetKey touch Vaultwarden
+        self.approve((b, {"id": "e" * 40, "tool": "valetkey", "source": "git:example/valetkey"}))
+        r = self.run_tool("approval", "run")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"ValetKey {b[:7]} installed on the vault", r.stdout)
+        self.assertIn(f"codeload.github.com/example/valetkey/tar.gz/{b}", (self.fake / "fetched").read_text())
+        self.assertTrue((self.dir / "valetkey-vault.sh").read_text().endswith("# new\n"))
+        self.assertEqual(((self.dir / "client/broker").read_text(), (self.dir / "COMMIT").read_text()), ("new\n", b + "\n"))
+        self.assertEqual((self.dir / "code-before/valetkey-vault.sh").read_text(), "#!/bin/bash\n# old\n")
+        self.assertEqual((self.dir / "code-before/client/broker").read_text(), "old\n")
+        self.assertTrue((self.fake / "tools-ran").exists())
+        self.assertFalse((self.dir / "README.md").exists() or (self.dir / "install.sh").exists())
+        (self.fake / "fetched").unlink()
+        self.approve((a, {"id": "f" * 40, "tool": "valetkey", "source": "git:example/valetkey"}))  # never back to an earlier one
+        (self.fake / "head").write_text(json.dumps({"sha": d}))
+        compare = {"status": "ahead", "total_commits": 12, "files": [{"filename": "README.md"}],
+                   "commits": [{"commit": {"message": f"Title {n} \u2019\x1b[2J\n\nbody"}} for n in range(12)]}
+        (self.fake / "compare").write_text(json.dumps(compare))
+        r = self.run_tool("approval", "run")
+        self.assertIn("change nothing on the vault", r.stdout)
+        self.assertEqual((sent()["to"], (self.fake / "fetched").exists()), (b, False))
+        compare["files"].append({"filename": "deploy/vaultwarden/valetkey-vault.sh"})
+        (self.fake / "compare").write_text(json.dumps(compare))
+        r = self.run_tool("approval", "run")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(sent(), {"valetkey": "update", "repo": "example/valetkey", "from": b, "to": d, "count": 12,
+                                  "titles": [f"Title {n} [2J" for n in range(11, 1, -1)]})
+        (self.fake / "compare").write_text(json.dumps(dict(compare, status="diverged")))
+        r = self.run_tool("approval", "run")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("does not continue the installed commit", r.stderr)
+        self.assertEqual(self.code("off").returncode, 0)
+        self.assertEqual(self.run_tool("approval", "run").returncode, 0)
 
     def approve(self, *updates):
         (self.fake / "approved").write_text(json.dumps({"grants": [], "updates": [

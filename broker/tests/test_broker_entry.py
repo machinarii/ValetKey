@@ -331,6 +331,22 @@ class BrokerEntryTest(unittest.TestCase):
         for text in ('name="lasts"', "npmjs", "bellhop"):
             self.assertNotIn(text, page)
 
+        code = {"code": "bellhop", "repo": "example/valetkey", "from": "a" * 40, "to": "b" * 40, "count": 2,
+                "titles": ["Fix <one>", "Add two"]}
+        ctx["approval_rpc"] = mock.Mock(return_value=(200, {"node": "bellhop", "spec": code, "state": "pending"}))
+        page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
+        for text in ("Approve a ValetKey update", "The bellhop bellhop asks to update its ValetKey code from aaaaaaa to bbbbbbb",
+                     f'href="https://github.com/example/valetkey/compare/{"a" * 40}...{"b" * 40}"', f'<code>{"b" * 40}</code>',
+                     "2 commits", "Fix &lt;one&gt;", "runs as root on the bellhop", "Approve this update", 'name="code"'):
+            self.assertIn(text, page)
+        self.assertNotIn('name="lasts"', page)
+        ctx["approval_rpc"].return_value = (200, {"node": "-", "state": "pending",
+                                                  "spec": dict(code, code="broker", count=0, titles=[], **{"from": ""})})
+        page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
+        for text in ("The broker asks to update its ValetKey code from a version it does not know to bbbbbbb",
+                     f'href="https://github.com/example/valetkey/tree/{"b" * 40}"'):
+            self.assertIn(text, page)
+
         tools = {"mcp": "buffer", "org": "local", "upstream": "https://mcp.buffer.example",
                  "tools": {"create_post": "change", "delete_post": "delete", "get_stats": "read"}}
         diff = {"first": False, "total": 3, "added": {"delete_post": "delete", "get_stats": "read"},

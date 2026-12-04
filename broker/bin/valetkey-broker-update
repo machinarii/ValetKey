@@ -3,10 +3,13 @@
 #        sudo valetkey-broker setup git@github.com:<owner>/<repo>.git [branch]       (private repository)
 #        sudo valetkey-broker update
 #        sudo valetkey-broker rollback
-#        sudo valetkey-bellhop setup ... | update | rollback    (on the bellhop: this script with --bellhop)
-# Updates the broker's ValetKey code from its repository, from the broker's own console only.
-# Nothing on the network can start an install: anyone who can push to the repository would
-# otherwise run code as root here.
+#        sudo valetkey-broker web-update on | off | run
+#        sudo valetkey-bellhop setup ... | update | rollback | web-update ...   (on the bellhop: this script with --bellhop)
+# Updates the broker's ValetKey code from its repository, from the broker's own console.
+# Nothing on the network can start an install, or anyone who can push to the repository would
+# run code as root here. The one exception is off until the owner turns it on (web-update): then
+# a commit the owner approved on the broker's entry page, with an authenticator code, is installed
+# by the hourly pass. Nothing else that arrives over the network is.
 #
 # setup    once. An https address (a public repository) needs no key: it only writes
 #          /etc/valetkey-broker/update.env. A git@ address (a private repository) makes a read-only
@@ -19,18 +22,24 @@
 #          and puts the previous code back if they do not. Nothing from the repository is run
 #          before the "y".
 # rollback puts back the code the last install replaced, for an update that starts but misbehaves.
+# web-update  on: once an hour this machine fetches its branch, tells the broker's approval page
+#          about a newer commit, and installs the commit the owner approved there, in the same
+#          steps as install. Only a commit on the branch that continues the installed code counts;
+#          a rewritten branch or an update with manual steps is left for the console. off: back to
+#          the console only. run: one pass now.
 set -euo pipefail
 umask 077
 # --bellhop: the same steps for the bellhop's code. Its settings are in /etc/bellhop, its installer is
 # bellhop/install-bellhop.sh, and that installer's own check (it ends by calling the bellhop) is the verdict.
 role=broker cmd=valetkey-broker etc=valetkey-broker
 if [ "${1:-}" = --bellhop ]; then role=bellhop cmd=valetkey-bellhop etc=bellhop; shift; fi
-usage="usage: $cmd setup <https://github.com/|git@github.com:><owner>/<repo>.git [branch] | update [-n|--dry-run] | rollback"
+usage="usage: $cmd setup <https://github.com/|git@github.com:><owner>/<repo>.git [branch] | update [-n|--dry-run] | rollback | web-update on|off|run"
 help() {
   cat <<EOF
 usage: sudo $cmd update [-n|--dry-run]
        sudo $cmd setup REPOSITORY [BRANCH]
        sudo $cmd rollback
+       sudo $cmd web-update on|off|run
 
 Updates the $role's ValetKey code from its repository, from this machine's own console.
 
@@ -44,12 +53,16 @@ commands:
                   git@github.com:OWNER/REPO.git for a private one: makes a read-only deploy key
                   and prints the public half to add on GitHub.
   rollback        put back the code the last update replaced.
+  web-update      on: once an hour, tell the broker's entry page about a newer commit and install
+                  the one you approved there with your authenticator code, in the same steps as
+                  update. off: updates from this console only again. run: one pass now.
 
 options:
   -n, --dry-run   with update: show what would be installed, then stop. Nothing is installed.
   -h, --help      show this help
 
-There is no --yes: nothing from the repository runs before you answer y here.
+There is no --yes: nothing from the repository runs before you answer y here, or approve
+that commit on the broker's entry page after web-update on.
 EOF
 }
 for arg in "$@"; do case $arg in -h|--help) help; exit 0 ;; esac; done
@@ -67,6 +80,7 @@ units=$root/etc/systemd/system
 repo=$state/repo.git
 backup=$state/backup
 marker=$state/in-progress
+web=valetkey-broker-update-web  # the hourly pass of web-update; its units count as this role's own files
 START_WAIT=${BROKER_START_WAIT:-90}
 PORTS="8441 8442 8443 443"
 ours=(-name 'valetkey-broker-*')  # this role's own files in $sbin and $units
@@ -178,14 +192,9 @@ cmd_setup() {
   echo "3. Then: sudo $cmd update"
 }
 
-cmd_install() {
-  local only=''
-  case ${1:-} in
-    '') ;;
-    -n|--dry-run) only=yes ;;
-    *) echo "$usage" >&2; exit 2 ;;
-  esac
-  local url='' branch=main key val tmp new cur short answer='' staged before count epoch_new epoch_cur why
+fetch_head() {  # $1: yes for a dry run. Sets url, branch, new (the branch's newest commit), short and cur (installed).
+  local only=$1 key val tmp
+  url='' branch=main
   [ -f "$conf" ] || fail "not set up: sudo $cmd setup https://github.com/<owner>/<repo>.git"
   while IFS='=' read -r key val; do  # read, never sourced
     case $key in UPDATE_REPO) url=$val ;; UPDATE_BRANCH) branch=$val ;; esac
@@ -221,6 +230,23 @@ cmd_install() {
   short=${new:0:7}
   cur=$(cat "$libexec/COMMIT" 2>/dev/null || true)
   [[ $cur =~ ^[0-9a-f]{40}$ ]] || cur=''
+}
+
+manual_steps() {  # the new commit needs something done by hand first (broker/CONFIG_EPOCH changed)
+  local epoch_new epoch_cur
+  epoch_new=$(git_ -C "$repo" show "$new:broker/CONFIG_EPOCH" 2>/dev/null || true)
+  epoch_cur=$(cat "$libexec/CONFIG_EPOCH" 2>/dev/null || true)
+  [ $role = broker ] && [ -n "$cur" ] && [ "$epoch_new" != "$epoch_cur" ]
+}
+
+cmd_install() {
+  local only='' answer='' count
+  case ${1:-} in
+    '') ;;
+    -n|--dry-run) only=yes ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+  fetch_head "$only"
   if [ "$new" = "$cur" ]; then
     ok "already up to date ($short)"
     return 0
@@ -243,9 +269,7 @@ cmd_install() {
   else
     echo "Review:    the $role does not know what it runs, so there is no diff. Review commit $short."
   fi
-  epoch_new=$(git_ -C "$repo" show "$new:broker/CONFIG_EPOCH" 2>/dev/null || true)
-  epoch_cur=$(cat "$libexec/CONFIG_EPOCH" 2>/dev/null || true)
-  if [ $role = broker ] && [ -n "$cur" ] && [ "$epoch_new" != "$epoch_cur" ]; then
+  if manual_steps; then
     echo "WARNING: this update needs manual steps first (broker/CONFIG_EPOCH changed)."
     echo "         Read \"Updating ValetKey\" in the new README and do them before typing y."
   fi
@@ -263,7 +287,11 @@ cmd_install() {
     esac
   done
 
-  # --- from here the commit is approved ---
+  apply
+}
+
+apply() {  # installs $new. The caller has the owner's yes for exactly that commit.
+  local staged before why p
   staged=$state/staged
   rm -rf "$staged"
   mkdir -p "$staged"
@@ -319,8 +347,109 @@ except (OSError, ValueError, RoutesError) as err:
   echo "Next: sudo $cmd check"
 }
 
+broker_url() {  # a bellhop asks the broker bellhop.toml names
+  sed -n 's|^broker *= *"\(https://[a-z0-9.-]*\)" *\(#.*\)\{0,1\}$|\1|p' "$root/etc/bellhop/bellhop.toml" | head -1
+}
+
+approvals() {  # the broker's answer: {"updates": [...]}, the updates the owner approved for this machine
+  if [ $role = broker ]; then "$libexec/bin/valetkey-broker-approval" update-approved
+  else curl -fsS --max-time 30 "$1/entry/v1/bellhop-grants"; fi
+}
+
+propose() {  # the proposal on stdin; prints the status: 201 filed, 409 approved already, 403 refused
+  if [ $role = broker ]; then "$libexec/bin/valetkey-broker-approval" update-propose
+  else curl -sS -o /dev/null -w '%{http_code}' --max-time 30 -H 'Content-Type: application/json' \
+         --data-binary @- "$1/entry/v1/route-requests"; fi
+}
+
+cmd_web() {
+  local burl='' slug reply list id commit head count status
+  case ${1:-} in
+    off)
+      systemctl disable --now "$web.timer" >/dev/null 2>&1 || true
+      rm -f "${units:?}/${web:?}.service" "${units:?}/${web:?}.timer"
+      systemctl daemon-reload
+      ok "web approval of updates is off; updates need: sudo $cmd update"
+      return 0 ;;
+    on|run) ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+  [ -f "$conf" ] || fail "not set up: sudo $cmd setup https://github.com/<owner>/<repo>.git"
+  if [ $role = bellhop ]; then
+    burl=$(broker_url)
+    [ -n "$burl" ] || fail "/etc/bellhop/bellhop.toml names no broker: add  broker = \"https://valetkey-broker.<tailnet>.ts.net\""
+  fi
+  if [ "$1" = on ]; then
+    # HOME: a system service has none, and git wants one.
+    printf '%s\n' '[Unit]' "Description=ValetKey $role: install the update the owner approved, propose a newer one" \
+      'After=network-online.target' '[Service]' 'Type=oneshot' 'Environment=HOME=/root' \
+      "ExecStart=$(readlink -f "$0")$([ $role = broker ] || echo ' --bellhop') web-update run" > "$units/$web.service"
+    printf '%s\n' '[Unit]' "Description=ValetKey $role: hourly look for an approved update" \
+      '[Timer]' 'OnCalendar=hourly' 'RandomizedDelaySec=600' 'Persistent=true' '[Install]' 'WantedBy=timers.target' \
+      > "$units/$web.timer"
+    chmod 644 "$units/$web.service" "$units/$web.timer"
+    systemctl daemon-reload
+    systemctl enable --now "$web.timer" >/dev/null
+    ok "web approval of updates is on: this $role looks once an hour"
+  fi
+
+  fetch_head ''
+  [[ $url =~ ^(https://github\.com/|git@github\.com:)(.+)\.git$ ]] || fail "web approval needs a repository on GitHub in $conf"
+  slug=${BASH_REMATCH[2]}
+  reply=$(approvals "$burl") || fail "could not ask the broker for approved updates"
+  # What the broker hands back is checked here again: only this repository and whole commit names count.
+  list=$(/usr/bin/python3 -I -c '
+import json, re, sys
+for u in json.load(sys.stdin)["updates"]:
+    if (u.get("tool"), u.get("source")) == ("valetkey", "git:" + sys.argv[1]) and all(
+            isinstance(u.get(k), str) and re.fullmatch("[0-9a-f]{40}", u[k]) for k in ("id", "version")):
+        print(u["id"], u["version"])
+' "$slug" <<< "$reply") || fail "the broker's answer was not a list of updates"
+  head=$new
+  while read -r -u 3 id commit; do  # fd 3: the installer must not read the list
+    [ -n "$id" ] && ! grep -qxF "$id" "$state/web-done" 2>/dev/null || continue
+    echo "$id" >> "$state/web-done"  # an approval is used once, also when the commit fails to start
+    [ "$commit" != "$cur" ] || continue
+    # Only a commit on the fetched branch that continues the installed code: never sideways or back.
+    if ! git_ -C "$repo" merge-base --is-ancestor "$commit" "$head" 2>/dev/null \
+        || { [ -n "$cur" ] && ! git_ -C "$repo" merge-base --is-ancestor "$cur" "$commit" 2>/dev/null; }; then
+      echo "note  approved commit ${commit:0:7} is not on $branch after the installed code: not installed"
+      continue
+    fi
+    echo "Approved on the broker's page: ${cur:0:7} -> ${commit:0:7}"
+    new=$commit short=${commit:0:7}
+    apply
+    cur=$commit
+  done 3<<< "$list"
+
+  new=$head short=${head:0:7}
+  [ "$new" != "$cur" ] || { ok "up to date ($short)"; return 0; }
+  count=0
+  if [ -n "$cur" ]; then
+    git_ -C "$repo" merge-base --is-ancestor "$cur" "$new" 2>/dev/null \
+      || fail "$branch was rewritten or moved backwards: review it and update at this console (sudo $cmd update)"
+    ! manual_steps || fail "$short needs manual steps first: read \"Updating ValetKey\" and update at this console (sudo $cmd update)"
+    count=$(git_ -C "$repo" rev-list --count "$cur..$new")
+  fi
+  # Titles are the pusher's text: printable ASCII only, the newest ten.
+  status=$( { [ -z "$cur" ] || git_ -C "$repo" log --no-decorate --format=%s -n 10 "$cur..$new"; } \
+    | LC_ALL=C tr -cd '\n\40-\176' | /usr/bin/python3 -I -c '
+import json, sys
+titles = [t.strip()[:120] for t in sys.stdin.read().splitlines() if t.strip()]
+print(json.dumps({"valetkey": "update", "repo": sys.argv[1], "from": sys.argv[2], "to": sys.argv[3],
+                  "count": int(sys.argv[4]), "titles": titles}))
+' "$slug" "$cur" "$new" "$count" | propose "$burl") || status=000
+  case $status in
+    201) ok "$short proposed: approve it on the broker's entry page" ;;
+    409) ok "$short was approved and tried before; to try it again: sudo $cmd update" ;;
+    403) echo "      $short not proposed: you rejected it, or the broker does not name this machine as a $role" ;;
+    *) fail "the broker did not take the proposal for $short ($status)" ;;
+  esac
+}
+
 case ${1:-} in
   setup) shift; cmd_setup "$@" ;;
+  web-update) shift; cmd_web "$@" ;;
   install|update) shift; cmd_install "$@" ;;
   rollback) restore; ok "previous code restored$check" ;;
   *) echo "$usage" >&2; exit 2 ;;

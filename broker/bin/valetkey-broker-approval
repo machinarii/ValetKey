@@ -46,12 +46,19 @@ def add(text):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["pair", "add", "devices", "commands", "remove-command"])
+    parser.add_argument("action", choices=["pair", "add", "devices", "commands", "remove-command",
+                                           "update-propose", "update-approved"])
     parser.add_argument("owner", nargs="?", help="Tailscale name of the device (add also takes its address); "
                         "for remove-command, the ID that commands lists")
     args = parser.parse_args()
     if os.getuid() != 0:
         sys.exit("Run from the broker console with sudo.")
+    if args.action == "update-approved":  # for valetkey-broker-update: the commits approved for the broker's own code
+        status, value = request({"op": "code-approved"})
+        sys.exit(value if status != 200 else print(json.dumps({"updates": value})))
+    if args.action == "update-propose":  # the proposal on stdin; prints the status the entry page would give
+        status, _ = request({"op": "code-propose", "spec": json.load(sys.stdin)})
+        return print(201 if status == 200 else status)
     if args.action == "devices":
         for name, (system, _) in sorted(devices(tailnet()).items()):
             print(f"{name}  {system}".rstrip())

@@ -143,7 +143,7 @@ def how_to_update(here):
 # On the broker, `valetkey-broker <word> ...` runs the broker tool of that name.
 BROKER_TOOLS = {"routes": ["valetkey-broker-routes"], "login": ["valetkey-broker-login"], "check": ["valetkey-broker-check"],
                 "approval": ["valetkey-broker-approval"], "rollback": ["valetkey-broker-update", "rollback"],
-                "setup": ["valetkey-broker-update", "setup"]}
+                "setup": ["valetkey-broker-update", "setup"], "web-update": ["valetkey-broker-update", "web-update"]}
 
 
 def broker_tool(argv):
@@ -155,7 +155,7 @@ def broker_tool(argv):
         return
     if os.access(path, os.X_OK):
         os.execv(path, [path, *tool[1:], *argv[1:]])
-    elif path == BROKER_UPDATE and os.access(BELLHOP_UPDATE, os.X_OK):  # setup and rollback on a bellhop
+    elif path == BROKER_UPDATE and os.access(BELLHOP_UPDATE, os.X_OK):  # setup, rollback and web-update on a bellhop
         os.execv(BELLHOP_UPDATE, [BELLHOP_UPDATE, "--bellhop", *tool[1:], *argv[1:]])
 
 
@@ -443,7 +443,8 @@ GROUPS = [("this machine", ["update", "role", "version", "latest-version"]),
           ("routes", ["request-route", "join-route", "model"]),
           ("setup and rules", ["set-url", "guide"])]
 UPDATER_WORDS = [("setup REPOSITORY", "say where updates come from (once)"),
-                 ("rollback", "put back the code the last update replaced")]
+                 ("rollback", "put back the code the last update replaced"),
+                 ("web-update on|off|run", "approve updates on the broker's entry page instead (off by default)")]
 SERVER_WORDS = {"bellhop": UPDATER_WORDS, "broker": UPDATER_WORDS + [
     ("routes check|install", "check the route files; apply them"),
     ("login ORG EMAIL", "sign a broker service in to the vault (hidden prompt)"),

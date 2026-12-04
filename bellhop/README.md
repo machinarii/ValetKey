@@ -213,6 +213,12 @@ setup <repository>` once, then `sudo valetkey-bellhop update`. It shows what wou
 first and puts the previous code back if the new one does not start. See
 [Updating ValetKey](../docs/updating-valetkey.md#updating-the-broker-in-one-command).
 
+With `sudo valetkey-bellhop web-update on` (off by default) that question moves to the broker's entry page: once
+an hour the bellhop proposes newer code there and installs the commit you approved with your
+authenticator code. It needs the same three things as a web-approved command: `broker` in
+`bellhop.toml`, the bellhop in the broker's `bellhop_nodes`, and the tailnet grant to the broker.
+[What it changes](../docs/valetkey-threat-model.md#valetkey-updates-approved-on-the-entry-page).
+
 In the tailnet policy, add `"tag:bellhop": ["autogroup:admin"]` to `tagOwners` and one grant from
 `tag:agent` to `tag:bellhop` on `tcp:443`. Nothing else should reach the bellhop. The bellhop
 itself reaches the broker only if you use [web approvals](#approving-a-new-command-on-the-web).

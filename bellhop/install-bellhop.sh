@@ -107,11 +107,11 @@ install -m 755 "$repo/broker/broker_front.py" "$repo/bellhop/server.py" "$repo/b
   "$repo/broker/bin/valetkey-broker-cert" "$repo/broker/bin/valetkey-broker-update" "$lib/"
 install -m 644 "$repo/bellhop/bellhop.example.toml" /etc/bellhop/bellhop.example.toml
 # valetkey-bellhop: the bellhop's own commands (check, --requests, --done ID) without the long path,
-# and setup, update and rollback of its own code: the broker's updater, told it is on the bellhop.
+# and setup, update, rollback and web-update of its own code: the broker's updater, told it is on the bellhop.
 cat > /usr/local/sbin/valetkey-bellhop <<EOF
 #!/bin/sh
 case "\${1:-}" in
-  setup|update|rollback) exec $lib/valetkey-broker-update --bellhop "\$@" ;;
+  setup|update|rollback|web-update) exec $lib/valetkey-broker-update --bellhop "\$@" ;;
   check) exec /usr/bin/python3 -I $lib/server.py --config /etc/bellhop/bellhop.toml --check ;;
 esac
 exec /usr/bin/python3 -I $lib/server.py --config /etc/bellhop/bellhop.toml "\$@"

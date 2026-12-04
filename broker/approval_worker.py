@@ -14,12 +14,12 @@ import sys
 
 if __package__:
     from .brokerlib.approval_rpc import SOCKET, LIMIT
-    from .brokerlib.approvals import Approvals, Refused
+    from .brokerlib.approvals import Approvals, BROKER, Refused
     from .brokerlib.identity import Whois
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from brokerlib.approval_rpc import SOCKET, LIMIT
-    from brokerlib.approvals import Approvals, Refused
+    from brokerlib.approvals import Approvals, BROKER, Refused
     from brokerlib.identity import Whois
 
 
@@ -33,9 +33,13 @@ def install(org, route):
 
 def dispatch(store, identity, msg, admin):
     op = msg["op"]
-    if op in ("open-pair", "bellhop-list", "bellhop-remove"):
+    if op in ("open-pair", "bellhop-list", "bellhop-remove", "code-propose", "code-approved"):
         if not admin:
             raise Refused(403, "broker console required")
+        if op == "code-propose":  # the broker's own updater, as root: a newer commit of the broker's code
+            return store.propose(BROKER, msg["spec"])
+        if op == "code-approved":
+            return store.bellhop_updates(BROKER)
         if op == "bellhop-list":
             return store.bellhop_grants()
         return store.remove_bellhop_grant(msg["id"]) if op == "bellhop-remove" else store.open_pairing(msg["owner"])

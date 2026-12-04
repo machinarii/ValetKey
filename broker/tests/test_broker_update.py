@@ -4,6 +4,7 @@ The fixture repository carries the real brokerlib (for the config check) and a s
 that copies its own payload into the fake libexec and decides which ports "listen" afterwards.
 ss, systemctl and valetkey-broker-routes are stubs; nothing here needs root, systemd or a network.
 """
+import json
 import os
 import shutil
 import subprocess
@@ -242,6 +243,108 @@ class BrokerUpdateTests(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn("rejects /etc/bellhop/bellhop.toml", r.stderr)
         self.assertEqual(self.payload(), "old\n")
+
+    GITHUB = "https://github.com/example/valetkey.git"
+
+    def web(self, *words, role=()):
+        """web-update with the repository named as on GitHub (git is told where that really is) and
+        the broker as two files: what it approved and how it answers a proposal."""
+        etc = self.root / ("etc/bellhop" if role else "etc/valetkey-broker")
+        (etc / "update.env").write_text(f"UPDATE_REPO={self.GITHUB}\nUPDATE_BRANCH=main\n")
+        env = dict(self.env, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0=f"url.{self.src}.insteadOf",
+                   GIT_CONFIG_VALUE_0=self.GITHUB)
+        return sh("bash", str(TOOL), *role, "web-update", *words, env=env)
+
+    def approve(self, *updates):
+        (self.root / "approved").write_text(json.dumps({"grants": [], "updates": [
+            {"id": f"{n:040x}", "tool": "valetkey", "source": "git:example/valetkey", "version": v, **more}
+            for n, (v, more) in enumerate(updates, 1)]}))
+
+    def proposed(self):
+        text = (self.root / "proposed").read_text()
+        return json.loads(text[text.index('{"'):])
+
+    def test_web_update_proposes_the_newest_commit_and_installs_only_the_one_approved(self):
+        (self.libexec / "bin").mkdir()
+        self.stub("root/usr/local/libexec/valetkey-broker/bin/valetkey-broker-approval",
+                  'case $1 in update-approved) cat "$BROKER_UPDATE_ROOT/approved" ;;\n'
+                  'update-propose) cat > "$BROKER_UPDATE_ROOT/proposed"; cat "$BROKER_UPDATE_ROOT/answer" ;; esac')
+        self.approve()
+        (self.root / "answer").write_text("201\n")
+        r = self.web("on")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("up to date", r.stdout)
+        units = self.root / "etc/systemd/system"
+        self.assertIn(f"ExecStart={TOOL} web-update run", (units / "valetkey-broker-update-web.service").read_text())
+        second = self.commit("second \x1b[2J title", payload="new\n")
+        r = self.web("run")
+        self.assertIn("proposed: approve it on the broker's entry page", r.stdout)
+        self.assertEqual(self.proposed(), {"valetkey": "update", "repo": "example/valetkey", "from": self.first,
+                                           "to": second, "count": 1, "titles": ["second [2J title"]})
+        self.assertEqual(self.payload(), "old\n")  # a proposal installs nothing
+        # What the broker hands back is checked here: another repository, a tool, a commit that is not on the branch.
+        self.git("checkout", "--quiet", "-b", "side", self.first)
+        side = self.commit("pushed to another branch", payload="side\n")
+        self.git("checkout", "--quiet", "main")
+        self.approve((second, {"source": "git:evil/valetkey"}), (second, {"tool": "vercel"}), (side, {}),
+                     ("f" * 40, {}), ("main", {}), (second, {"id": "../x"}))
+        r = self.web("run")
+        self.assertEqual((r.returncode, self.payload()), (0, "old\n"), r.stdout + r.stderr)
+        self.assertEqual(r.stdout.count("not installed"), 2)  # the side commit and the unknown one
+        third = self.commit("third", payload="newer\n")
+        self.approve((second, {"id": "a" * 40}))
+        r = self.web("run")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"Approved on the broker's page: {self.first[:7]} -> {second[:7]}", r.stdout)
+        self.assertEqual(self.payload(), "new\n")  # the commit that was approved, not the branch's newest
+        self.assertEqual((self.libexec / "COMMIT").read_text().strip(), second)
+        self.assertEqual((self.proposed()["from"], self.proposed()["to"]), (second, third))
+        self.approve((second, {"id": "a" * 40}), (self.first, {"id": "b" * 40}))  # never backwards
+        r = self.web("run")
+        self.assertEqual((self.libexec / "COMMIT").read_text().strip(), second, r.stdout)
+
+        # A commit that does not come up is put back, and its approval is not tried again.
+        broken = self.commit("broken", payload="bad\n", ports="8441\n")
+        self.approve((broken, {"id": "c" * 40}))
+        r = self.web("run")
+        self.assertEqual((r.returncode, self.payload()), (1, "new\n"), r.stdout)
+        (self.root / "answer").write_text("409\n")
+        r = self.web("run")
+        self.assertEqual((r.returncode, self.payload()), (0, "new\n"), r.stdout + r.stderr)
+        self.assertIn("approved and tried before", r.stdout)
+        # Manual steps and a rewritten branch are left for the console.
+        self.commit("needs steps", broker__CONFIG_EPOCH="2\n")
+        self.assertIn("needs manual steps first", self.web("run").stderr)
+        (self.libexec / "COMMIT").write_text("0" * 40 + "\n")
+        self.assertIn("rewritten or moved backwards", self.web("run").stderr)
+        self.assertEqual(self.web("off").returncode, 0)
+        self.assertFalse((units / "valetkey-broker-update-web.timer").exists())
+        self.assertEqual(self.web("sometimes").returncode, 2)
+
+    def test_a_bellhop_asks_the_broker_named_in_its_settings(self):
+        self.bellhop()
+        self.assertIn("names no broker", self.web("run", role=("--bellhop",)).stderr)
+        with open(self.root / "etc/bellhop/bellhop.toml", "a") as f:
+            f.write('broker = "https://valetkey-broker.example.ts.net"\n')
+        self.stub("bin/curl", 'case "$*" in *bellhop-grants*) cat "$BROKER_UPDATE_ROOT/approved" ;;\n'
+                  '*route-requests*) echo "$*" > "$BROKER_UPDATE_ROOT/proposed"; cat >> "$BROKER_UPDATE_ROOT/proposed"; '
+                  'printf 201 ;; esac')
+        new = self.bellhop_commit("second", payload="new\n")
+        self.approve()
+        r = self.web("on", role=("--bellhop",))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"ExecStart={TOOL} --bellhop web-update run",
+                      (self.root / "etc/systemd/system/valetkey-broker-update-web.service").read_text())
+        self.assertIn("https://valetkey-broker.example.ts.net/entry/v1/route-requests", (self.root / "proposed").read_text())
+        self.assertEqual((self.proposed()["to"], self.payload()), (new, "old\n"))
+        self.approve((new, {}))
+        r = self.web("run", role=("--bellhop",))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.bellhop_files(), ("new\n", "new\n", "old\n", True))
+        self.assertIn("up to date", r.stdout)
+        # A rollback keeps the hourly pass: its units are among the files put back.
+        r = sh("bash", str(TOOL), "--bellhop", "rollback", env=self.env)
+        self.assertTrue((self.root / "etc/systemd/system/valetkey-broker-update-web.timer").exists())
 
     def test_setup_for_a_public_repository_needs_no_key(self):
         r = sh("bash", str(TOOL), "setup", "https://github.com/acme/valetkey.git", env=self.env)

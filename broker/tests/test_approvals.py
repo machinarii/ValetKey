@@ -372,6 +372,61 @@ class ApprovalTests(unittest.TestCase):
             self.store.propose("vault", ask)
         self.assertEqual(refused.exception.status, 409)
 
+    def test_a_valetkey_update_names_one_commit_and_is_fetched_by_the_machine_that_asked(self):
+        self.routes.write_text('[security]\nagent_nodes=["devbox"]\nbellhop_nodes=["bellhop"]\nvault_nodes=["vault"]\n')
+        seed = self.enroll()
+        a, b, c = "a" * 40, "b" * 40, "c" * 40
+        ask = {"valetkey": "update", "repo": "example/valetkey", "from": a, "to": b, "count": 2,
+               "titles": ["Fix one", "Add two"]}
+        for who, spec, status in (
+                ("devbox", ask, 403), ("laptop", ask, 403),
+                ("bellhop", dict(ask, repo="https://evil.example/x.git"), 400), ("bellhop", dict(ask, repo="../x"), 400), ("bellhop", dict(ask, repo="example/.."), 400),
+                ("bellhop", dict(ask, to="main"), 400), ("bellhop", dict(ask, to=a), 400),
+                ("bellhop", dict(ask, to=b[:39]), 400), ("bellhop", dict(ask, count="2"), 400),
+                ("bellhop", dict(ask, titles=["x"] * 11), 400), ("bellhop", dict(ask, titles=["\x1b[2J"]), 400),
+                ("bellhop", dict(ask, titles=["x" * 121]), 400), ("bellhop", dict(ask, command="sh"), 400),
+                ("bellhop", dict(ask, **{"from": "old"}), 400)):
+            with self.subTest(who=who, spec=spec), self.assertRaises(Refused) as refused:
+                self.store.propose(who, spec)
+            self.assertEqual(refused.exception.status, status)
+        kept = {"code": "bellhop", "repo": "example/valetkey", "from": a, "to": b, "count": 2,
+                "titles": ["Fix one", "Add two"]}
+        first = self.store.propose("bellhop", ask)
+        self.assertEqual(self.store.propose("bellhop", ask), first)
+        rid = self.store.propose("bellhop", dict(ask, to=c, count=3))  # the branch moved on: one proposal waits
+        own = self.store.propose("vault", dict(ask, **{"from": ""}, count=0, titles=[]))  # installed by hand
+        console, bellhop = Mock(), Mock()
+        bellhop.identity.return_value = ("bellhop", True)
+        with self.assertRaises(Refused):  # the broker's own update is proposed at its console, not over the network
+            approval_worker.dispatch(self.store, bellhop, dict(op="code-propose", spec=ask), False)
+        broker = approval_worker.dispatch(self.store, console, dict(op="code-propose", spec=ask), True)
+        self.assertEqual([(p["id"], p["node"], p["spec"]["code"], p["spec"]["to"]) for p in self.store.pending("laptop")],
+                         [(broker, "-", "broker", b), (own, "vault", "vault", b), (rid, "bellhop", "bellhop", c)])
+        self.assertEqual(self.store.review("laptop", rid)["spec"], dict(kept, to=c, count=3))
+        self.now += 60
+        self.routes.write_text('[security]\nagent_nodes=["devbox"]\nvault_nodes=["vault"]\n')
+        with self.assertRaises(Refused) as refused:  # no longer a bellhop: its request is void
+            self.store.approve("laptop", rid, totp(seed, self.now // 30))
+        self.assertEqual(refused.exception.status, 409)
+        self.routes.write_text('[security]\nagent_nodes=["devbox"]\nbellhop_nodes=["bellhop"]\nvault_nodes=["vault"]\n')
+        self.assertIn("Update approved\nThe bellhop installs it within the hour",
+                      self.store.approve("laptop", rid, totp(seed, self.now // 30)))
+        self.install.assert_not_called()
+        update = dict(id=rid, tool="valetkey", source="git:example/valetkey", version=c)
+        self.assertEqual(approval_worker.dispatch(self.store, bellhop, dict(op="bellhop-grants", peer="127.0.0.1"), False),
+                         {"grants": [], "updates": [update]})
+        self.assertEqual(self.store.bellhop_updates("vault"), [])  # each machine fetches its own
+        self.assertEqual(approval_worker.dispatch(self.store, console, dict(op="code-approved"), True), [])
+        with self.assertRaises(Refused):
+            approval_worker.dispatch(self.store, bellhop, dict(op="code-approved"), False)
+        self.now += 60
+        self.assertIn("The broker installs it", self.store.approve("laptop", broker, totp(seed, self.now // 30)))
+        self.assertEqual(approval_worker.dispatch(self.store, console, dict(op="code-approved"), True),
+                         [dict(id=broker, tool="valetkey", source="git:example/valetkey", version=b)])
+        with self.assertRaises(Refused) as refused:
+            self.store.propose("bellhop", dict(ask, to=c, count=3))
+        self.assertEqual(refused.exception.status, 409)
+
     def test_an_mcp_servers_tool_list_binds_only_once_the_owner_approves_it(self):
         api = ('[security]\nagent_nodes=["devbox"]\n[api.buffer]\norg="local"\nitem="buffer-api-key"\n'
                'upstream="https://mcp.buffer.example"\nauth="Bearer {}"\nmethods=["POST"]\npaths=["/mcp"]\n'

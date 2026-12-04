@@ -423,6 +423,9 @@ class BrokerTests(ClientCase):
                 client.broker_tool(["rollback"])
                 execv.assert_called_once_with("/usr/local/libexec/valetkey-broker/bin/valetkey-broker-update", ["/usr/local/libexec/valetkey-broker/bin/valetkey-broker-update", "rollback"])
                 execv.reset_mock()
+                client.broker_tool(["web-update", "on"])
+                execv.assert_called_once_with("/usr/local/libexec/valetkey-broker/bin/valetkey-broker-update", ["/usr/local/libexec/valetkey-broker/bin/valetkey-broker-update", "web-update", "on"])
+                execv.reset_mock()
                 for argv in ([], ["version"], ["request", "x"]):
                     client.broker_tool(argv)
                 execv.assert_not_called()

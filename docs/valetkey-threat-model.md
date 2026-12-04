@@ -232,8 +232,8 @@ the front door.
 `valetkey-broker update` fetches the repository on the broker and runs its installer as root. The
 boundary is the owner's `y` at the broker console after reviewing the shown commit: nothing
 fetched is executed before it, and no network caller can start an install. Approval from the
-entry page is deliberately not offered, because a compromised entry service combined with push
-access would reach root. Remaining exposure: an owner who confirms without reviewing installs
+entry page is off unless the owner turns it on (next section), because a compromised entry
+service combined with push access would reach root. Remaining exposure: an owner who confirms without reviewing installs
 whatever was pushed. A private repository adds a deploy key (read-only, one repository) as a new
 secret on the broker; a public one is read over https and adds none.
 
@@ -241,6 +241,38 @@ secret on the broker; a public one is read over https and adds none.
 `y` at the bellhop's console. What it installs runs as root on the machine that holds the tool
 logins, so the review matters as much there. A private repository adds a second read-only deploy
 key, on the bellhop.
+
+### ValetKey updates approved on the entry page
+
+Optional and off by default: `sudo valetkey-broker web-update on`, `sudo valetkey-bellhop
+web-update on` and `valetkey-vault web-update <repository>`, each on its own machine. It trades
+the console boundary above for convenience, so turn it on per machine with that in mind.
+
+What stays the same: the machine fetches the code itself from the repository it was set up with,
+and installs one exact commit. On the broker and the bellhop that commit must be on the fetched
+branch and continue the installed code; on the vault it must be a commit the vault itself found
+at the head of its branch (GitHub serves a fork's commits under the parent repository's address,
+so the name alone is not trusted). The approval carries the commit's name and nothing else: no
+address, no command. Config validation, the kept copy and the automatic roll-back are those of
+the console update. A rewritten branch and an update with manual steps are never proposed.
+
+What changes: the owner's yes is no longer typed at the machine's console. It is an
+authenticator code on the entry page, kept by the approval worker.
+
+- **Someone who can push to the repository** still cannot install anything alone. They can make
+  a commit appear on the approval page, with a title of their choosing. An owner who approves
+  without reading the changes installs it as root. The page links to the comparison on GitHub
+  for that reason.
+- **A compromised entry service** sees the codes the owner types, and could spend one on a
+  waiting update the owner did not mean to approve. Together with push access that is root on
+  the broker: the case the console boundary rules out. With web-update off on the broker it
+  stays ruled out.
+- **A compromised broker** can forge an approval for a bellhop or the vault. It still needs a
+  commit on that machine's branch, so alone it can only install genuine commits early. With push
+  access it reaches root on the bellhop (the tool logins) and on the vault machine (the vault's
+  data is encrypted with each user's master password, but that machine serves the web vault).
+  The vault is the machine where this matters most; it is also the one whose ValetKey files
+  change least. Leaving web-update off there costs little.
 
 ### Vaultwarden updates approved on the entry page
 

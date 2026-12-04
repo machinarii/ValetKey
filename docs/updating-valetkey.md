@@ -167,6 +167,39 @@ A vault installed before this command existed gets it from one copy of
 `/usr/sbin/valetkey-vault`. The link is there, not under `/usr/local`, because a shell opened with
 `pct enter` does not search `/usr/local`.
 
+## Approving ValetKey updates on the broker's page
+
+Optional, and off on every machine until you turn it on there. A machine with it on looks at its
+repository once an hour. Newer code appears under **Waiting for your approval** on the broker's
+entry page (`https://valetkey-broker.<tailnet>.ts.net/entry`), one line per machine, with the
+number of commits, their titles and a link to the changes on GitHub. You approve with your
+authenticator code, and within the hour that machine installs exactly that commit in the same
+steps as its console update: settings checked with the new code, a copy of the running code
+kept, and the copy put back if the machine does not come up. When the branch moves on, the
+waiting line moves with it; what you approved is what gets installed.
+
+| Machine | Needs first | Turn on, at its console |
+|---|---|---|
+| broker | `sudo valetkey-broker setup <repository>` (done if `sudo valetkey-broker update` works) | `sudo valetkey-broker web-update on` |
+| bellhop | `sudo valetkey-bellhop setup <repository>`; `broker = "https://valetkey-broker.<tailnet>.ts.net"` in `/etc/bellhop/bellhop.toml`; the bellhop in `[security] bellhop_nodes` on the broker; the tailnet grant from the bellhop to the broker | `sudo valetkey-bellhop web-update on` |
+| vault | [approval of Vaultwarden updates](#approving-a-vaultwarden-update-on-the-brokers-page) turned on | `valetkey-vault web-update https://github.com/<owner>/<repo>.git` |
+
+`web-update run` does one pass now (on the vault: `valetkey-vault approval run`), and
+`web-update off` goes back to the console only. `update` and `rollback` at the console work as
+before. Each approval takes its own authenticator code, so three machines take three codes.
+
+The vault has no installer of its own: its ValetKey code is the `valetkey-vault` command, the
+setup scripts and the version commands. It reads them from a public repository on GitHub, and
+only proposes commits that change those files. The files it replaces stay in
+`/opt/vaultwarden/code-before`.
+
+Not proposed, and left for the console: a branch that was rewritten, and a broker update that
+needs manual steps first. The hourly pass says so (`systemctl status valetkey-broker-update-web`).
+
+This moves your yes from the machine's console to the entry page. Read
+[what that changes](valetkey-threat-model.md#valetkey-updates-approved-on-the-entry-page) before
+turning it on, most of all on the vault.
+
 ## Machine names
 
 New installations join the tailnet as `valetkey-broker`, `valetkey-vault` and `valetkey-bellhop`.
