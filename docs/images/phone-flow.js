@@ -41,6 +41,19 @@ const fs = require('fs');
     }
   };
   const busy = async () => { for (let i = 0; i < 4; i++) { await page.waitForTimeout(170); await shot(260); } };
+  const code = async digits => {
+    const boxes = view.locator('.code-boxes input');
+    await tap(boxes.first()); await boxes.first().focus(); await shot(350);
+    for (const [i, d] of [...digits].entries()) { await boxes.nth(i).pressSequentially(d); await shot(i < 5 ? 190 : 260); }
+    await busy();
+  };
+  // the seal's drawing, frame by frame: the animations are held and moved by hand, so the frames do not depend on timing
+  const seal = async hold => {
+    for (const ms of [0, 110, 220, 330, 440, 550, 660, 2000]) {
+      await view.evaluate(t => document.getAnimations().forEach(a => { a.pause(); a.currentTime = t; }), ms);
+      await shot(ms < 2000 ? 110 : hold);
+    }
+  };
 
   await caption(1, 'Paste the key on the entry page');
   await go('1-entry.html'); await shot(2200);
@@ -65,18 +78,18 @@ const fs = require('fs');
   await shot(1100);
   await tap(page.locator('#menu div', { hasText: '7 days' }));
   await lasts.selectOption({ label: '7 days' }); await set('#menu', { display: 'none' }); await shot(800);
-  const boxes = view.locator('.code-boxes input');
-  await tap(boxes.first()); await boxes.first().focus(); await shot(350);
-  for (const [i, d] of [...'482915'].entries()) { await boxes.nth(i).pressSequentially(d); await shot(i < 5 ? 190 : 260); }
-  await busy();
+  await code('482915');
 
   await caption(4, 'The agent can use the key, never see it');
-  await go('4-active.html');
-  // the seal's drawing, frame by frame: the animations are held and moved by hand, so the frames do not depend on timing
-  for (const ms of [0, 110, 220, 330, 440, 550, 660, 2000]) {
-    await view.evaluate(t => document.getAnimations().forEach(a => { a.pause(); a.currentTime = t; }), ms);
-    await shot(ms < 2000 ? 110 : 3600);
-  }
+  await go('4-active.html'); await seal(2800);
+
+  await caption(5, 'A new version waits for your yes');
+  await go('5-update.html'); await shot(2600);
+  await scroll(9999); await shot(1200);
+  await caption(5, 'Read the changes, enter your code');
+  await code('730164');
+  await caption(6, 'That machine installs it within the hour');
+  await go('6-updated.html'); await seal(3600);
   fs.writeFileSync(`${out}/frames.txt`, list.join('\n') + '\n' + list[list.length - 1].split('\n')[0] + '\n');
   console.log(n, 'frames');
   await browser.close();

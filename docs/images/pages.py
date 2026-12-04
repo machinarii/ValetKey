@@ -4,8 +4,9 @@
 
 The pages come from the real page code: the entry page, the page shown after a key is stored, the
 route approval page (served by an entry service started the way its tests start it, with a stand-in
-approval worker) and the page after approval. No vault, no network, no real name. Development only."""
-import datetime, re, sys, tempfile, time
+approval worker), the page after approval, and the same two pages for an update of ValetKey's own
+code on a bellhop. No vault, no network, no real name. Development only."""
+import datetime, hashlib, re, sys, tempfile, time
 from pathlib import Path
 from unittest import mock
 sys.path.insert(0, ".")
@@ -48,5 +49,20 @@ t.srv.ctx["approval_rpc"].return_value = (200, "Access approved\n`devbox` can us
                                           "The key stays on the broker.")
 (out / "4-active.html").write_bytes(t.req(path, "POST", peer=T.OWNER_IP, form=form,
                                           headers={rpc.HEADER: rpc.proof(key, "POST", path, T.OWNER_IP)})[2])
+
+old, new = (hashlib.sha1(word).hexdigest() for word in (b"installed", b"newer"))  # made-up commit names
+update = {"code": "bellhop", "repo": "example/valetkey", "from": old, "to": new,
+          "count": 3, "titles": ["Bellhop: check shows the certificate's days left", "Fix a timeout in the tool list",
+                                 "Docs: updating the bellhop"]}
+t.srv.ctx["approval_rpc"].return_value = (200, {"node": "valetkey-bellhop", "spec": update, "state": "pending",
+                                                "expires": t.now + 6 * 86400})
+path = "/approve/" + "c" * 40
+review = t.req(path, peer=T.OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, T.OWNER_IP)})[2]
+(out / "5-update.html").write_bytes(review)
+form = {"token": re.search(rb'name="token" value="([0-9a-f]+)"', review)[1].decode(), "code": "730164"}
+t.srv.ctx["approval_rpc"].return_value = (200, "Update approved\nThe bellhop installs it within the hour, and puts its "
+                                          "previous code back if it does not come up. Nothing more to do.")
+(out / "6-updated.html").write_bytes(t.req(path, "POST", peer=T.OWNER_IP, form=form,
+                                           headers={rpc.HEADER: rpc.proof(key, "POST", path, T.OWNER_IP)})[2])
 t.doCleanups()
 print("wrote", sorted(p.name for p in out.glob("*.html")))

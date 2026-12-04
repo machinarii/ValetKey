@@ -73,7 +73,7 @@ Codex and/or T3 Code, and does not replace it.
     </td>
     <td width="25%" valign="top">
       <p><b>🙋 You stay in charge</b></p>
-      Agents ask for keys and routes by name. You type the value, or approve a route with an authenticator code, on your own approver machine.
+      Agents ask for keys and routes by name. You type the value, or approve a route or an update with an authenticator code, on your own approver machine.
     </td>
   </tr>
 </table>
@@ -93,6 +93,10 @@ Codex and/or T3 Code, and does not replace it.
 4. **Models:** Claude Code and Codex can use their subscriptions or API credits. For API billing,
    ValetKey keeps the Anthropic, OpenAI or OpenRouter key on the broker. Memory capture with
    **claude-mem is optional**.
+5. **Updates:** a new version of ValetKey, Vaultwarden or a bellhop tool can wait on the same entry
+   page for your approval. The machine installs exactly the version you approved, keeps a copy of
+   what it replaces and puts it back if the new one does not come up. An agent can tell you that one
+   waits and hand you the link; only you can approve it. This is off until you turn it on.
 
 **Claude's own model login is a deliberate exception.** For unattended subscription use, the owner
 can grant one VM its own Claude setup-token. Any process on that VM can copy it, and removing the
@@ -107,7 +111,7 @@ The pages you use on your approver machine, shown on a phone. The service in the
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/phone-flow-dark.gif">
-    <img src="docs/images/phone-flow-light.gif" width="320" alt="A phone walks through four steps in a loop. One: on the entry page, the request trackboard-api-key, asked by the machine devbox, gets its value pasted in and Store secret is pressed. Two: the Key stored page says the key is in the vault and that no route uses it yet. Three: the route approval page shows the machine devbox, the key local/trackboard-api-key and the address the call goes to, then the route, method, path and a limit to read-only tools; access is set to last 7 days and a six-digit authenticator code is typed. Four: a tick is drawn and the page says access is approved, for 7 days.">
+    <img src="docs/images/phone-flow-light.gif" width="320" alt="A phone walks through six steps in a loop. One: on the entry page, the request trackboard-api-key, asked by the machine devbox, gets its value pasted in and Store secret is pressed. Two: the Key stored page says the key is in the vault and that no route uses it yet. Three: the route approval page shows the machine devbox, the key local/trackboard-api-key and the address the call goes to, then the route, method, path and a limit to read-only tools; access is set to last 7 days and a six-digit authenticator code is typed. Four: a tick is drawn and the page says access is approved, for 7 days. Five: the page Approve a ValetKey update shows the machine valetkey-bellhop, the installed commit and the one it would become, the repository with a link to the changes, three commit titles and a note that the new code runs as root there; a six-digit authenticator code is typed. Six: a tick is drawn and the page says the update is approved and the bellhop installs it within the hour.">
   </picture>
 </p>
 
@@ -273,10 +277,11 @@ machine is updated and prints the latest public release.
 The vault updates its Vaultwarden with `valetkey-vault update`, which also asks first and keeps a copy of
 the data. If you turn it on (`valetkey-vault approval`), a new Vaultwarden release waits on the broker's
 entry page for your approval instead. ValetKey's own updates on the broker, the bellhop and the vault can
-wait there too (`web-update on`, off by default). `sudo valetkey-broker check` and `sudo valetkey-bellhop check` show each machine's health afterwards.
+wait there too (`web-update on`, off by default). On an agent machine, `valetkey-broker updates` lists what
+waits with its approval link, so an agent can hand it to you. `sudo valetkey-broker check` and `sudo valetkey-bellhop check` show each machine's health afterwards.
 New installations name their machines `valetkey-broker`, `valetkey-vault` and `valetkey-bellhop`; an existing
 installation keeps its names.
-[Update by role](docs/updating-valetkey.md) · [Machine names](docs/updating-valetkey.md#machine-names)
+[Update by role](docs/updating-valetkey.md) · [Approve updates on the entry page](docs/updating-valetkey.md#approving-valetkey-updates-on-the-brokers-page) · [Machine names](docs/updating-valetkey.md#machine-names)
 
 ## Guides
 
@@ -285,6 +290,7 @@ installation keeps its names.
 | Understand the broker, bellhop and network layout | [System design and containment](docs/system-design.md) |
 | Add a credential, update a route or diagnose a failure | [Operations and command reference](docs/operations.md) · [Troubleshooting](docs/operations.md#troubleshooting) |
 | Approve an API route with an authenticator, limit it in time or to some tools | [Route approval](docs/route-approval.md) |
+| Approve updates of ValetKey, Vaultwarden or a bellhop tool from your phone | [ValetKey's own](docs/updating-valetkey.md#approving-valetkey-updates-on-the-brokers-page) · [Vaultwarden](docs/updating-valetkey.md#approving-a-vaultwarden-update-on-the-brokers-page) · [Bellhop tools](bellhop/README.md#tool-updates) |
 | See which MCP servers, APIs and command-line tools work | [What works with ValetKey](docs/what-works.md) |
 | See how each kind of key or sign-in is set up | [Credential kinds](docs/credential-kinds.md) |
 | Use a tool that needs the whole project folder | [Tools that need the project folder](docs/project-folder-tools.md) |

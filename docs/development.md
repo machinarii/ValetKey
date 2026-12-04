@@ -82,7 +82,8 @@ name.
 ### Remaking the README phone walk-through
 
 `docs/images/phone-flow-<light|dark>.gif` show one loop on a phone: paste a key, see it stored,
-approve a route, see the seal that says access is approved. The service is made up. `docs/images/pages.py` writes the four pages
+approve a route, see the seal that says access is approved, then approve an update of ValetKey's
+own code and see its seal. The service, repository and commits are made up. `docs/images/pages.py` writes the six pages
 as HTML files from the real page code, with no vault and no network. `phone-flow.js` plays them
 inside `phone.html` (a drawn phone with a browser's bars) and saves the frames; ffmpeg joins them.
 It needs Node with `playwright-core`, a Chromium for it (`CHROME` names the binary) and ffmpeg:
