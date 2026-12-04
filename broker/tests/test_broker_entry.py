@@ -1256,15 +1256,16 @@ class BrokerEntryTest(unittest.TestCase):
         page = self.req("/", peer=OWNER_IP)[2].decode()
         self.assertIn("<h2>Similar names</h2>", page)
         similar = page.split("<h2>Similar names</h2>")[1]
-        # One card per pair. The key a route uses is named, but can only be the one that is kept.
-        self.assertIn("A route uses motion-api-key-basic; no route uses motion-api-key.", similar)
-        self.assertIn('Keep only <span class="id">motion-api-key-basic</span>', similar)
-        self.assertNotIn('Keep only <span class="id">motion-api-key</span>', similar)
+        # One card per pair, one row per key with the word that differs marked. The key a route uses
+        # says which route, and has no button: only the other can go.
+        self.assertIn('<span class="name">motion-api-key-<mark class="diff">basic</mark></span>'
+                      '<p class="meta">Route <b>motion</b> uses it.</p></div></div>', similar)
+        self.assertIn('<span class="name">motion-api-key</span><p class="meta">No route uses it.</p></div>'
+                      '<form method="post" action="/entry/remove-key"><input type="hidden" name="name" value="motion-api-key">', similar)
         self.assertNotIn('name="name" value="motion-api-key-basic"', similar)
-        self.assertIn("No route uses either.", similar)   # render-key and render-key-two: either can be the one kept
-        self.assertEqual((similar.count(">Keep both</button>"), similar.count(">Keep only ")), (2, 3))
-        self.assertLess(similar.index(">Keep both</button>"), similar.index(">Keep only "))  # the safe choice first
-        self.assertLess(similar.index("render-key</span>"), similar.index("render-key-two</span>"))  # the shorter name first
+        self.assertIn('render-key-<mark class="diff">two</mark>', similar)   # either can go
+        self.assertEqual((similar.count(">Keep both</button>"), similar.count(">Move to trash</button>")), (2, 3))
+        self.assertLess(similar.index("render-key</span>"), similar.index("render-key-<mark"))  # the shorter name first
         self.assertNotIn("resend-api-key", similar)   # its only neighbour is a backup, dated or not
         self.assertNotIn("backup", similar)
         token = self.page_token()
@@ -1274,7 +1275,7 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertEqual(self.req("/ignore-similar", "POST", peer=OWNER_IP, form={**meant, "token": token})[0], 303)
         similar = self.req("/", peer=OWNER_IP)[2].decode().split("<h2>Similar names</h2>")[1]
         self.assertNotIn("render-key", similar)
-        self.assertIn("motion-api-key-basic", similar)
+        self.assertIn("motion-api-key-<mark class=\"diff\">basic</mark>", similar)
         self.assertIn('"similar": [\n   "local/render-key-two"\n  ]', self.read_requests())
         self.assertEqual(len(self.read_bw()["items"]), 3)   # ignoring removes nothing
         used = {"name": "motion-api-key-basic", "org": "local"}

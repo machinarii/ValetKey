@@ -126,6 +126,23 @@
   .actions { display: flex; flex-direction: column; }
   .actions.main { flex-direction: column-reverse; }
   .actions.choices { flex-direction: column; }  /* a choice between keys: one per line, the safe one first */
+  /* Similar names: one row per key with its own action at its right, a line between rows; the word
+     one name has and the other lacks is marked. Keep both closes the card. */
+  .pair > div, .pair-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+                           gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+  .pair { margin-top: 8px; }
+  .pair > div > div { flex: 1 1 16rem; min-width: 0; }
+  .pair .name { overflow-wrap: anywhere; }
+  .pair .meta { margin-top: 2px; }
+  .pair form, .pair-end form { flex: 1 0 100%; }
+  .pair button, .pair-end button { margin-top: 0; }
+  .pair-end { padding-bottom: 0; }
+  .pair-end .hint { margin: 0; flex: 1 1 14rem; }
+  mark.diff { color: inherit; background: var(--key-bg); border-radius: 4px; padding: 0 2px; }
+  @media (min-width: 600px) {
+    .pair form, .pair-end form { flex: none; }
+    .pair button, .pair-end button { min-width: 11rem; }
+  }
   .head + .head { margin-top: 8px; }
   .actions button.submit { margin-top: 10px; }
   @media (min-width: 600px) {

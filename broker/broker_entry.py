@@ -92,6 +92,16 @@ def one_segment_apart(a, b):
     return any(sa[:i] + sa[i + 1:] == sb for i in range(len(sa)))
 
 
+def marked(name, other):
+    """`name` escaped, with the '-segment' it has and `other` lacks in a <mark> (names one segment apart)."""
+    sa, sb = name.split("-"), other.split("-")
+    i = next((i for i in range(len(sa)) if sa[:i] + sa[i + 1:] == sb), None)
+    parts = [html.escape(x) for x in sa]
+    if i is not None:
+        parts[i] = f'<mark class="diff">{parts[i]}</mark>'
+    return "-".join(parts)
+
+
 def near_duplicate(name, names):
     return next((n for n in sorted(names) if n != name and one_segment_apart(name, n)), None)
 
@@ -1509,21 +1519,21 @@ def render_similar(ctx, prefix, hidden, vault):
                 free = [n for n in (old, new) if not routes_using(routes, n, org)]
                 if not free:
                     continue  # both in use: neither is a leftover, and neither could be removed
-                use = ("No route uses either." if len(free) == 2 else
-                       f"A route uses {e(new if free == [old] else old)}; no route uses {e(free[0])}.")
+                # One row per key: its name with the word that differs marked, what uses it, and its
+                # own action at its right. Keep both, the safe choice, closes the card.
+                rows = "".join(
+                    f'<div><div><span class="name">{marked(n, other)}</span><p class="meta">'
+                    + (f'Route <b>{e(", ".join(routes_using(routes, n, org)))}</b> uses it.' if n not in free
+                       else "No route uses it.") + '</p></div>'
+                    + (form("remove-key", n, org, "danger", "Move to trash") if n in free else "") + "</div>"
+                    for n, other in ((old, new), (new, old)))
                 cards.append(
-                    f'<li><div class="head"><span class="name">{e(old)}</span></div>'
-                    f'<div class="head"><span class="name">{e(new)}</span></div>'
-                    f'<p class="meta">In the {e(org)} org. {use} A key you do not keep moves to the '
-                    "vault's trash, where you can restore it.</p><div class=\"actions main choices\">"
-                    + form("ignore-similar", free[-1], org, "quiet", "Keep both")
-                    + "".join(form("remove-key", gone, org, "danger", f'Keep only <span class="id">{e(kept)}</span>')
-                              for kept, gone in ((old, new), (new, old)) if gone in free)
-                    + "</div></li>")
+                    f'<li><p class="meta who">Org <b>{e(org)}</b></p><div class="pair">{rows}</div>'
+                    '<div class="pair-end"><p class="hint">A key in the trash can be restored in the vault.</p>'
+                    + form("ignore-similar", free[-1], org, "quiet", "Keep both") + "</div></li>")
     if not cards:
         return []
-    return ['<h2>Similar names</h2><p class="meta">Keys with names one word apart, where no route uses at least '
-            "one of them. Keep both if both are meant to be there, or keep only one.</p><ul>"] + cards + ["</ul>"]
+    return ['<h2>Similar names</h2><p class="meta">Names one word apart. One of them may be a leftover.</p><ul>'] + cards + ["</ul>"]
 
 
 def parse_args(argv):
