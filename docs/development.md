@@ -75,7 +75,7 @@ python3 ~/.agents/skills/animdiagram/scripts/check.py docs/images/how-it-works.s
 To move a box, edit its coordinates in the SVG and the matching `from`, `via`, `to` and `glow`
 values in the spec, then run the two commands again. The checker gives two warnings, both deliberate. The title is not text in
 capitals: it is drawn as outlines in the logo's font (Cormorant Garamond SemiBold, 24 px), because an
-SVG inside an `<img>` tag cannot load a font. And the broker box
+SVG inside an `<img>` tag cannot load a font; "Key" is a path of its own (`t-key`) in the logo's gold. And the broker box
 is 2 px taller than the 4 px grid gives, so the gap under its inner box equals the gap above its
 name.
 
