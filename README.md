@@ -123,112 +123,110 @@ administers those machines. An optional **trusted server** runs an application t
 directly, such as a web app that reads its database password. Skip this role if all your tools use
 brokered API routes. [Secure setup](docs/secure-setup.md)
 
-1. **Install ValetKey on each machine.** Open the setup that matches your machines.
+### Option 1: Install ValetKey on Proxmox
 
-   <details>
-   <summary><b>Setup A: macOS for the approver and agent machines, Linux for the servers</b></summary>
+Recommended for the servers. As root on the Proxmox VE host, one command creates the **vault**, the
+**broker** and the **bellhop** as separate guests and installs each one:
 
-   **On each Mac** (Homebrew), add ValetKey's packages:
+```sh
+curl -fsSL https://github.com/machinarii/valetkey/archive/refs/heads/main.tar.gz | tar xz
+cd valetkey-main && bash install.sh proxmox
+```
 
-   ```sh
-   brew tap machinarii/valetkey https://github.com/machinarii/valetkey
-   brew trust machinarii/valetkey
-   ```
+To choose the guest IDs, see
+[the installation guide](docs/installation.md#fresh-installation-on-proxmox-ve). The agent machine
+and the approver machine are not created by this command: install them as in option 2.
 
-   Then, on the **agent machine** (where AI agents run):
+### Option 2: Install ValetKey on each machine
 
-   ```sh
-   brew install valetkey-agent
-   valetkey-broker set-url https://valetkey-broker.<tailnet>.ts.net
-   valetkey-agent-setup
-   ```
+Open the setup that matches your machines. If you used option 1, skip the three servers.
 
-   On the **approver machine** (the computer you work from, with no agents running on it, where you enter keys):
+<details>
+<summary><b>Setup A: macOS for the approver and agent machines, Linux for the servers</b></summary>
 
-   ```sh
-   brew install valetkey-approver
-   valetkey-broker set-url https://valetkey-broker.<tailnet>.ts.net
-   ```
+**On each Mac** (Homebrew), add ValetKey's packages:
 
-   **The Linux servers**: the **vault**, the **broker** and the **bellhop**.
+```sh
+brew tap machinarii/valetkey https://github.com/machinarii/valetkey
+brew trust machinarii/valetkey
+```
 
-   Recommended: **Proxmox VE**. As root on the Proxmox host, one command creates the three as
-   separate guests and installs each one:
+Then, on the **agent machine** (where AI agents run):
 
-   ```sh
-   curl -fsSL https://github.com/machinarii/valetkey/archive/refs/heads/main.tar.gz | tar xz
-   cd valetkey-main && bash install.sh proxmox
-   ```
+```sh
+brew install valetkey-agent
+valetkey-broker set-url https://valetkey-broker.<tailnet>.ts.net
+valetkey-agent-setup
+```
 
-   Or, on three Linux machines of your own (apt, on Debian or Ubuntu), add the repository and
-   install the package on each:
+On the **approver machine** (the computer you work from, with no agents running on it, where you enter keys):
 
-   ```sh
-   curl -fsSL https://machinarii.github.io/valetkey/apt/valetkey.gpg | sudo tee /usr/share/keyrings/valetkey.gpg >/dev/null
-   echo "deb [signed-by=/usr/share/keyrings/valetkey.gpg] https://machinarii.github.io/valetkey/apt ./" \
-     | sudo tee /etc/apt/sources.list.d/valetkey.list
-   sudo apt-get update && sudo apt-get install valetkey
-   ```
+```sh
+brew install valetkey-approver
+valetkey-broker set-url https://valetkey-broker.<tailnet>.ts.net
+```
 
-   Then set the machine up. The command asks which machine this is:
+**The Linux servers**: the **vault**, the **broker** and the **bellhop**. On three Linux machines
+of your own (apt, on Debian or Ubuntu), add the repository and install the package on each:
 
-   ```sh
-   valetkey-setup
-   ```
+```sh
+curl -fsSL https://machinarii.github.io/valetkey/apt/valetkey.gpg | sudo tee /usr/share/keyrings/valetkey.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/valetkey.gpg] https://machinarii.github.io/valetkey/apt ./" \
+  | sudo tee /etc/apt/sources.list.d/valetkey.list
+sudo apt-get update && sudo apt-get install valetkey
+```
 
-   </details>
+Then set the machine up. The command asks which machine this is:
 
-   <details>
-   <summary><b>Setup B: macOS for the approver machine, Linux for the agent machine and servers</b></summary>
+```sh
+valetkey-setup
+```
 
-   **On the Mac** (Homebrew), the **approver machine**:
+</details>
 
-   ```sh
-   brew tap machinarii/valetkey https://github.com/machinarii/valetkey
-   brew trust machinarii/valetkey
-   brew install valetkey-approver
-   valetkey-broker set-url https://valetkey-broker.<tailnet>.ts.net
-   ```
+<details>
+<summary><b>Setup B: macOS for the approver machine, Linux for the agent machine and servers</b></summary>
 
-   **The Linux machines**: the **agent machine** and the three servers. Install them as in setup C
-   below.
+**On the Mac** (Homebrew), the **approver machine**:
 
-   </details>
+```sh
+brew tap machinarii/valetkey https://github.com/machinarii/valetkey
+brew trust machinarii/valetkey
+brew install valetkey-approver
+valetkey-broker set-url https://valetkey-broker.<tailnet>.ts.net
+```
 
-   <details>
-   <summary><b>Setup C: Linux for every machine/server</b></summary>
+**The Linux machines**: the **agent machine** and the three servers. Install them as in setup C
+below.
 
-   **The Linux servers**: the **vault**, the **broker** and the **bellhop**. Recommended:
-   **Proxmox VE**, with the one command shown in setup A. Otherwise install them with apt, like the
-   other machines below.
+</details>
 
-   **On each machine** (apt, on Debian or Ubuntu): the **agent machine**, the **approver machine**
-   and, without Proxmox, the three servers. One signed package covers them all. Add the repository
-   and install the package:
+<details>
+<summary><b>Setup C: Linux for every machine/server</b></summary>
 
-   ```sh
-   curl -fsSL https://machinarii.github.io/valetkey/apt/valetkey.gpg | sudo tee /usr/share/keyrings/valetkey.gpg >/dev/null
-   echo "deb [signed-by=/usr/share/keyrings/valetkey.gpg] https://machinarii.github.io/valetkey/apt ./" \
-     | sudo tee /etc/apt/sources.list.d/valetkey.list
-   sudo apt-get update && sudo apt-get install valetkey
-   ```
+**On each machine** (apt, on Debian or Ubuntu): the **agent machine**, the **approver machine**
+and the three servers. One signed package covers them all. Add the repository and install the
+package:
 
-   Then set the machine up. The command asks which machine this is:
+```sh
+curl -fsSL https://machinarii.github.io/valetkey/apt/valetkey.gpg | sudo tee /usr/share/keyrings/valetkey.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/valetkey.gpg] https://machinarii.github.io/valetkey/apt ./" \
+  | sudo tee /etc/apt/sources.list.d/valetkey.list
+sudo apt-get update && sudo apt-get install valetkey
+```
 
-   ```sh
-   valetkey-setup
-   ```
+Then set the machine up. The command asks which machine this is:
 
-   </details>
+```sh
+valetkey-setup
+```
 
-   In any setup, an optional trusted server is one more Linux machine, installed the same way.
+</details>
 
-   On another Linux distribution, run the installer script; see
-   [the installation guide](docs/installation.md#other-ways-to-install), which also covers choosing
-   the Proxmox guest IDs.
+In any setup, an optional trusted server is one more Linux machine, installed the same way.
 
-2. Follow the guide to sign the broker in, authorize your first route and verify it with a test
-   credential. [Installation and first setup](docs/installation.md)
+On another Linux distribution, run the installer script; see
+[the installation guide](docs/installation.md#other-ways-to-install).
 
 ## Prerequisites
 
