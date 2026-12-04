@@ -15,7 +15,7 @@
   <img alt="Self-hosted with Proxmox, Tailscale and Vaultwarden" src="https://img.shields.io/badge/self--hosted-Proxmox%20%C2%B7%20Tailscale%20%C2%B7%20Vaultwarden-1d4e6e?style=flat-square">
   <img alt="Clients: Linux and macOS" src="https://img.shields.io/badge/clients-Linux%20%C2%B7%20macOS-2d81ff?style=flat-square">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3a3a3a?style=flat-square">
-  <img alt="Status: 0.7.0, for personal use" src="https://img.shields.io/badge/status-0.7.0%20%C2%B7%20for%20personal%20use-d69e2e?style=flat-square">
+  <img alt="Status: 0.7.1, for personal use" src="https://img.shields.io/badge/status-0.7.1%20%C2%B7%20for%20personal%20use-d69e2e?style=flat-square">
 </p>
 
 <p align="center">
