@@ -390,7 +390,7 @@ class BrokerEntryTest(unittest.TestCase):
                      "route notes: 9 tools to approve, 4 can change data"):
             self.assertIn(text, page)
         for text in ("Waiting for your approval", "bellhop: update vercel 66.5.0 to 66.6.0",
-                     "bellhop: devbox asks to run vercel firewall overview", f'/approve/{"e" * 40}">Review'):
+                     "bellhop: devbox asks to run vercel firewall overview", f'<a class="button" href="/entry/approve/{"e" * 40}">Review</a>'):  # the row's main button
             self.assertIn(text, page)
         ctx["approval_rpc"].assert_called_with(dict(peer=OWNER_IP, op="pending"), timeout=3)
         for answer in ((200, []), (403, "approver device required"), (200, "not a list")):
@@ -1215,11 +1215,11 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertIn("Similar existing item: motion-api-key", page)
         self.assertIn("Similar request waiting: motion-api-basic", page)
         self.assertIn("Similar request waiting: motion-api-key-basic", page)
-        self.assertEqual(page.count(">Remove</button>"), 2)  # not on the request with no twin
-        # Remove sits left of the main button, and belongs to its own form: the typed value is never sent with it.
+        self.assertEqual(page.count(">Ignore</button>"), 3)  # on every waiting request, a twin or not
+        # Ignore sits left of the main button, and belongs to its own form: the typed value is never sent with it.
         card = page[page.index(f'value="{second["id"]}"'):]
-        self.assertLess(card.index(">Remove</button>"), card.index("Store secret</button>"))
-        self.assertIn(f'<button type="submit" class="quiet" form="rm-{second["id"]}">Remove</button>', page)
+        self.assertLess(card.index(">Ignore</button>"), card.index("Store secret</button>"))
+        self.assertIn(f'<button type="submit" class="quiet" form="rm-{second["id"]}">Ignore</button>', page)
         self.assertIn(f'<form id="rm-{second["id"]}" method="post" action="/entry/remove">', page)
         token = self.page_token()
         self.assertEqual(self.req("/remove", "POST", peer=AGENT_IP, form={"id": second["id"], "token": token})[0], 403)

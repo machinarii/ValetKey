@@ -1191,8 +1191,8 @@ class Handler(BrokerHandler):
                 else:
                     what = (f'update {s["tool"]} {s["from"]} to {s["to"]}' if s["bellhop"] == "update" else
                             f'{s["asker"]} asks to run {" ".join([s["tool"], *s["words"]])}')
-                return (f'<li><div class="head"><span class="name">{html.escape(p["node"])}: {html.escape(what)}'
-                        f'</span><a class="back" href="{html.escape(ctx["prefix"])}/approve/{p["id"]}">Review</a>'
+                return (f'<li><div class="head go"><span class="name">{html.escape(p["node"])}: {html.escape(what)}'
+                        f'</span><a class="button" href="{html.escape(ctx["prefix"])}/approve/{p["id"]}">Review</a>'
                         '</div></li>')
             lists = "<h2>Waiting for your approval</h2><ul>" + "".join(map(line, waiting)) + "</ul>" + lists
         parts = {"pending": lists, "result": (
@@ -1368,12 +1368,11 @@ def render_lists(ctx, result="", rid=""):
             flags += f'<p class="flag">Similar request waiting: {e(twin)}</p>'
         if r.flags.get("near_duplicate"):
             flags += f'<p class="flag">Similar existing item: {e(r.flags["near_duplicate"])}</p>'
-        # A request that looks like a duplicate can be dropped here; nothing is stored or deleted.
-        drop, drop_form = "", ""
-        if twin or r.flags.get("near_duplicate"):
-            drop = f'<button type="submit" class="quiet" form="rm-{e(r.id)}">Remove</button>'
-            drop_form = (f'<form id="rm-{e(r.id)}" method="post" action="{prefix}/remove">'
-                         f'<input type="hidden" name="id" value="{e(r.id)}">{hidden}</form>')
+        # Any waiting request can be dropped here; nothing is stored or deleted. A form of its own:
+        # a value already typed is never sent with it.
+        drop = f'<button type="submit" class="quiet" form="rm-{e(r.id)}">Ignore</button>'
+        drop_form = (f'<form id="rm-{e(r.id)}" method="post" action="{prefix}/remove">'
+                     f'<input type="hidden" name="id" value="{e(r.id)}">{hidden}</form>')
         if r.flags.get("names_unavailable"):
             flags += '<p class="flag">Could not check existing names.</p>'
         if r.result:
