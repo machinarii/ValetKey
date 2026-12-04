@@ -778,22 +778,7 @@ class Handler(BrokerHandler):
                           "Approve this tool list" if command == "tools" else
                           "Approve this command" if command else "Approve this route")
                 # One wrapper for the request and the form: on a wide screen they sit side by side.
-                intro = ("" if pairing else '<p class="intro">The broker looks at each MCP server\'s tools once a '
-                         'day. This server\'s list is new or has changed. Check it, then approve with your '
-                         'authenticator code.</p>' if command == "tools" else
-                         '<p class="intro">A newer release of a tool on the bellhop has been '
-                         'out for a few days. The bellhop installs it only if you approve, with your authenticator '
-                         'code.</p>' if command == "update" else
-                         '<p class="intro">A newer release of Vaultwarden has been out for a few days. The vault '
-                         'installs it only if you approve, with your authenticator code.</p>' if command == "vault" else
-                         '<p class="intro">This machine found newer ValetKey code in its repository. It installs '
-                         'it only if you approve, with your authenticator code.</p>' if command == "code" else
-                         '<p class="intro">An agent machine asks to run one more command of a '
-                         'tool that is signed in on the bellhop. Check the command, then approve with your '
-                         'authenticator code.</p>' if command else
-                         '<p class="intro">An agent machine asks to use one of your keys. Check '
-                         'where its calls would go, then approve with your authenticator code.</p>')
-                card = (intro + '<div class="approve">' + card
+                card = ('<div class="approve">' + card
                         + f'<form method="post" action="{html.escape(ctx["prefix"])}/{kind}/{rid}">'
                          f'<input type="hidden" name="token" value="{token}">'
                          + (f'<p class="deadline">{timer(expires - ctx["clock"](), "This link expires in ", "This link has expired")}</p>'
@@ -1201,8 +1186,7 @@ class Handler(BrokerHandler):
                         + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in rows)
                         + f'</dl><div class="actions"><a class="button" aria-label="Review {e(name)}" '
                         f'href="{e(ctx["prefix"])}/approve/{p["id"]}">Review</a></div></li>')
-            intro, end, rest = lists.partition("</p>")  # the page's opening line stays under its title
-            lists = intro + end + "<h2>Waiting for your approval</h2><ul>" + "".join(map(line, waiting)) + "</ul>" + rest
+            lists = "<h2>Waiting for your approval</h2><ul>" + "".join(map(line, waiting)) + "</ul>" + lists
         parts = {"pending": lists, "result": (
             result_note(result) if result and not placed else "")}
         text = re.sub(r"\{\{(pending|result)\}\}", lambda m: parts[m.group(1)], ctx["template"])
@@ -1341,8 +1325,7 @@ def render_lists(ctx, result="", rid=""):
     hidden = f'<input type="hidden" name="token" value="{token}">'
     expiry = default_expiry(now)
     tomorrow = (datetime.date.fromtimestamp(now) + datetime.timedelta(days=1)).isoformat()
-    out = ['<p class="intro">Keys your agents asked for. This goes straight into your vault. '
-           'Your agents never see it.</p><h2>Waiting for a value</h2>']
+    out = ['<h2>Waiting for a value</h2>']
     pending = ctx["store"].pending()
     note = result_note(result) if result else ""
     placed = False

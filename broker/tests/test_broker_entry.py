@@ -326,7 +326,7 @@ class BrokerEntryTest(unittest.TestCase):
         page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
         for text in ("Approve a vault update", "The vault valetkey-vault asks to update vaultwarden from 1.37.4 to 1.38.0",
                      'href="https://github.com/dani-garcia/vaultwarden/releases/tag/1.38.0"', "keeps a copy of its data",
-                     "A newer release of Vaultwarden", "Approve this update", 'name="code"'):
+                     "Approve this update", 'name="code"'):
             self.assertIn(text, page)
         for text in ('name="lasts"', "npmjs", "bellhop"):
             self.assertNotIn(text, page)
@@ -396,8 +396,6 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertIn("<dt>Command</dt><dd><code>vercel firewall overview</code></dd>", page)
         # The card's main button; its label names the card, since every card says "Review".
         self.assertIn(f'<div class="actions"><a class="button" aria-label="Review bellhop" href="/entry/approve/{"e" * 40}">Review</a>', page)
-        # The page's opening line stays under the title, above both lists.
-        self.assertLess(page.index('class="intro"'), page.index("Waiting for your approval"))
         self.assertLess(page.index("Waiting for your approval"), page.index("Waiting for a value"))
         ctx["approval_rpc"].assert_called_with(dict(peer=OWNER_IP, op="pending"), timeout=3)
         for answer in ((200, []), (403, "approver device required"), (200, "not a list")):
