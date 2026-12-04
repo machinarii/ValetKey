@@ -40,8 +40,8 @@ CLIENT_VERSION = "0.7.0"
 TAGS_URL = "https://api.github.com/repos/machinarii/valetkey/tags"
 STABLE_TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 BASE = ""
-NO_URL = ("no broker URL: set BROKER_URL=https://broker.<tailnet>.ts.net or run "
-          "`valetkey-broker set-url https://broker.<tailnet>.ts.net`")
+NO_URL = ("no broker URL: set BROKER_URL=https://valetkey-broker.<tailnet>.ts.net or run "
+          "`valetkey-broker set-url https://valetkey-broker.<tailnet>.ts.net`")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -246,7 +246,7 @@ def cmd_set_url(a):
     url = a.url.strip().rstrip("/")
     if not (good_addr(url) and urllib.parse.urlsplit(url).scheme == "https"
             and urllib.parse.urlsplit(url).path == ""):
-        sys.exit("valetkey-broker: the broker URL must be https://<host> with no path, e.g. https://broker.<tailnet>.ts.net")
+        sys.exit("valetkey-broker: the broker URL must be https://<host> with no path, e.g. https://valetkey-broker.<tailnet>.ts.net")
     cfg = _config_file()
     os.makedirs(os.path.dirname(cfg), exist_ok=True)
     with open(cfg, "w", encoding="utf-8") as f:
@@ -514,7 +514,7 @@ def add_client_commands(sub):
     g.add_argument("topic", nargs="?", choices=GUIDE_TOPICS, help="show one section of the offline guide")
     g.set_defaults(fn=cmd_guide)
     u = command(sub, "set-url")
-    u.add_argument("url", help="https://broker.<tailnet>.ts.net")
+    u.add_argument("url", help="https://valetkey-broker.<tailnet>.ts.net")
     u.set_defaults(fn=cmd_set_url)
     c = command(sub, "check")
     c.add_argument("org", help="local or infra: the side of the vault the consuming service is on")

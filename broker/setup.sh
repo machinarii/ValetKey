@@ -39,7 +39,7 @@ done
 [ -x "$fnox" ] || fail "$fnox missing: run sudo ./install.sh broker --with-deps"
 /usr/bin/python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null \
   || fail "/usr/bin/python3 >= 3.11 needed"
-tailscale status >/dev/null 2>&1 || fail "tailscale is not up: tailscale up --hostname=broker --advertise-tags=tag:broker"
+tailscale status >/dev/null 2>&1 || fail "tailscale is not up: tailscale up --hostname=valetkey-broker --advertise-tags=tag:broker"
 ok "preconditions (bw, fnox, tailscale, jq, python3 >= 3.11)"
 
 # --- a broker from before 0.5: move its names on disk from relay to valetkey-broker (no-op otherwise) ---
@@ -131,8 +131,8 @@ for f in routes.toml entry.toml vault.env; do
 done
 # entry.toml: fill in this broker's tailnet name if it still has the example one.
 dns=$(tailscale status --json | jq -r '.Self.DNSName // empty' | sed 's/\.$//')
-if [ -n "$dns" ] && grep -q '^tailnet_name *= *"broker.example.ts.net"' /etc/valetkey-broker/entry.toml; then
-  sed -i "s|^tailnet_name *= *\"broker.example.ts.net\"|tailnet_name = \"$dns\"|" /etc/valetkey-broker/entry.toml
+if [ -n "$dns" ] && grep -q '^tailnet_name *= *"valetkey-broker.example.ts.net"' /etc/valetkey-broker/entry.toml; then
+  sed -i "s|^tailnet_name *= *\"valetkey-broker.example.ts.net\"|tailnet_name = \"$dns\"|" /etc/valetkey-broker/entry.toml
   ok "/etc/valetkey-broker/entry.toml tailnet_name = $dns"
 fi
 step "routes and entry config valid" "$libexec/bin/valetkey-broker-routes" check

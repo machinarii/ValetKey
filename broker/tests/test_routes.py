@@ -336,7 +336,7 @@ class EntryConfigTests(unittest.TestCase):
     def test_load_entry_config(self):
         c = routes.load_entry_config(CONFIG_DIR / "entry.example.toml")
         self.assertEqual(c.owner_nodes, ["laptop", "tablet", "phone"])
-        self.assertEqual(c.tailnet_name, "broker.example.ts.net")
+        self.assertEqual(c.tailnet_name, "valetkey-broker.example.ts.net")
 
 
 if __name__ == "__main__":

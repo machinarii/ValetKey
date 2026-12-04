@@ -5,4 +5,4 @@
 #              (terminal `valetkey-entry` or the web page). Any other device gets "not allowed".
 # tailnet_name DNS name of the broker, used in the links shown to the owner.
 owner_nodes  = ["laptop", "tablet", "phone"]
-tailnet_name = "broker.example.ts.net"
+tailnet_name = "valetkey-broker.example.ts.net"

@@ -78,7 +78,7 @@ at the console. It works the way a [route approval](../docs/route-approval.md) d
 
 To turn it on:
 
-- On the bellhop, set `broker = "https://broker.<tailnet>.ts.net"` under `[bellhop]` and restart
+- On the bellhop, set `broker = "https://valetkey-broker.<tailnet>.ts.net"` under `[bellhop]` and restart
   it. Without that line the bellhop asks nobody and only `bellhop.toml` allows anything.
 - On the broker, add the bellhop's machine name to `[security] bellhop_nodes` in `routes.toml`
   and run `sudo valetkey-broker routes install`.
@@ -187,7 +187,7 @@ bellhop/install-bellhop.sh           # what it runs inside the VM; safe to re-ru
 The installer joins the tailnet (it prints a login link, tag `tag:bellhop`), fetches the machine's
 HTTPS certificate, and starts two services: `bellhop` (user `bellhop`, loopback only) and the
 broker's `valetkey-broker-front` as the only listener, on the tailnet address, port 443. Callers use
-`https://bellhop.<tailnet>.ts.net/bellhop`. It installs no tool and no login, and refuses to run on a
+`https://valetkey-bellhop.<tailnet>.ts.net/bellhop`. It installs no tool and no login, and refuses to run on a
 machine that has an agent installed.
 
 After that, from the Proxmox host:

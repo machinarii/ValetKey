@@ -59,7 +59,7 @@ class FnoxToBrokerTest(unittest.TestCase):
         t = tomllib.loads(r.stdout)
         p = t["providers"]["broker"]
         self.assertEqual(p, {"type": "vault",
-                             "address": "https://broker.example.ts.net/infra",
+                             "address": "https://valetkey-broker.example.ts.net/infra",
                              "path": "shop", "token": "tailscale"})
         self.assertEqual(set(t["secrets"]), {"SHOP_PGPASSWORD", "DATABASE_URL", "ACME_API_URL"})
         self.assertEqual(t["secrets"]["DATABASE_URL"],

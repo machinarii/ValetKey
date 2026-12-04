@@ -15,7 +15,7 @@ set -euo pipefail
 command -v apt-get >/dev/null || { echo "deps.sh supports Debian/Ubuntu (apt) only." >&2; exit 1; }
 
 FNOX_VERSION=${FNOX_VERSION:-1.35.3}
-BROKER_HOSTNAME=${BROKER_HOSTNAME:-broker}
+BROKER_HOSTNAME=${BROKER_HOSTNAME:-valetkey-broker}
 BROKER_TAGS=${BROKER_TAGS:-tag:broker}
 log=/var/log/valetkey-install.log
 export DEBIAN_FRONTEND=noninteractive

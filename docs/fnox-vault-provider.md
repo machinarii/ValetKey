@@ -22,7 +22,7 @@ Config used:
 ```toml
 [providers.broker]
 type = "vault"
-address = "https://broker.example.ts.net/infra"
+address = "https://valetkey-broker.example.ts.net/infra"
 token = "tailscale"
 path = "shop"
 
@@ -57,5 +57,5 @@ Each secret is resolved by a separate CLI call; a project with ~75 secrets there
 
 - Keep `fnox exec` as the user-facing command. Provide a **`vault` shim** (`client/vault`, stdlib Python, installed on each client as `~/.local/bin/vault`) that implements exactly `kv get -field=<field> <project>/<name>`: it does `GET $VAULT_ADDR/<project>/value/<name>` (plus `/<field>` when the field is not `value`), prints the body, exits 2 with `No value found at <project>/<name>` on 404/403, and never prints anything else. `VAULT_TOKEN` is ignored (identity is the Tailscale machine). Anything but `kv get` → exit 2 `unsupported`.
 - The read service's project endpoint is therefore plain: `GET /<project>/value/<ref>` returning the raw value (`ref` = `name` or `name/notes`), authorised by the `[project.*]` entry's `nodes` and `items`. No Vault-KV emulation, no `/v1/sys/health`.
-- The generated client `fnox.toml` uses `address = "https://broker.<tailnet>.ts.net/<org>"`, `path = "<project>"`, `token = "tailscale"`.
+- The generated client `fnox.toml` uses `address = "https://valetkey-broker.<tailnet>.ts.net/<org>"`, `path = "<project>"`, `token = "tailscale"`.
 - `broker exec` (the fallback in the plan) is not needed.

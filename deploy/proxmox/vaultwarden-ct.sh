@@ -2,14 +2,14 @@
 # Run on the Proxmox host as root. Creates an unprivileged Debian LXC for Vaultwarden,
 # copies the in-container scripts, and runs the container setup.
 # Override defaults with env vars, e.g.: CTID=310 STORAGE=local-zfs bash deploy/proxmox/vaultwarden-ct.sh
-# VAULT_HOSTNAME sets the container's hostname and tailnet name (default vault).
+# VAULT_HOSTNAME sets the container's hostname and tailnet name (default valetkey-vault).
 set -euo pipefail
 
 CTID=${CTID:-210}
 STORAGE=${STORAGE:-local-lvm}        # rootfs storage
 TPL_STORAGE=${TPL_STORAGE:-local}    # template storage
 BRIDGE=${BRIDGE:-vmbr0}
-VAULT_HOSTNAME=${VAULT_HOSTNAME:-vault}
+VAULT_HOSTNAME=${VAULT_HOSTNAME:-valetkey-vault}
 HERE=$(cd "$(dirname "$0")/.." && pwd)   # deploy/
 
 [ "$(id -u)" = 0 ] || { echo "Run as root on the Proxmox host." >&2; exit 1; }

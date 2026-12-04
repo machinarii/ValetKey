@@ -65,7 +65,7 @@ empty:
 {
   "client_id": "https://you.example.com/valetkey-client.json",
   "client_name": "ValetKey",
-  "redirect_uris": ["https://broker.example.ts.net/entry/oauth/callback"],
+  "redirect_uris": ["https://valetkey-broker.example.ts.net/entry/oauth/callback"],
   "grant_types": ["authorization_code", "refresh_token"],
   "response_types": ["code"],
   "token_endpoint_auth_method": "none"

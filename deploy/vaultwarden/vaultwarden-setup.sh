@@ -12,7 +12,7 @@ if [ -z "${VW_VERSION:-}" ] && [ -f "$DIR/compose.yaml" ]; then
   VW_VERSION=$(sed -n 's|^ *image: *vaultwarden/server:\([0-9][0-9.]*\)$|\1|p' "$DIR/compose.yaml" | head -1)
 fi
 VW_VERSION=${VW_VERSION:-1.37.4}   # keep >= 1.37.2 for Bitwarden clients 2026.8+; check https://github.com/dani-garcia/vaultwarden/releases
-VAULT_HOSTNAME=${VAULT_HOSTNAME:-vault}
+VAULT_HOSTNAME=${VAULT_HOSTNAME:-valetkey-vault}
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q

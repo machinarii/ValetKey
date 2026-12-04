@@ -15,13 +15,13 @@ valetkey-broker check infra stripe-api-key-shop-prod pgpassword-shop-qa
 ```sh
 valetkey-broker request pgpassword-shop-qa --org infra --project shop --purpose "shop qa database"
 # request r_8f2c… (pending)
-# Enter it with: valetkey-entry r_8f2c…   or   https://broker.<tailnet>.ts.net/entry — your choice
+# Enter it with: valetkey-entry r_8f2c…   or   https://valetkey-broker.<tailnet>.ts.net/entry — your choice
 ```
 
 Then enter the value on a separate approver device, whichever way you like:
 
 - **Terminal:** `valetkey-entry` lists pending requests, and `valetkey-entry r_8f2c…` asks for the value twice at a hidden prompt. For multi-line values (`--notes`), end with a line containing only `.`.
-- **Web:** open `https://broker.<tailnet>.ts.net/entry` on a device listed in `owner_nodes`. Each request is a card: type the value and press **Store secret**.
+- **Web:** open `https://valetkey-broker.<tailnet>.ts.net/entry` on a device listed in `owner_nodes`. Each request is a card: type the value and press **Store secret**.
 
 `valetkey-broker status r_8f2c…` turns to `stored`. `valetkey-entry add <name> --org … --purpose …` does the same without an agent.
 
@@ -53,7 +53,7 @@ nodes    = ["devbox"]
 the agent calls the broker with no key:
 
 ```sh
-curl -s https://broker.<tailnet>.ts.net/local/stripe-shop/v1/balance
+curl -s https://valetkey-broker.<tailnet>.ts.net/local/stripe-shop/v1/balance
 ```
 
 **Push with git without holding a token.** The same kind of route carries `git fetch` and `git push`: git talks to the broker, which adds the credential. [Git through the broker](git-through-the-broker.md) has the form GitHub needs the token stored in, the route, and the two `git config` lines. [Several keys for one service](several-keys-per-service.md) explains why pushing, reading the API and changing CI each get their own token.
@@ -86,7 +86,7 @@ Route names may not be `value`, `check`, `refresh`, `names`, `v1` or `backups`. 
 
 | Key | Default |
 |---|---|
-| `VAULT_URL` | `https://vault.<tailnet>.ts.net` |
+| `VAULT_URL` | `https://valetkey-vault.<tailnet>.ts.net` |
 | `LOCAL_ORG` / `LOCAL_COLLECTION` | `local-org` / `local-broker-collection` |
 | `INFRA_ORG` / `INFRA_COLLECTION` | `infra-org` / `infra-broker-collection` |
 

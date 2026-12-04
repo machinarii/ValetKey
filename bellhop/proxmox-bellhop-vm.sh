@@ -4,6 +4,6 @@
 # bellhop/install-bellhop.sh in it. Override with env vars: VMID (default 212), BELLHOP_HOSTNAME
 # (default bellhop), STORAGE, BRIDGE, CORES, MEMORY, DISK.
 set -euo pipefail
-exec env ROLE=bellhop VMID="${VMID:-212}" BROKER_HOSTNAME="${BELLHOP_HOSTNAME:-bellhop}" \
+exec env ROLE=bellhop VMID="${VMID:-212}" BROKER_HOSTNAME="${BELLHOP_HOSTNAME:-valetkey-bellhop}" \
   CORES="${CORES:-2}" MEMORY="${MEMORY:-2048}" DISK="${DISK:-16G}" \
   bash "$(dirname "$0")/../deploy/proxmox/broker-vm.sh"

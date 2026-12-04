@@ -70,7 +70,7 @@ addresses are excluded, so a [sign-in route](oauth-sign-in.md) cannot register t
    ```
 
 4. **The owner approves it.** The approval page shows the role. The MCP client then uses
-   `https://broker.<tailnet>.ts.net/local/aws-mcp/mcp`, with no key and no headers.
+   `https://valetkey-broker.<tailnet>.ts.net/local/aws-mcp/mcp`, with no key and no headers.
 
 `--auth sigv4:REGION/SERVICE@ROLE_ARN` names the region, AWS's signing name for the service (for
 example `s3`, `ses`, `bedrock` or `aws-mcp`) and the role. The region must be the one in the

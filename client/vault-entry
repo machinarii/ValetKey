@@ -31,8 +31,8 @@ def _broker_url():
 
 
 BASE = _broker_url()
-NO_URL = ("no broker URL: set BROKER_URL=https://broker.<tailnet>.ts.net or run "
-          "`valetkey-broker set-url https://broker.<tailnet>.ts.net`")
+NO_URL = ("no broker URL: set BROKER_URL=https://valetkey-broker.<tailnet>.ts.net or run "
+          "`valetkey-broker set-url https://valetkey-broker.<tailnet>.ts.net`")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

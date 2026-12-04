@@ -30,9 +30,9 @@ Then install the package for that machine's role, and point it at your broker:
 
 | This machine | Install | Then |
 |---|---|---|
-| **Runs AI agents** (Claude Code, Codex, …) | `brew install valetkey-agent` | `valetkey-broker set-url https://broker.<tailnet>.ts.net`, then `valetkey-agent-setup`: ValetKey's rules and settings for Claude Code and Codex, asking before each change |
-| **Where you type keys** and approve routes | `brew install valetkey-approver` | `valetkey-broker set-url https://broker.<tailnet>.ts.net` |
-| **A server whose app reads a key itself** (optional) | `brew install valetkey-trusted-server` | `valetkey-broker set-url https://broker.<tailnet>.ts.net`, and install [fnox](https://fnox.jdx.dev) |
+| **Runs AI agents** (Claude Code, Codex, …) | `brew install valetkey-agent` | `valetkey-broker set-url https://valetkey-broker.<tailnet>.ts.net`, then `valetkey-agent-setup`: ValetKey's rules and settings for Claude Code and Codex, asking before each change |
+| **Where you type keys** and approve routes | `brew install valetkey-approver` | `valetkey-broker set-url https://valetkey-broker.<tailnet>.ts.net` |
+| **A server whose app reads a key itself** (optional) | `brew install valetkey-trusted-server` | `valetkey-broker set-url https://valetkey-broker.<tailnet>.ts.net`, and install [fnox](https://fnox.jdx.dev) |
 
 - One machine, one role: the packages refuse to install side by side.
 - `brew upgrade` keeps them current.
@@ -169,7 +169,7 @@ In the Tailscale admin console ([Tailscale: what ValetKey relies on](system-desi
 
 ### 2. Run Vaultwarden
 
-**On Proxmox** (creates an unprivileged Debian LXC, installs Docker and Tailscale, publishes Vaultwarden on `https://vault.<tailnet>.ts.net`):
+**On Proxmox** (creates an unprivileged Debian LXC, installs Docker and Tailscale, publishes Vaultwarden on `https://valetkey-vault.<tailnet>.ts.net`):
 
 ```sh
 git clone https://github.com/machinarii/valetkey && cd valetkey
@@ -180,7 +180,7 @@ bash deploy/proxmox/vaultwarden-ct.sh          # CTID=210 STORAGE=local-lvm BRID
 
 ```sh
 git clone https://github.com/machinarii/valetkey && cd valetkey
-sudo ./install.sh vaultwarden                  # VAULT_HOSTNAME=vault VW_VERSION=… to override
+sudo ./install.sh vaultwarden                  # VAULT_HOSTNAME=valetkey-vault VW_VERSION=… to override
 ```
 
 Open the Tailscale login URL it prints. The scripts land in `/opt/vaultwarden`.
@@ -210,7 +210,7 @@ Vaultwarden grants access per collection: a parent does not include its children
 **On Proxmox** (creates a Debian 13 VM with a vTPM, copies this repo into it and installs everything):
 
 ```sh
-bash deploy/proxmox/broker-vm.sh               # VMID=211 BROKER_HOSTNAME=broker by default
+bash deploy/proxmox/broker-vm.sh               # VMID=211 BROKER_HOSTNAME=valetkey-broker by default
 ```
 
 **On any Debian/Ubuntu VM with a TPM:**
@@ -248,10 +248,10 @@ sudo valetkey-broker check        # expect: unlocked ×3, ok for every item and 
 
 ```sh
 git clone https://github.com/machinarii/valetkey && cd valetkey
-sudo ./install.sh agent --broker-url https://broker.<tailnet>.ts.net
+sudo ./install.sh agent --broker-url https://valetkey-broker.<tailnet>.ts.net
 ```
 
-It installs `valetkey-broker` in agent mode, the hourly sweep and a policy that limits MCP servers to the broker, all as root-owned files, and prints what is left for you. With a bellhop, add `--bellhop-url https://bellhop.<tailnet>.ts.net/bellhop --tools tool1,tool2`; each tool name becomes a stand-in. `--user NAME` says which user the agent runs as, and `--no-policy` skips the MCP policy. If T3 Code is installed for that user, the policy also allows T3's own tools; `--no-t3` leaves them out. [T3 Code](t3-code.md)
+It installs `valetkey-broker` in agent mode, the hourly sweep and a policy that limits MCP servers to the broker, all as root-owned files, and prints what is left for you. With a bellhop, add `--bellhop-url https://valetkey-bellhop.<tailnet>.ts.net/bellhop --tools tool1,tool2`; each tool name becomes a stand-in. `--user NAME` says which user the agent runs as, and `--no-policy` skips the MCP policy. If T3 Code is installed for that user, the policy also allows T3's own tools; `--no-t3` leaves them out. [T3 Code](t3-code.md)
 
 Then, as the user the agent runs as, set up Claude Code itself:
 
@@ -261,18 +261,18 @@ Then, as the user the agent runs as, set up Claude Code itself:
 
 It asks six questions about what to block, shows the changes, and writes them only when you agree. See [Working with AI agents](agent-setup.md#working-with-ai-agents).
 
-**On a Mac that runs agents**, use `./install.sh client --agent --broker-url https://broker.<tailnet>.ts.net` to install the agent CLI and offline guide.
+**On a Mac that runs agents**, use `./install.sh client --agent --broker-url https://valetkey-broker.<tailnet>.ts.net` to install the agent CLI and offline guide.
 
 **On the phone or computer where you enter keys**, open the broker’s entry page in your browser. The device must be one of your approver devices: the broker's installer asks for them the first time it runs, and you can add one later at the broker console with `sudo valetkey-broker approval add <its Tailscale name or address>`. Nothing is installed on a phone or tablet; it only needs Tailscale. If you prefer a hidden terminal prompt on an approved computer, run this from the checkout:
 
 ```sh
-./install.sh client --owner --broker-url https://broker.<tailnet>.ts.net
+./install.sh client --owner --broker-url https://valetkey-broker.<tailnet>.ts.net
 ```
 
 **Only if an application needs the secret itself**, install the client on the separate machine that runs that application:
 
 ```sh
-./install.sh client --broker-url https://broker.<tailnet>.ts.net --with-deps
+./install.sh client --broker-url https://valetkey-broker.<tailnet>.ts.net --with-deps
 ```
 
 For example, a web app that connects directly to a database needs its password. The broker checks both `trusted_value_nodes` and the route for that password. Installing the tools alone grants no access. Keep agents off this server. If all your tools call the broker’s API routes, skip the raw-key project setup below.
@@ -309,7 +309,7 @@ Point the project's `fnox.toml` at the broker. To generate it from your current 
 ```toml
 [providers.broker]
 type    = "vault"
-address = "https://broker.<tailnet>.ts.net/infra"   # broker URL + org
+address = "https://valetkey-broker.<tailnet>.ts.net/infra"   # broker URL + org
 path    = "shop"                                    # project
 token   = "tailscale"                               # placeholder; identity is the machine
 
@@ -334,7 +334,7 @@ Only if agents need a command-line tool that keeps its own login. An HTTP API or
 **On Proxmox** (creates a Debian 13 VM and installs the bellhop in it):
 
 ```sh
-bash bellhop/proxmox-bellhop-vm.sh                # VMID=212 BELLHOP_HOSTNAME=bellhop by default
+bash bellhop/proxmox-bellhop-vm.sh                # VMID=212 BELLHOP_HOSTNAME=valetkey-bellhop by default
 ```
 
 **On any Debian/Ubuntu VM that runs nothing else:**
@@ -351,8 +351,8 @@ Add `tag:bellhop` to the tailnet policy first; the installer joins the tailnet w
 From a client:
 
 ```sh
-curl -fsS https://vault.<tailnet>.ts.net/alive                          # approver devices only
-curl -fsS "https://broker.<tailnet>.ts.net/local/check?names=x"         # {"x": "not-allowed"} or "missing"
+curl -fsS https://valetkey-vault.<tailnet>.ts.net/alive                          # approver devices only
+curl -fsS "https://valetkey-broker.<tailnet>.ts.net/local/check?names=x"         # {"x": "not-allowed"} or "missing"
 ```
 
 From a device that isn't on the tailnet, both should fail. On the broker, `sudo valetkey-broker check` should show `unlocked` ×3 and `ok` everywhere.

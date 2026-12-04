@@ -9,7 +9,7 @@ SHELL_SCRIPTS := install.sh client/install-version-tools broker/run-tests broker
 help:
 	@echo "make test             run the unit and policy tests (stdlib only, fakes for bw/tailscale/fnox)"
 	@echo "make lint             bash -n on every script, shellcheck if installed, Python compile check, no real names"
-	@echo "make install-client   ./install.sh client --prefix \$$PREFIX [BROKER_URL=https://broker.<tailnet>.ts.net]"
+	@echo "make install-client   ./install.sh client --prefix \$$PREFIX [BROKER_URL=https://valetkey-broker.<tailnet>.ts.net]"
 	@echo "make dist             dist/valetkey-$(VERSION).tar.gz from HEAD (git archive)"
 
 test:
@@ -28,7 +28,7 @@ lint:
 	@# This repository is public: examples use example/test names, never a real tailnet or home directory.
 	@if git grep -nIoE '[a-z0-9-]+\.ts\.net|/(home|Users)/[a-z0-9_-]+' -- . ':!Makefile' \
 	    | grep -vE ':(example|test|other|evil)\.ts\.net$$'; then \
-	  echo "FAIL  real tailnet name or home path above; use broker.example.ts.net and ~"; exit 1; \
+	  echo "FAIL  real tailnet name or home path above; use valetkey-broker.example.ts.net and ~"; exit 1; \
 	 else echo "ok    no real tailnet names or home paths"; fi
 
 install-client:

@@ -15,7 +15,7 @@ machine**: it holds no keys, and agents reach services through the broker and th
 
 Install the agent role on the T3 server machine:
 
-- **Linux:** `sudo ./install.sh agent --broker-url https://broker.<tailnet>.ts.net --user <you>`, or
+- **Linux:** `sudo ./install.sh agent --broker-url https://valetkey-broker.<tailnet>.ts.net --user <you>`, or
   pick *Agent machine* in the installer menu.
 - **macOS:** `brew install valetkey-agent`, then `valetkey-agent-setup`.
 
@@ -67,7 +67,7 @@ T3 asks which Claude program to run. That choice decides how Claude signs in; se
   ```sh
   #!/bin/sh
   # Claude Code for T3, signed in with the setup token the broker grants this machine.
-  token=$(curl -fsS --proto =https "https://broker.<tailnet>.ts.net/local/value/claude-code-oauth-<machine>") \
+  token=$(curl -fsS --proto =https "https://valetkey-broker.<tailnet>.ts.net/local/value/claude-code-oauth-<machine>") \
     || { echo "claude-t3: the broker did not return the setup token" >&2; exit 1; }
   CLAUDE_CODE_OAUTH_TOKEN=$token exec /full/path/to/claude "$@"
   ```

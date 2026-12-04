@@ -9,7 +9,7 @@
 #                                       (an agent machine in one command: clients, sweep, MCP policy; no keys)
 #   ./install.sh claude [--yes] [--dry-run]
 #                                       (agent machine: asks what to block, then updates CLAUDE.md and settings.json)
-#   ./install.sh client --broker-url https://broker.<tailnet>.ts.net [--prefix DIR] [--agent|--owner] [--with-deps]
+#   ./install.sh client --broker-url https://valetkey-broker.<tailnet>.ts.net [--prefix DIR] [--agent|--owner] [--with-deps]
 #   ./install.sh uninstall-client [--prefix DIR]
 #   ./install.sh doctor
 #   ./install.sh guidance   (offline rules for agent memory; never reads credentials)
@@ -157,7 +157,7 @@ sys.exit(0 if good else 1)
     printf '%s\n' "${url%/}" > "$(config_dir)/broker-url"
     ok "broker URL ${url%/} saved in $(config_dir)/broker-url"
   elif [ -z "${BROKER_URL:-}" ] && [ ! -f "$(config_dir)/broker-url" ]; then
-    warn "no broker URL yet: re-run with --broker-url https://broker.<tailnet>.ts.net (or set BROKER_URL)"
+    warn "no broker URL yet: re-run with --broker-url https://valetkey-broker.<tailnet>.ts.net (or set BROKER_URL)"
   fi
 
   case ":$PATH:" in *":$prefix:"*) ;; *) warn "$prefix is not on PATH; add it before any HashiCorp vault binary" ;; esac
@@ -498,7 +498,7 @@ ask_url() {  # ask_url VAR "question" proposed [optional]: an https:// address, 
   while :; do
     ask v "$2" "$3" "${4:-}"
     [ -z "$v" ] || [[ $v =~ ^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~/-]*)?$ ]] && break
-    echo "  That is not an https:// address, e.g. https://broker.<tailnet>.ts.net" >&2
+    echo "  That is not an https:// address, e.g. https://valetkey-broker.<tailnet>.ts.net" >&2
   done
   printf -v "$1" '%s' "$v"
 }

@@ -97,8 +97,8 @@ a repository later means editing the token, not the route.
 On each client in `nodes`:
 
 ```sh
-git config --global url."https://broker.<tailnet>.ts.net/local/git-acme/acme/".insteadOf "https://github.com/acme/"
-git config --global http.https://broker.<tailnet>.ts.net/.postBuffer 52428800
+git config --global url."https://valetkey-broker.<tailnet>.ts.net/local/git-acme/acme/".insteadOf "https://github.com/acme/"
+git config --global http.https://valetkey-broker.<tailnet>.ts.net/.postBuffer 52428800
 git ls-remote https://github.com/acme/<repository>.git    # read-only test
 ```
 

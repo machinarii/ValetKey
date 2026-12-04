@@ -127,8 +127,8 @@ its own Claude subscription token. See [why this exception exists](security-boun
 **Three flows.**
 
 1. **Pull.** A project's `fnox.toml` points fnox's `vault` provider at the broker. fnox runs the `vault` shim for each secret, the shim does one HTTPS GET, and the value goes into the process's environment and nowhere else. `fnox exec -- npm run dev` works as before.
-2. **Inject.** A client calls `https://broker.<tailnet>.ts.net/local/stripe-shop/v1/…` with no key. The broker adds the key on the way out. The client never holds it.
-3. **Entry.** An agent runs `valetkey-broker request stripe-api-key-shop-prod --org infra --project shop --purpose "…"`. You enter the value with `valetkey-entry <id>` in your private terminal or on `https://broker.<tailnet>.ts.net/entry`, on a separate approver device. The broker writes it, verifies it and tells the agent `stored`; the response contains no value.
+2. **Inject.** A client calls `https://valetkey-broker.<tailnet>.ts.net/local/stripe-shop/v1/…` with no key. The broker adds the key on the way out. The client never holds it.
+3. **Entry.** An agent runs `valetkey-broker request stripe-api-key-shop-prod --org infra --project shop --purpose "…"`. You enter the value with `valetkey-entry <id>` in your private terminal or on `https://valetkey-broker.<tailnet>.ts.net/entry`, on a separate approver device. The broker writes it, verifies it and tells the agent `stored`; the response contains no value.
 
 **The bellhop (optional).** Some tools cannot go through an API route: a command-line tool that signs in and keeps its own login file, for example. ValetKey puts those on a second small VM, the bellhop. The agent machine has a stand-in command under the tool's name; it sends the command and any files to the bellhop, which runs the real tool with its own login and returns the output. See [The bellhop](agent-setup.md#the-bellhop-tools-with-their-own-login).
 
@@ -245,7 +245,7 @@ ValetKey has no passwords or tokens of its own between machines. It uses Tailsca
 | Tailscale feature | What ValetKey uses it for | Documentation |
 |---|---|---|
 | Install | Every machine joins the tailnet. Each agent machine needs its own node, not a host's | [Install on Linux](https://tailscale.com/kb/1031/install-linux) |
-| MagicDNS | Names such as `broker.<tailnet>.ts.net` | [MagicDNS](https://tailscale.com/kb/1081/magicdns) |
+| MagicDNS | Names such as `valetkey-broker.<tailnet>.ts.net` | [MagicDNS](https://tailscale.com/kb/1081/magicdns) |
 | HTTPS certificates | Certificates for the broker, bellhop and vault, fetched with `tailscale cert` and renewed weekly | [Enabling HTTPS](https://tailscale.com/kb/1153/enabling-https) |
 | Policy file | Who may reach whom, on which port | [ACLs](https://tailscale.com/kb/1018/acls), [Grants](https://tailscale.com/kb/1324/grants) |
 | Policy tests | A saved policy is rejected if it opens something it should not | [Policy syntax: tests](https://tailscale.com/kb/1337/policy-syntax#tests) |

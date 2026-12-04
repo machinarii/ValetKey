@@ -123,6 +123,62 @@ A vault installed before this command existed gets it from one copy of
 `/usr/sbin/valetkey-vault`. The link is there, not under `/usr/local`, because a shell opened with
 `pct enter` does not search `/usr/local`.
 
+## Machine names
+
+New installations join the tailnet as `valetkey-broker`, `valetkey-vault` and `valetkey-bellhop`.
+An installation made before that keeps the names it has (`broker`, `vault`, `bellhop`): no update
+changes a machine's name, and nothing needs doing. Where these pages write
+`valetkey-broker.<tailnet>.ts.net`, read your own broker's address. The broker still finds a vault
+named `vault` when `vault.env` names no address. The tags (`tag:broker`, `tag:vault`,
+`tag:bellhop`) are the same either way.
+
+To rename a machine anyway, do one machine at a time. Tailscale keeps no alias: the old address
+stops working the moment the name changes, so finish each list before you start the next.
+
+**Bellhop**, at its console:
+
+```sh
+sudo tailscale set --hostname=valetkey-bellhop
+sudo /usr/local/libexec/valetkey-broker/valetkey-broker-cert    # a certificate for the new name
+sudo valetkey-bellhop check
+```
+
+Then give each agent machine that calls it the new address (`/etc/bellhop/url`, or
+`install.sh agent --bellhop-url`). If the broker lists the bellhop under `bellhop_nodes` in
+`routes.toml`, change the name there and run `sudo valetkey-broker routes install`.
+
+**Vault**, as root on the vault machine:
+
+```sh
+tailscale set --hostname=valetkey-vault
+sed -i 's|^DOMAIN=.*|DOMAIN=https://valetkey-vault.<tailnet>.ts.net|' /opt/vaultwarden/vaultwarden.env
+cd /opt/vaultwarden && docker compose up -d
+tailscale serve reset && tailscale serve --bg --https=443 http://127.0.0.1:8080
+```
+
+Then, on the broker, set `VAULT_URL=https://valetkey-vault.<tailnet>.ts.net` in
+`/etc/valetkey-broker/vault.env` and run `sudo valetkey-broker login` again for `local`, `infra` and
+`entry`. Until those three are done the broker answers only from what it already holds. In each
+Bitwarden app, log out, set the new server address and log in; a passkey or security key used as
+a second factor is registered again under the new name.
+
+**Broker**, at its console:
+
+```sh
+sudo tailscale set --hostname=valetkey-broker
+sudo sed -i 's|^tailnet_name *=.*|tailnet_name = "valetkey-broker.<tailnet>.ts.net"|' /etc/valetkey-broker/entry.toml
+sudo /usr/local/libexec/valetkey-broker/valetkey-broker-cert    # a certificate for the new name
+sudo valetkey-broker routes check && sudo systemctl restart valetkey-broker-entry
+sudo valetkey-broker check
+```
+
+From the first line until the last client is changed, that client cannot reach the broker. On
+every client run `valetkey-broker set-url https://valetkey-broker.<tailnet>.ts.net`, and change the
+address wherever else it is written: git remotes, MCP client settings, a policy that lists allowed
+MCP addresses, model launchers, monitoring and `broker = …` in the bellhop's `bellhop.toml`. A
+sign-in the broker holds keeps working; a new or repeated sign-in needs the new return address
+(`…/entry/oauth/callback`) registered with that provider.
+
 `broker/CONFIG_EPOCH` is a number that changes whenever an update needs you to do something
 first (edit `/etc/valetkey-broker`, change the vault or the tailnet). `install` warns when it differs from
 the installed one; the steps are listed here, newest first:

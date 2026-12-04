@@ -172,7 +172,7 @@ access, and a separate write account. Keep the owner account protected with MFA.
 On an agent machine, the client command is:
 
 ```sh
-./install.sh client --agent --broker-url https://broker.<tailnet>.ts.net
+./install.sh client --agent --broker-url https://valetkey-broker.<tailnet>.ts.net
 valetkey-broker guide
 ```
 

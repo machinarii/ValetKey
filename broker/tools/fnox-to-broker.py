@@ -89,7 +89,7 @@ def main(argv=None):
     ap.add_argument("--env", required=True, help="environment of the default profile (dev|qa|prod)")
     ap.add_argument("--org", required=True, choices=["local", "infra"])
     ap.add_argument("--prod-env", default="prod")
-    ap.add_argument("--broker-url", default=os.environ.get("BROKER_URL") or "https://broker.example.ts.net",
+    ap.add_argument("--broker-url", default=os.environ.get("BROKER_URL") or "https://valetkey-broker.example.ts.net",
                     help="broker URL (default: $BROKER_URL)")
     ap.add_argument("--notes", default="", help="KEY,KEY whose values are in the item's Notes")
     ap.add_argument("--run-log", help="migration run log: keys logged as (notes) are Notes")

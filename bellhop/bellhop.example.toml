@@ -8,7 +8,7 @@ max_upload_mb = 50          # broker_front buffers request bodies up to 50 MB
 # Optional: let the owner approve one more command of a tool on the broker's approval page, with
 # an authenticator code. The bellhop fetches its approved commands from the broker; the broker
 # cannot reach the bellhop. Without this line only this file allows anything.
-# broker = "https://broker.example.ts.net"
+# broker = "https://valetkey-broker.example.ts.net"
 # update_wait_days = 3      # how long a tool's release must have been out before it is proposed
 
 # A command-line tool that keeps its login in the bellhop user's home folder.

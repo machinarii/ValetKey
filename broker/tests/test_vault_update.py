@@ -2,13 +2,17 @@
 "container" is a file naming its image, a start appends to the data, and a version listed in
 `broken` never answers. Nothing here needs root, Docker or a network.
 """
+import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
-TOOL = Path(__file__).resolve().parent.parent.parent / "deploy/vaultwarden/valetkey-vault.sh"
+ROOT = Path(__file__).resolve().parent.parent.parent
+TOOL = ROOT / "deploy/vaultwarden/valetkey-vault.sh"
+LOGIN = ROOT / "broker/bin/valetkey-broker-login"
 DOCKER = r'''#!/bin/bash
 echo "$*" >> "$FAKE/docker.log"
 case "$1 $2" in
@@ -131,6 +135,31 @@ class VaultUpdateTests(unittest.TestCase):
         self.assertEqual(self.run_tool().returncode, 2)
         self.assertEqual(self.run_tool("update", "--yes").returncode, 2)  # there is no --yes
         self.assertIn("valetkey-vault update [VERSION]", self.run_tool("--help").stdout)
+
+
+@unittest.skipUnless(shutil.which("jq"), "jq not installed")
+class VaultAddressTests(unittest.TestCase):
+    """The broker's default for the vault's address, when vault.env names none."""
+    def address(self, *peers):
+        script = LOGIN.read_text()
+        block = script[script.index('if [ -z "${VAULT_URL:-}" ]; then'):]
+        block = block[:block.index("\nfi\n") + 4]
+        status = {"MagicDNSSuffix": "example.ts.net", "Peer": {str(i): {"DNSName": f"{p}.example.ts.net."}
+                                                               for i, p in enumerate(peers)}}
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "tailscale").write_text("#!/bin/sh\ncat <<'EOF'\n" + json.dumps(status) + "\nEOF\n")
+            Path(tmp, "tailscale").chmod(0o755)
+            r = subprocess.run(["bash", "-euc", block + 'echo "$VAULT_URL"'], capture_output=True, text=True,
+                               env={"PATH": f"{tmp}:{os.environ['PATH']}"}, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def test_the_new_name_is_the_default_and_a_vault_under_the_old_name_is_still_found(self):
+        self.assertEqual(self.address("valetkey-vault", "laptop"), "https://valetkey-vault.example.ts.net")
+        self.assertEqual(self.address("laptop"), "https://valetkey-vault.example.ts.net")  # not joined yet
+        self.assertEqual(self.address("vault", "laptop"), "https://vault.example.ts.net")  # an earlier installation
+        self.assertEqual(self.address("vault", "valetkey-vault"), "https://valetkey-vault.example.ts.net")
+        self.assertEqual(self.address("myvault", "vault-2"), "https://valetkey-vault.example.ts.net")  # whole names only
 
 
 if __name__ == "__main__":

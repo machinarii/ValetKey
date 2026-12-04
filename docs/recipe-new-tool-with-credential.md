@@ -85,7 +85,7 @@ deny_options = ["--debug", "--token"]
    ```
    It prints a request id.
 2. **Owner enters the key**, on their own device: the broker's entry page at
-   `https://broker.<tailnet>.ts.net/entry`, or `valetkey-entry <request id>` in a private terminal.
+   `https://valetkey-broker.<tailnet>.ts.net/entry`, or `valetkey-entry <request id>` in a private terminal.
    Enter the bare key. Do not add "Bearer"; the route adds it.
 3. **Agent requests the route** from the machine that will use it.
 
@@ -98,7 +98,7 @@ deny_options = ["--debug", "--token"]
    and requesting machine, then approve with a fresh authenticator code. Wait for **Access approved**.
    See [Pair an authenticator and approve an API route](route-approval.md) for first-time setup.
 4. **Agent points the client at the broker.** The address is
-   `https://broker.<tailnet>.ts.net/local/acme/...`, with no key. For an MCP server, that is the
+   `https://valetkey-broker.<tailnet>.ts.net/local/acme/...`, with no key. For an MCP server, that is the
    URL in the client's settings, with no headers.
 
 ## Path B: a bellhop entry

@@ -30,7 +30,7 @@ class ValetkeyAgent < Formula
     <<~EOS
       Needs python3 3.9 or newer on PATH (macOS and most Linux systems have it).
       Point it at your broker once (names only, never a key):
-        valetkey-broker set-url https://broker.<tailnet>.ts.net
+        valetkey-broker set-url https://valetkey-broker.<tailnet>.ts.net
       This is an agent machine: list it in the broker's [security].agent_nodes,
       never in trusted_value_nodes or owner_nodes. Agent rules: valetkey-broker guide
       Then set up Claude Code and Codex (it asks before each change):

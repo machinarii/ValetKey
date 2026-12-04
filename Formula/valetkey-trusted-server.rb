@@ -24,7 +24,7 @@ class ValetkeyTrustedServer < Formula
     <<~EOS
       Needs python3 3.9 or newer on PATH (macOS and most Linux systems have it).
       Point it at your broker once (names only, never a key):
-        valetkey-broker set-url https://broker.<tailnet>.ts.net
+        valetkey-broker set-url https://valetkey-broker.<tailnet>.ts.net
       Projects pull keys through fnox's vault provider: install fnox (https://fnox.jdx.dev).
       List this machine in the broker's trusted_value_nodes; never run agents on it.
     EOS

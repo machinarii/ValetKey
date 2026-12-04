@@ -5,7 +5,7 @@
 # an argument), and stored encrypted as /etc/credstore.encrypted/bw-unlock-<name>. While still
 # unlocked it writes /var/lib/valetkey-broker-<name>/org.json (org and collection ids, mode 600), then locks.
 # Prints names and counts only. Settings come from the environment or /etc/valetkey-broker/vault.env:
-# VAULT_URL (default https://vault.<tailnet suffix>) and LOCAL_ORG, INFRA_ORG, LOCAL_COLLECTION,
+# VAULT_URL (default https://valetkey-vault.<tailnet suffix>) and LOCAL_ORG, INFRA_ORG, LOCAL_COLLECTION,
 # INFRA_COLLECTION (see vault-info.py).
 set -euo pipefail
 usage="usage: valetkey-broker login <local|infra|entry> <account-email>"
@@ -34,9 +34,15 @@ if [ -f "$conf" ]; then
   done < <(grep -E '^[A-Z_]+=' "$conf")
 fi
 if [ -z "${VAULT_URL:-}" ]; then
-  suffix=$(tailscale status --json | jq -r '.MagicDNSSuffix // empty')
+  tailnet=$(tailscale status --json)
+  suffix=$(jq -r '.MagicDNSSuffix // empty' <<< "$tailnet")
   [ -n "$suffix" ] || { echo "Cannot find the tailnet name; set VAULT_URL." >&2; exit 1; }
-  VAULT_URL=https://vault.$suffix
+  # The vault is valetkey-vault. One that joined the tailnet as "vault", the earlier default, keeps
+  # working: that name is used when it is on the tailnet and valetkey-vault is not.
+  peers=$(jq -r '.Peer[]?.DNSName // empty' <<< "$tailnet")
+  vault=valetkey-vault
+  grep -qxF "valetkey-vault.$suffix." <<< "$peers" || ! grep -qxF "vault.$suffix." <<< "$peers" || vault=vault
+  VAULT_URL=https://$vault.$suffix
 fi
 cd /
 

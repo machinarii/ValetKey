@@ -135,7 +135,7 @@ brokered API routes. [Secure setup](docs/secure-setup.md)
 
    ```sh
    brew install valetkey-agent
-   valetkey-broker set-url https://broker.<tailnet>.ts.net
+   valetkey-broker set-url https://valetkey-broker.<tailnet>.ts.net
    valetkey-agent-setup
    ```
 
@@ -143,7 +143,7 @@ brokered API routes. [Secure setup](docs/secure-setup.md)
 
    ```sh
    brew install valetkey-approver
-   valetkey-broker set-url https://broker.<tailnet>.ts.net
+   valetkey-broker set-url https://valetkey-broker.<tailnet>.ts.net
    ```
 
    **The Linux servers**: the **vault**, the **broker** and the **bellhop**.
@@ -183,7 +183,7 @@ brokered API routes. [Secure setup](docs/secure-setup.md)
    brew tap machinarii/valetkey https://github.com/machinarii/valetkey
    brew trust machinarii/valetkey
    brew install valetkey-approver
-   valetkey-broker set-url https://broker.<tailnet>.ts.net
+   valetkey-broker set-url https://valetkey-broker.<tailnet>.ts.net
    ```
 
    **The Linux machines**: the **agent machine** and the three servers. Install them as in setup C
@@ -270,8 +270,11 @@ Run `valetkey version` for the installed CLI version and `valetkey update` to up
 it finds the machine's role (`valetkey role`). On the broker and the bellhop, `sudo valetkey update` shows the
 commits and asks before it installs them (`--dry-run` only shows them). On other machines it says how that
 machine is updated and prints the latest public release.
-The broker, vault, bellhop and clients have different update procedures.
-[Update by role](docs/updating-valetkey.md)
+The vault updates its Vaultwarden with `valetkey-vault update`, which also asks first and keeps a copy of
+the data. `sudo valetkey-broker check` and `sudo valetkey-bellhop check` show each machine's health afterwards.
+New installations name their machines `valetkey-broker`, `valetkey-vault` and `valetkey-bellhop`; an existing
+installation keeps its names.
+[Update by role](docs/updating-valetkey.md) · [Machine names](docs/updating-valetkey.md#machine-names)
 
 ## Guides
 

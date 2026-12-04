@@ -2,11 +2,11 @@
 # Run as root on the bellhop machine, from a copy of this repo. Installs the bellhop behind
 # ValetKey's TLS front door (same front door and certificate renewal as the broker). Safe to
 # re-run. It installs no tool and no login: the owner adds those afterwards.
-# Override with env vars: BELLHOP_HOSTNAME (default bellhop), BELLHOP_TAGS (default tag:bellhop).
+# Override with env vars: BELLHOP_HOSTNAME (default valetkey-bellhop), BELLHOP_TAGS (default tag:bellhop).
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 lib=/usr/local/libexec/valetkey-broker
-BELLHOP_HOSTNAME=${BELLHOP_HOSTNAME:-bellhop}
+BELLHOP_HOSTNAME=${BELLHOP_HOSTNAME:-valetkey-bellhop}
 BELLHOP_TAGS=${BELLHOP_TAGS:-tag:bellhop}
 ok() { echo "ok    $*"; }
 fail() { echo "FAIL  $*" >&2; exit 1; }

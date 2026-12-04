@@ -25,7 +25,7 @@ class ValetkeyApprover < Formula
     <<~EOS
       Needs python3 3.9 or newer on PATH (macOS and most Linux systems have it).
       Point it at your broker once (names only, never a key):
-        valetkey-broker set-url https://broker.<tailnet>.ts.net
+        valetkey-broker set-url https://valetkey-broker.<tailnet>.ts.net
       Use valetkey-entry on an approver device to enter keys; never run agents on this machine.
       List it in the broker's /etc/valetkey-broker/entry.toml owner_nodes.
     EOS

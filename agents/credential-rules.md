@@ -100,7 +100,7 @@ For a broker-managed credential, follow these steps.
    (add `--project P` or `--notes` when needed). Purpose is non-secret technical context only.
 5. Always offer the owner both private entry methods and let them choose: `valetkey-entry <id>`
    in their own unrecorded terminal on a separate approver device, or the encrypted Tailscale web
-   entry field at `https://broker.<tailnet>.ts.net/entry`. File the request (step 4) before
+   entry field at `https://valetkey-broker.<tailnet>.ts.net/entry`. File the request (step 4) before
    sending the link: the entry page lists only pending requests. Send the broker's entry link,
    never the Vaultwarden web-vault address, and never ask the owner to create the item in the
    vault themselves. Never run the entry prompt inside an agent tool, terminal recording, shared

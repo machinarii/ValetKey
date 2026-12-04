@@ -25,7 +25,7 @@ valetkey-broker request-route gemini --org local --item gemini-api-key --header 
 ```
 
 Each `--path` above allows one model and one action. Use `--path /v1beta/models` to allow every
-model and action the key has. Give the SDK or tool `https://broker.<tailnet>.ts.net/local/gemini`
+model and action the key has. Give the SDK or tool `https://valetkey-broker.<tailnet>.ts.net/local/gemini`
 as its base URL (`http_options.base_url` in Google's `google-genai` SDK) and any placeholder as
 its key.
 
@@ -64,7 +64,7 @@ route to one model as well, name it in the path:
 `--path /model/us.amazon.nova-pro-v1:0/converse`.
 
 Point the AWS SDK or CLI at the route with
-`AWS_ENDPOINT_URL_BEDROCK_RUNTIME=https://broker.<tailnet>.ts.net/local/nova`, the route's
+`AWS_ENDPOINT_URL_BEDROCK_RUNTIME=https://valetkey-broker.<tailnet>.ts.net/local/nova`, the route's
 region and any placeholder key. `Converse`, `ConverseStream` and `InvokeModel` are single
 requests and pass, streamed replies included.
 
