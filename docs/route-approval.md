@@ -117,7 +117,8 @@ lets the machine call it. You can make the broker hold new tools back until you 
 1. Once a day (and five minutes after it starts) the broker asks each MCP route's server for its
    tool list.
 2. A list you have not approved shows on the entry page under "Waiting for your approval", for
-   example `route notes: 9 tools to approve, 4 can change data`. No agent hands you this link.
+   example `route notes` with "9 tools to approve, 4 can change data" and a Review button. No
+   agent hands you this link.
 3. The approval page shows the tools with the server's own labels: read only, or can change or
    delete. For a later change it shows what was added, what was removed and which labels changed.
    You approve with an authenticator code.

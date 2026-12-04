@@ -1186,15 +1186,19 @@ class Handler(BrokerHandler):
                             f'{s["added"]} tools added, {s["removed"]} removed') + f', {s["can_change"]} can change data'
                     p = dict(p, node="route " + s["mcp"])
                 elif "code" in s:
-                    what = f'update ValetKey {s["from"][:7] or "(not known)"} to {s["to"][:7]}'
+                    what = f'Update ValetKey {s["from"][:7] or "(not known)"} to {s["to"][:7]}'
                     p = dict(p, node="broker" if s["code"] == "broker" else p["node"])
                 else:
-                    what = (f'update {s["tool"]} {s["from"]} to {s["to"]}' if s["bellhop"] == "update" else
+                    what = (f'Update {s["tool"]} {s["from"]} to {s["to"]}' if s["bellhop"] == "update" else
                             f'{s["asker"]} asks to run {" ".join([s["tool"], *s["words"]])}')
-                return (f'<li><div class="head go"><span class="name">{html.escape(p["node"])}: {html.escape(what)}'
-                        f'</span><a class="button" href="{html.escape(ctx["prefix"])}/approve/{p["id"]}">Review</a>'
-                        '</div></li>')
-            lists = "<h2>Waiting for your approval</h2><ul>" + "".join(map(line, waiting)) + "</ul>" + lists
+                # Like the cards under it: the name in the name's type, what waits in a quieter line.
+                # The label says which row a "Review" belongs to when a screen reader lists the links.
+                name = html.escape(p["node"])
+                return (f'<li><div class="head go"><div><span class="name">{name}</span>'
+                        f'<p class="meta">{html.escape(what)}</p></div><a class="button" aria-label="Review {name}" '
+                        f'href="{html.escape(ctx["prefix"])}/approve/{p["id"]}">Review</a></div></li>')
+            intro, end, rest = lists.partition("</p>")  # the page's opening line stays under its title
+            lists = intro + end + "<h2>Waiting for your approval</h2><ul>" + "".join(map(line, waiting)) + "</ul>" + rest
         parts = {"pending": lists, "result": (
             result_note(result) if result and not placed else "")}
         text = re.sub(r"\{\{(pending|result)\}\}", lambda m: parts[m.group(1)], ctx["template"])

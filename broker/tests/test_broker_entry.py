@@ -386,12 +386,17 @@ class BrokerEntryTest(unittest.TestCase):
                                                           "removed": 0, "can_change": 4}}]
         ctx["approval_rpc"] = mock.Mock(return_value=(200, waiting))
         page = self.req("/", peer=OWNER_IP)[2].decode()
-        for text in ("route buffer: 2 tools added, 1 removed, 1 can change data",
-                     "route notes: 9 tools to approve, 4 can change data"):
-            self.assertIn(text, page)
-        for text in ("Waiting for your approval", "bellhop: update vercel 66.5.0 to 66.6.0",
-                     "bellhop: devbox asks to run vercel firewall overview", f'<a class="button" href="/entry/approve/{"e" * 40}">Review</a>'):  # the row's main button
-            self.assertIn(text, page)
+        row = '<span class="name">{}</span><p class="meta">{}</p>'  # the name, then what waits, as on the cards
+        for name, what in (("route buffer", "2 tools added, 1 removed, 1 can change data"),
+                           ("route notes", "9 tools to approve, 4 can change data"),
+                           ("bellhop", "Update vercel 66.5.0 to 66.6.0"),
+                           ("bellhop", "devbox asks to run vercel firewall overview")):
+            self.assertIn(row.format(name, what), page)
+        # The row's main button; its label names the row, since every row says "Review".
+        self.assertIn(f'<a class="button" aria-label="Review bellhop" href="/entry/approve/{"e" * 40}">Review</a>', page)
+        # The page's opening line stays under the title, above both lists.
+        self.assertLess(page.index('class="intro"'), page.index("Waiting for your approval"))
+        self.assertLess(page.index("Waiting for your approval"), page.index("Waiting for a value"))
         ctx["approval_rpc"].assert_called_with(dict(peer=OWNER_IP, op="pending"), timeout=3)
         for answer in ((200, []), (403, "approver device required"), (200, "not a list")):
             ctx["approval_rpc"] = mock.Mock(return_value=answer)
