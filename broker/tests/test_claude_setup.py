@@ -178,7 +178,14 @@ class ClaudeSetup(unittest.TestCase):
         r = self.run_setup("--refresh-rules", "--policy", str(policy))
         self.assertEqual(r.returncode, 0, r.stderr)
         p = json.loads(policy.read_text())
-        self.assertEqual(p["claudeMd"], rules + "\n" + bellhop)        # the bellhop's rules stay with them
+        begin = "<!-- valetkey:begin (written by `install.sh claude`; edit the source files, not this block) -->"
+        marked = begin + "\n" + (rules + "\n" + bellhop).strip() + "\n<!-- valetkey:end -->\n"
+        self.assertEqual(p["claudeMd"], marked)  # the bellhop's rules stay with them; marked from now on
+        # Text the owner adds around the marked part survives the next refresh.
+        policy.write_text(json.dumps({**p, "claudeMd": "Mine before.\n\n" + marked.replace(bellhop.splitlines()[2], "stale")
+                                      + "\nMine after.\n"}))
+        self.assertEqual(self.run_setup("--refresh-rules", "--policy", str(policy)).returncode, 0)
+        self.assertEqual(json.loads(policy.read_text())["claudeMd"], "Mine before.\n\n" + marked + "Mine after.\n")
         self.assertEqual(p["allowedMcpServers"], [{"serverUrl": "x"}])
         codex = self.codex.read_text()
         self.assertTrue(codex.startswith("# Mine\n\n") and codex.endswith("<!-- valetkey:end -->\nafter\n"))
@@ -188,7 +195,7 @@ class ClaudeSetup(unittest.TestCase):
         self.assertEqual(self.rules.read_text(), "# Only my notes\n")  # no rules there: none added
         self.assertFalse(self.settings.exists())
         self.assertEqual(self.run_setup("--refresh-rules", "--policy", str(policy)).stdout, "")  # up to date: no writes
-        self.assertEqual(len(list(Path(self.tmp.name).rglob("*.before-valetkey-*"))), 2)
+        self.assertEqual(len(list(Path(self.tmp.name).rglob("*.before-valetkey-*"))), 2)  # policy (one name per second) and AGENTS.md
 
     def test_older_rules_in_the_policy_still_count_as_there(self):
         policy = Path(self.tmp.name) / "policy.json"

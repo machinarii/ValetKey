@@ -271,9 +271,14 @@ def refresh_rules(args):
     except (OSError, ValueError):
         policy = None
     old = policy.get("claudeMd") if isinstance(policy, dict) else None
-    if isinstance(old, str) and head in old and old != fresh(old):
+    new = None
+    if isinstance(old, str) and BEGIN in old and END in old:  # only ValetKey's marked part; the rest is the owner's
+        new = plan_rules(old, fresh(old[old.index(BEGIN):old.index(END)]))
+    elif isinstance(old, str) and old.startswith(head):  # written whole by install.sh agent before the markers
+        new = plan_rules("", fresh(old))
+    if new is not None and new != old:
         if os.access(args.policy, os.W_OK):
-            policy["claudeMd"] = fresh(old)
+            policy["claudeMd"] = new
             write(args.policy, json.dumps(policy, indent=2) + "\n")
             print(f"{args.policy}: ValetKey's rules updated (MCP limits unchanged)")
         else:

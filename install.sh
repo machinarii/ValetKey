@@ -397,6 +397,9 @@ rules = open(repo + "/agents/credential-rules.md").read()
 if bellhop:
     allowed.append({"serverUrl": bellhop + "/mcp/*"})
     rules += "\n" + open(repo + "/bellhop/agent-rules.md").read()
+# The same markers as claude-setup.py's, so an update replaces only ValetKey's part of the text.
+rules = ("<!-- valetkey:begin (written by `install.sh claude`; edit the source files, not this block) -->\n"
+         + rules.strip() + "\n<!-- valetkey:end -->\n")
 json.dump({"allowManagedMcpServersOnly": True, "allowedMcpServers": allowed, "claudeMd": rules},
           open("/etc/claude-code/managed-settings.json", "w"), indent=2)
 PY
