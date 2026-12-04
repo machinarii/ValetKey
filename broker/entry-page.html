@@ -358,6 +358,9 @@
     code.value = '';
     code.parentNode.insertBefore(group, code);
     document.getElementById('code-label').htmlFor = '';  // the label names the group, not one box
+    // With a mouse or trackpad the cursor waits in the first box, so the code can be typed at once.
+    // Not on a touch screen: its keyboard would cover the request before it is read.
+    if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) boxes[0].focus({ preventScroll: true });
   });
   // "No expiration" turns the date off; a disabled field is not sent.
   document.addEventListener('change', function (e) {
