@@ -47,6 +47,16 @@ class OAuthTests(unittest.TestCase):
         with self.assertRaises(oauth.Failed):
             self.client.finish(pending, code, 1000)
 
+    def test_a_refused_token_says_what_the_service_said_and_never_more(self):
+        said = {"error": "invalid_client", "error_description": "The client does not\nexist <here>.",
+                "access_token": ""}
+        refusing = lambda url, **kw: (400, said) if url.endswith("/token") else local_fetch(url, **kw)  # noqa: E731
+        client = oauth.Client(refusing, ("http",))
+        address, _, pending = client.start(self.resource, BACK)
+        with self.assertRaisesRegex(oauth.Failed, '^the service did not give a token; it said: '
+                                    '"invalid_client The client does not exist here."$'):
+            client.finish(pending, "code", 1000)
+
     def test_a_token_without_an_end_is_never_due_and_one_without_refresh_cannot_renew(self):
         self.fake.lasts = 0
         (_, state), _ = self.sign_in()

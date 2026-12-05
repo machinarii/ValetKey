@@ -72,6 +72,15 @@ def _exchange(conn, parts, form, body, auth=None):
         return resp.status, None
 
 
+def service_said(doc):
+    """'; it said: "..."' with a service's own error and description, or "". Its text is not
+    trusted: plain characters only, and short. Only those two fields: never a token."""
+    said = [doc.get(k) for k in ("error", "error_description")] if isinstance(doc, dict) else []
+    said = " ".join(" ".join(s for s in said if isinstance(s, str)).split())
+    said = "".join(c for c in said if c.isascii() and c.isprintable() and c not in '<>"')[:200]
+    return f'; it said: "{said}"' if said else ""
+
+
 def state_of(notes):
     """The refresh state kept in an OAuth item's notes, or None for any other item."""
     try:
@@ -188,12 +197,8 @@ class Client:
             "client_name": "ValetKey", "redirect_uris": [redirect], "response_types": ["code"],
             "grant_types": ["authorization_code", "refresh_token"], "token_endpoint_auth_method": "none"})
         if status not in (200, 201) or not isinstance(doc, dict) or not isinstance(doc.get("client_id"), str):
-            # The service's own reason, e.g. that it takes only clients it has approved. Its text is
-            # not trusted: plain characters only, and short.
-            said = [doc.get(k) for k in ("error", "error_description")] if isinstance(doc, dict) else []
-            said = " ".join(" ".join(s for s in said if isinstance(s, str)).split())
-            said = "".join(c for c in said if c.isascii() and c.isprintable() and c not in '<>"')[:200]
-            raise Failed("the service did not accept ValetKey as a client" + (f'; it said: "{said}"' if said else ""))
+            # The service's own reason, e.g. that it takes only clients it has approved.
+            raise Failed("the service did not accept ValetKey as a client" + service_said(doc))
         return doc
 
     def _token(self, state, form, now, old_refresh=""):
@@ -206,7 +211,8 @@ class Client:
         status, doc = self.fetch(self._url(state["token_endpoint"], "token"), form=form, **more)
         if status != 200 or not isinstance(doc, dict) or not isinstance(doc.get("access_token"), str) \
                 or not doc["access_token"]:
-            raise Failed("the service did not give a token" if status < 500 else "the service is not answering")
+            raise Failed("the service did not give a token" + service_said(doc) if status < 500
+                         else "the service is not answering")
         lasts = doc.get("expires_in")
         new = {"valetkey_oauth": 1, "token_endpoint": state["token_endpoint"], "client_id": state["client_id"],
                "client_secret": state.get("client_secret", ""), "resource": state["resource"],

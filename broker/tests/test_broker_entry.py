@@ -596,7 +596,7 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertEqual(self.read_bw()["status"], "locked")
         fake.refresh.clear()  # the service withdrew the sign-in
         self.now += 3600
-        self.assertEqual(json.loads(renew()[2]), {"result": "the service did not give a token"})
+        self.assertEqual(json.loads(renew()[2]), {"result": 'the service did not give a token; it said: "invalid_grant"'})
         self.assertIn(("notes-oauth", "local"), ctx["store"].suspects())
         self.assertEqual(json.loads(renew("no-such-item")[2]), {"result": "not a sign-in"})
 
