@@ -287,8 +287,8 @@ One line per machine, run on that machine:
 |---|---|
 | broker, bellhop | `sudo valetkey update`: shows the commits and asks before it installs them (`--dry-run` only shows them) |
 | vault | `sudo valetkey-vault update` for Vaultwarden: asks first and keeps a copy of the data. ValetKey's own commands: `sudo ./install.sh update` in a checkout |
-| agent machine, approver device or trusted server, from apt | `sudo apt-get update && sudo apt-get upgrade && sudo valetkey-setup update`. Without `apt-get update` first, apt does not see the new version |
-| The same, from a checkout | `git pull && sudo ./install.sh update` |
+| agent machine, approver device or trusted server, using apt | `sudo apt-get update && sudo apt-get upgrade && sudo valetkey-setup update`. Without `apt-get update` first, apt does not see the new version |
+| agent machine, approver device or trusted server, using checkout | `git pull && sudo ./install.sh update` |
 | macOS (Homebrew) | `brew update && brew upgrade $(brew list --formula \| grep '^valetkey-')`, then on an agent machine `valetkey-agent-setup --refresh-rules` |
 
 On an agent machine the update also brings ValetKey's rules up to date where Claude Code's policy,
