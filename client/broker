@@ -301,7 +301,7 @@ def cmd_check(a):
 
 
 def cmd_backups(a):
-    """Dates of <name>'s backups, newest first; each is read like the item, as <name>-backup-<date>."""
+    """Dates and times of <name>'s backups, newest first; each is read like the item, as <name>-backup-<when>."""
     status, text = call("GET", f"/{a.org}/backups/{urllib.parse.quote(a.name, safe='')}", retry=True)
     if status in (403, 404):
         sys.exit(f"valetkey-broker: {one_line(text)} ({status})")

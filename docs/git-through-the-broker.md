@@ -113,7 +113,7 @@ To go back to a direct login on a client, remove the rewrite with
 
 1. `valetkey-broker request github-git-basic-acme --org local --replace --purpose "…"` and enter the new
    value, encoded as above.
-2. **Delete the backup item** (`github-git-basic-acme-backup-YYYYMMDD`) in Vaultwarden. fnox finds an
+2. **Delete the backup item** (`github-git-basic-acme-backup-YYYYMMDD-HHMMSS`) in Vaultwarden. fnox finds an
    `[api.*]` item by name, the backup's name contains that name, and with two matches fnox does not
    start, which stops every route of the org.
 3. `sudo valetkey-broker routes install local`, so fnox reads the new value. It checks step 2 for you and

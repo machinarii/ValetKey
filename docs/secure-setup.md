@@ -241,4 +241,4 @@ policy changes; never log request/response bodies containing credentials.
 If a credential might have leaked, preserve only non-secret evidence, isolate the affected
 machine, and have the owner rotate/revoke it in Vaultwarden and the upstream service. Do not
 have an agent print the value to determine whether it is the same one. Protect dated backups
-as credentials too; repeated same-day replacement is refused rather than silently deleting one.
+as credentials too; each replace keeps its own, named with the date and time.

@@ -29,7 +29,7 @@ ValetKey takes a different route:
 | broker client tokens to protect and rotate | **Identity is the machine.** The broker asks Tailscale who is calling (`tailscale whois`). There is no additional ValetKey bearer token; Tailscale identity still needs protecting. |
 | Agents that can read and print secrets | Declared agent machines use API routes by default. A Claude setup-token exception exposes that token to the named machine. `valetkey-broker check` reports storage/access status, not upstream authentication. |
 | Pasting a new key into chat | The owner types the value into a **hidden terminal prompt or a web page on the tailnet**. The agent picks the name, so naming can't drift. |
-| A key that silently expired | **Replace with backup**: the old value is kept as `<name>-backup-YYYYMMDD`. Only trusted servers/operators may use backups. |
+| A key that silently expired | **Replace with backup**: the old value is kept as `<name>-backup-YYYYMMDD-HHMMSS`. Only trusted servers/operators may use backups. |
 
 ## Features
 
@@ -38,7 +38,7 @@ ValetKey takes a different route:
 - **Works with fnox as is.** Uses fnox's own `vault` provider with a 100-line shim. Keep `fnox exec`, profiles and `if_missing = "error"`.
 - **broker-only agent policy.** Agent nodes can check and request; ordinary raw reads require a separate grant for a trusted server. Includes offline guidance for agent memory.
 - **Owner entry, two ways.** Hidden terminal prompt (`valetkey-entry`) or a plain, phone-friendly web page that only your devices can submit to.
-- **Replace with backup.** Each replace keeps `<name>-backup-YYYYMMDD`; same-day collisions are refused. Backups require the same trusted raw-consumer policy as the original.
+- **Replace with backup.** Each replace keeps `<name>-backup-YYYYMMDD-HHMMSS`, so a second replace on the same day keeps its own. Backups require the same trusted raw-consumer policy as the original.
   fnox may find multiple items when a backup contains the original name. The owner must resolve that ambiguity privately before restarting the route; agents must not delete backups. `valetkey-broker check` and `valetkey-broker routes install` report it.
 - **Upstream 401/403 detection.** An API route that starts failing marks its item *may be expired*. You see the mark next to a one-click replace, or you can ignore it until the service refuses the key again.
 - **Duplicate names.** The entry page shows requests and stored keys whose names differ by one word. You can drop the extra request, or move a key that no route uses to the vault's trash.

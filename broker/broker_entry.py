@@ -365,7 +365,8 @@ class Entry:
                 if not value.partition(":")[0] or ":" not in value:
                     return "enter the user name, a colon and the password, as in name:password"
                 value = base64.b64encode(value.encode()).decode()
-            backup = f"{req.name}-backup-{time.strftime('%Y%m%d', time.localtime(self.clock()))}"
+            # Date and time: a second replace on the same day keeps its own backup.
+            backup = f"{req.name}-backup-{time.strftime('%Y%m%d-%H%M%S', time.localtime(self.clock()))}"
             session = None
             try:
                 session = Bw(env=self.bw_env).unlock(self.unlock_file)
@@ -397,7 +398,7 @@ class Entry:
                 return "exists", "rejected"
             if any(i.get("name") == backup for i in items):
                 # A second replacement must not silently destroy an existing credential.
-                return "backup already exists; owner must resolve the dated backup first", "pending"
+                return "a backup from this same second exists; try again in a moment", "pending"
             bw.rename_item(existing["id"], backup)
             renamed = existing["id"]
             if req.project is None and existing.get("collectionIds"):

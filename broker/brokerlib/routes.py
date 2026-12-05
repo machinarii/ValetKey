@@ -13,7 +13,7 @@ from . import minted, sigv4
 ORGS = ("local", "infra")
 NAME_RE = re.compile(r"\A[a-z0-9]+(-[a-z0-9]+)*\Z")
 PROJECT_NAME_RE = re.compile(r"\A[a-z0-9]+(-[a-z0-9]+)*-(dev|qa|prod)\Z")
-BACKUP_RE = re.compile(r"-backup-[0-9]{8}\Z")
+BACKUP_RE = re.compile(r"-backup-[0-9]{8}(-[0-9]{6})?\Z")  # the time since 0.7.3; older backups have the date only
 ROUTE_NAME_RE = re.compile(r"\A[a-z0-9][a-z0-9-]{0,62}\Z")
 RESERVED_ROUTES = ("value", "check", "refresh", "names", "v1", "backups")
 PATTERN_RE = re.compile(r"\A(\*-)?[a-z0-9-]+\Z")
@@ -40,7 +40,7 @@ def tool_limit(value):
 def validate_item_name(name, project):
     """Error text for an invalid Vaultwarden item name, or None."""
     if BACKUP_RE.search(name):
-        return "name ends in -backup-YYYYMMDD, which is reserved for replaced items"
+        return "name ends in -backup-YYYYMMDD-HHMMSS, which is reserved for replaced items"
     if project is not None:
         if not PROJECT_NAME_RE.match(name):
             return "project item names must be lowercase words joined by '-' and end in -dev|qa|prod"

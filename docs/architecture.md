@@ -68,7 +68,7 @@ Read service (under `/local` or `/infra`):
 | `* /<route>/<path>` | `[api.<route>]` nodes | the upstream's response; the key is added by `fnox proxy` |
 | `POST /refresh`, `GET /names` | loopback secret only | for `valetkey-broker-entry` |
 
-A backup `<name>-backup-YYYYMMDD` requires the original item's raw-route permission and trusted
+A backup `<name>-backup-YYYYMMDD-HHMMSS` requires the original item's raw-route permission and trusted
 consumer policy. API-only callers can check their exact API item reference but cannot read it
 or fetch backups. `ok` reports presence/access, not upstream authentication. Value reads are
 rate-limited to 300 per minute per machine.
@@ -87,12 +87,12 @@ Entry (under `/entry`):
 For each owner submission:
 
 1. Re-validate the name and org under a lock. A second submission of the same request is refused, so a double tap can't overwrite a backup.
-2. If the request is a replace and the item exists, rename it to `<name>-backup-YYYYMMDD`. If that backup already exists, refuse before mutation. Renaming keeps the old value without it ever passing through a response.
+2. If the request is a replace and the item exists, rename it to `<name>-backup-YYYYMMDD-HHMMSS`. If that backup already exists (the same second), refuse before mutation. Renaming keeps the old value without it ever passing through a response.
 3. Create the item in the org's collection. For an `infra` request with a project, that is the nested collection `<collection>/<project>`, which must already exist. Single-line values go in Password, multi-line values in Notes, and the purpose goes in the notes.
 4. Read the item back and compare SHA-256 hashes in the process. On a mismatch or error, delete the new item and undo the rename.
 5. Mark the request `stored` or `replaced`, ask the matching read service to refresh, and write an audit line (id, name, org, outcome, caller).
 
-Names follow `^[a-z0-9]+(-[a-z0-9]+)*-(dev|qa|prod)$` with a project, or `^[a-z0-9]+(-[a-z0-9]+)*$` without one, and may never end in `-backup-YYYYMMDD`. A request for a name that is one `-segment` away from an existing item is flagged *near duplicate*, and the owner sees the flag before entering.
+Names follow `^[a-z0-9]+(-[a-z0-9]+)*-(dev|qa|prod)$` with a project, or `^[a-z0-9]+(-[a-z0-9]+)*$` without one, and may never end in `-backup-YYYYMMDD-HHMMSS` (or the date-only `-backup-YYYYMMDD` of older backups). A request for a name that is one `-segment` away from an existing item is flagged *near duplicate*, and the owner sees the flag before entering.
 
 ## Files on the broker
 

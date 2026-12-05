@@ -25,7 +25,7 @@ Then enter the value on a separate approver device, whichever way you like:
 
 `valetkey-broker status r_8f2c…` turns to `stored`. `valetkey-entry add <name> --org … --purpose …` does the same without an agent.
 
-**Replace a key.** `valetkey-broker request <name> --org … --replace …` or `valetkey-entry replace <name> --org …`. The old value becomes `<name>-backup-YYYYMMDD`. If that backup already exists, replacement is refused until the owner resolves the collision; no existing backup is deleted automatically.
+**Replace a key.** `valetkey-broker request <name> --org … --replace …` or `valetkey-entry replace <name> --org …`. The old value becomes `<name>-backup-YYYYMMDD-HHMMSS`, so each replace keeps its own backup; no backup is deleted automatically.
 
 **A key stopped working.** Agents report the item name and failing status. Only an owner or
 separate trusted server may check backups, newest first; never run this in an agent session:

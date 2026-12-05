@@ -9,7 +9,7 @@ by Tailscale machine name. Endpoints (design §5.2):
   GET  /check?names=a,b/notes    {"a": "ok"|"missing"|"not-allowed"}: ok = that ref has a value
   GET  /backups/<name>           {"name": ..., "backups": ["YYYYMMDD", ...]} newest first, no values
 
-A backup <name>-backup-YYYYMMDD is readable by every caller that may read <name> (design §6.4).
+A backup <name>-backup-YYYYMMDD-HHMMSS is readable by every caller that may read <name> (design §6.4).
   POST /refresh, GET /names      loopback only (X-Broker-Loopback secret), for valetkey-broker-entry
   *    /<route>/<path>           [api.<route>] forwarded through fnox's proxy with a placeholder,
                                  or straight to the service when the key is not one fixed header
@@ -57,7 +57,7 @@ DROP_IN = HOP | {"authorization", "cookie", "x-api-key", "forwarded", "x-forward
                  "x-method-override", "x-original-url", "x-rewrite-url"}
 BW_ENV_KEYS = ("BW_SESSION", "BITWARDENCLI_APPDATA_DIR")
 NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-BACKUP_NAME_RE = re.compile(r"\A(?P<base>.+)-backup-(?P<date>[0-9]{8})\Z")
+BACKUP_NAME_RE = re.compile(r"\A(?P<base>.+)-backup-(?P<date>[0-9]{8}(?:-[0-9]{6})?)\Z")  # older: date only
 
 
 def no_twins(pairs):
@@ -188,7 +188,7 @@ def plain_name(name):
 
 
 def base_name(name):
-    """The item a backup name belongs to (`<base>-backup-YYYYMMDD` -> base), else name itself."""
+    """The item a backup name belongs to (`<base>-backup-YYYYMMDD-HHMMSS` -> base), else name itself."""
     m = BACKUP_NAME_RE.match(name)
     return m.group("base") if m else name
 
@@ -283,7 +283,7 @@ class Handler(BrokerHandler):
         v = values.get(name)
         if v:
             ref = v.item if who in v.nodes else None
-        else:  # a backup of a route's item: <item>-backup-YYYYMMDD, same nodes
+        else:  # a backup of a route's item: <item>-backup-YYYYMMDD-HHMMSS, same nodes
             ref, m = None, BACKUP_NAME_RE.match(name)
             for r in values.values() if m else ():
                 item, field = split_ref(r.item)

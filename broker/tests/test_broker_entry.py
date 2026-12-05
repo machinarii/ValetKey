@@ -118,7 +118,7 @@ class BrokerEntryTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.state_path = self.path("bw-state.json")
         self.now = time.time()
-        self.today = time.strftime("%Y%m%d", time.localtime(self.now))
+        self.today = time.strftime("%Y%m%d-%H%M%S", time.localtime(self.now))  # a backup's date and time
         self.bw_state([])
 
     def path(self, name):
@@ -718,6 +718,7 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertIn(b"-dev, -qa or -prod", body)  # the env suffix
         cases = [
             ({"name": "notion-api-key-backup-20261106"}, b"name is reserved\n"),
+            ({"name": "notion-api-key-backup-20261106-071230"}, b"name is reserved\n"),
             ({"name": "notion-api-key", "org": "cloud"}, b"org must be local or infra\n"),
             ({"name": "notion-api-key", "field": "username"}, b"field must be password or notes\n"),
         ]
@@ -889,7 +890,7 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertEqual(self.submit(r["id"], "abc\r\n")[0], 200)
         self.assertEqual(self.items_named("notion-api-key")[0]["login"]["password"], "abc")
 
-    def test_replace_preserves_existing_same_day_backup(self):
+    def test_each_replace_keeps_a_backup_named_with_its_date_and_time(self):
         name = "resend-api-key-blog-qa"
         backup = f"{name}-backup-{self.today}"
         self.bw_state([item("old-1", name, "org-infra", ["c-blog"], pw="old-value-1")])
@@ -903,12 +904,21 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertEqual(bak["login"]["password"], "old-value-1")
         self.assertEqual(json.loads(self.req(f"/v1/requests/{r['id']}")[2])["status"], "replaced")
 
+        # The same day, a minute later: a backup of its own, named with the time. Nothing is lost.
+        self.now += 60
+        later = f"{name}-backup-{time.strftime('%Y%m%d-%H%M%S', time.localtime(self.now))}"
         r2 = self.new_request(name, project="blog", replace=True)
-        self.assertEqual(self.submit(r2["id"], "new-value-3")[0], 409)
-        [cur], [bak] = self.items_named(name), self.items_named(backup)
-        self.assertEqual((cur["login"]["password"], bak["login"]["password"]),
-                         ("new-value-2", "old-value-1"))
-        self.assertEqual(len(self.read_bw()["items"]), 2)
+        status, _, body = self.submit(r2["id"], "new-value-3")
+        self.assertEqual((status, body.decode()), (200, f"replaced {name}; old value kept as {later}\n"))
+        [cur], [bak], [bak2] = self.items_named(name), self.items_named(backup), self.items_named(later)
+        self.assertEqual((cur["login"]["password"], bak["login"]["password"], bak2["login"]["password"]),
+                         ("new-value-3", "old-value-1", "new-value-2"))
+
+        r3 = self.new_request(name, project="blog", replace=True)  # within the same second: refused, nothing lost
+        self.assertEqual(self.submit(r3["id"], "new-value-4")[0], 409)
+        [cur], [bak2] = self.items_named(name), self.items_named(later)
+        self.assertEqual((cur["login"]["password"], bak2["login"]["password"]), ("new-value-3", "new-value-2"))
+        self.assertEqual(len(self.read_bw()["items"]), 3)
         self.assertEqual(self.read_bw()["status"], "locked")
 
     def test_tagged_owner_cannot_submit_or_view_entry(self):
