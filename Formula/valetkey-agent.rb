@@ -5,7 +5,7 @@
 class ValetkeyAgent < Formula
   desc "ValetKey client for an agent machine: broker only, never a key"
   homepage "https://github.com/machinarii/valetkey"
-  url "https://github.com/machinarii/valetkey.git", tag: "v0.7.1"
+  url "https://github.com/machinarii/valetkey.git", tag: "v0.7.2"
   license "MIT"
   head "https://github.com/machinarii/valetkey.git", branch: "main"
 
@@ -35,6 +35,8 @@ class ValetkeyAgent < Formula
       never in trusted_value_nodes or owner_nodes. Agent rules: valetkey-broker guide
       Then set up Claude Code and Codex (it asks before each change):
         valetkey-agent-setup
+      After each brew upgrade, bring their rules up to date (nothing else changes):
+        valetkey-agent-setup --refresh-rules
     EOS
   end
 
