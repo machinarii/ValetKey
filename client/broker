@@ -136,8 +136,10 @@ def how_to_update(here):
     me = Path(__file__).resolve()
     if re.search(HOMEBREW, str(me)):
         return f"brew update && brew upgrade valetkey-{here}" + (" && valetkey-agent-setup --refresh-rules" if here == "agent" else "")
-    flag = {"agent": " --agent", "approver": " --owner", "trusted-server": ""}.get(here, " [--agent|--owner]")
-    return f"in a ValetKey checkout, git pull && ./install.sh client{flag} --prefix {me.parent}"
+    if Path("/usr/share/valetkey/install.sh").is_file():  # the apt package
+        return "sudo apt-get update && sudo apt-get upgrade && sudo valetkey-setup update"
+    sudo = "" if str(me.parent).startswith(str(Path.home()) + "/") else "sudo "
+    return f"in a ValetKey checkout, git pull && {sudo}./install.sh update --prefix {me.parent}"
 
 
 # On the broker, `valetkey-broker <word> ...` runs the broker tool of that name.

@@ -17,6 +17,12 @@ role is not found; it refuses a role that is not installed there. A role cannot 
 way: a new machine has no `valetkey` command yet, so its first installation stays `install.sh` or
 the package. `valetkey update --help` lists the options. There is deliberately no `--yes`.
 
+To update an agent machine, approver device or trusted server, run `git pull && sudo ./install.sh update`
+in its ValetKey checkout (from the apt package: `sudo apt-get update && sudo apt-get upgrade && sudo valetkey-setup update`).
+It installs the client again with the role, broker URL and user the machine saved, and brings ValetKey's rules for
+Claude Code and Codex up to date where they are. Lines of your own for one machine go in
+`/etc/valetkey/rules.local.md`: every update adds them after ValetKey's rules.
+
 To update the version commands on an existing broker, vault, bellhop, bellhop-only agent or Proxmox
 host, run `sudo ./install.sh update` from the reviewed ValetKey checkout on that
 machine. This updates the CLI without restarting services or provisioning guests. For a

@@ -57,9 +57,11 @@ valetkey-setup                     # asks which machine this is, then sets it up
 - apt checks the package's signature on every install and upgrade.
 - The package installs one command, `valetkey-setup`, and the installer's files in
   `/usr/share/valetkey`.
-- Installing or upgrading the package changes nothing on its own. After `sudo apt-get upgrade`,
-  run `valetkey-setup` again to apply the new version to the machine's role. On the broker,
-  `sudo valetkey-broker update` remains the way to update.
+- Installing or upgrading the package changes nothing on its own. To update an agent machine,
+  approver device or trusted server, in one line:
+  `sudo apt-get update && sudo apt-get upgrade && sudo valetkey-setup update`. It applies the new
+  version with the settings the machine saved. On the broker, `sudo valetkey-broker update` remains
+  the way to update.
 - On an agent machine, the setup adds more than the Homebrew package does: the hourly sweep, the
   bellhop's tool stand-ins and a root-owned Claude Code policy
   ([Installer reference](#installer-reference)).

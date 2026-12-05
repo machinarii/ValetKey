@@ -289,7 +289,8 @@ class CommandTests(unittest.TestCase):
             with mock.patch.object(client.Path, "resolve", return_value=brewed):
                 self.assertEqual(client.role(), "approver")
                 self.assertEqual(client.how_to_update("approver"), "brew update && brew upgrade valetkey-approver")
-            self.assertIn(f"./install.sh client --agent --prefix {os.path.realpath(self.bin)}", client.how_to_update("agent"))
+            self.assertRegex(client.how_to_update("agent"),  # from a checkout, or from the apt package
+                             f"./install.sh update --prefix {os.path.realpath(self.bin)}$|valetkey-setup update$")
         with mock.patch.object(client.os, "access", side_effect=lambda path, mode: path == client.BELLHOP_UPDATE):
             self.assertEqual(client.role(), "bellhop")
         with mock.patch.object(client.os, "access", return_value=True):
@@ -318,8 +319,8 @@ class CommandTests(unittest.TestCase):
         with open(self.role_file, "w") as f:
             f.write("agent\n")
         told = self.run_cmd("update", "--role", "agent")  # no updater of its own: says how, installs nothing
-        self.assertIn("is installed here (agent). To update it: in a ValetKey checkout, git pull && ./install.sh client --agent",
-                      told.stderr)
+        self.assertRegex(told.stderr, r"is installed here \(agent\)\. To update it: (in a ValetKey checkout, git pull && "
+                                      r"(sudo )?\./install\.sh update --prefix |sudo apt-get update)")
 
 
 class BrokerTests(ClientCase):

@@ -253,12 +253,19 @@ def user_path(path):
     return os.path.expanduser(path)
 
 
+def valetkey_rules(args):
+    """ValetKey's rules, then the owner's own lines for this machine (--local-rules), if there are any."""
+    rules = open(os.path.join(args.repo, "agents", "credential-rules.md")).read()
+    local = read_text(args.local_rules)
+    return rules + ("\n" + local if local.strip() else "")
+
+
 def refresh_rules(args):
     """For an update: bring ValetKey's rules up to date where an earlier setup put them, nothing else.
 
     The root policy's claudeMd and the marked blocks in CLAUDE.md and AGENTS.md. The bellhop's rules
     go along where they were before. Settings, MCP limits and places without the rules are left alone."""
-    rules = open(os.path.join(args.repo, "agents", "credential-rules.md")).read()
+    rules = valetkey_rules(args)
     bellhop = open(os.path.join(args.repo, "bellhop", "agent-rules.md")).read()
     head, bellhop_head = rules.splitlines()[0], bellhop.splitlines()[0]
 
@@ -310,6 +317,8 @@ def main(argv=None):
     ap.add_argument("--broker-url", default=None, help="the broker's address (default: what the client saved)")
     ap.add_argument("--bellhop-url", default=None, help="the bellhop's address (default: /etc/bellhop/url)")
     ap.add_argument("--hide-env", default=None, help="comma-separated variable names to remove from the agent's commands")
+    ap.add_argument("--local-rules", default="/etc/valetkey/rules.local.md",
+                    help="the owner's own lines for this machine, added after ValetKey's rules on every update")
     ap.add_argument("--refresh-rules", action="store_true",
                     help="only update ValetKey's rules where an earlier setup put them (run by the client update)")
     args = ap.parse_args(argv)
@@ -354,7 +363,7 @@ def main(argv=None):
     if env_names and any(not re.fullmatch(NAME_RE, n) for n in env_names):
         sys.exit("claude-setup: --hide-env takes variable names only, never values")
 
-    block = open(os.path.join(args.repo, "agents", "credential-rules.md")).read()
+    block = valetkey_rules(args)
     in_policy = block.splitlines()[0] in policy_rules(args.policy)  # `install.sh agent` put them there: twice costs tokens
     if bellhop:
         block += "\n" + open(os.path.join(args.repo, "bellhop", "agent-rules.md")).read()

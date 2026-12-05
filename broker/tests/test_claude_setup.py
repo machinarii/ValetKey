@@ -23,7 +23,8 @@ class ClaudeSetup(unittest.TestCase):
             [sys.executable, "-I", str(SCRIPT), "--settings", str(self.settings), "--claude-md", str(self.rules),
              "--codex-md", str(self.codex),
              "--broker-url", "https://broker.example.ts.net", "--bellhop-url", "",
-             "--policy", str(Path(self.tmp.name) / "no-policy.json"), *args],
+             "--policy", str(Path(self.tmp.name) / "no-policy.json"),
+             "--local-rules", str(Path(self.tmp.name) / "no-local.md"), *args],
             input=stdin, capture_output=True, text=True, timeout=30)
 
     def test_recommended_answers_merge_and_keep_what_was_there(self):
@@ -196,6 +197,17 @@ class ClaudeSetup(unittest.TestCase):
         self.assertFalse(self.settings.exists())
         self.assertEqual(self.run_setup("--refresh-rules", "--policy", str(policy)).stdout, "")  # up to date: no writes
         self.assertEqual(len(list(Path(self.tmp.name).rglob("*.before-valetkey-*"))), 2)  # policy (one name per second) and AGENTS.md
+
+    def test_the_owners_local_lines_follow_valetkeys_rules_through_a_refresh(self):
+        rules = (ROOT / "agents" / "credential-rules.md").read_text()
+        local = Path(self.tmp.name) / "rules.local.md"
+        local.write_text("## This machine\n\nThe owner's own line.\n")
+        policy = Path(self.tmp.name) / "policy.json"
+        policy.write_text(json.dumps({"claudeMd": rules}))
+        r = self.run_setup("--refresh-rules", "--policy", str(policy), "--local-rules", str(local))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        text = json.loads(policy.read_text())["claudeMd"]
+        self.assertIn(rules.strip() + "\n\n## This machine\n\nThe owner's own line.\n<!-- valetkey:end -->", text)
 
     def test_older_rules_in_the_policy_still_count_as_there(self):
         policy = Path(self.tmp.name) / "policy.json"

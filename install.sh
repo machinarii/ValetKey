@@ -14,7 +14,8 @@
 #   ./install.sh doctor
 #   ./install.sh guidance   (offline rules for agent memory; never reads credentials)
 #   ./install.sh version
-#   sudo ./install.sh update [--prefix BIN_DIR]  (updates the version commands only)
+#   sudo ./install.sh update [--prefix BIN_DIR]  (a client machine: its install again, with what it saved;
+#                                       a server: the version commands only)
 #   sudo ./install.sh proxmox [--no-bellhop]
 #                                       (Proxmox host: creates the vault, broker and bellhop guests)
 #   ./install.sh                        (on a terminal: asks which machine this is, then runs the above)
@@ -394,6 +395,10 @@ allowed = [{"serverUrl": broker + "/*"}] if broker else []
 if t3:  # T3 Code gives each Claude session its own tools at <origin>/mcp, with a per-session token
     allowed.append({"serverUrl": t3 + "/mcp"})
 rules = open(repo + "/agents/credential-rules.md").read()
+try:  # the owner's own lines for this machine, kept through every update
+    rules += "\n" + open("/etc/valetkey/rules.local.md").read()
+except FileNotFoundError:
+    pass
 if bellhop:
     allowed.append({"serverUrl": bellhop + "/mcp/*"})
     rules += "\n" + open(repo + "/bellhop/agent-rules.md").read()
@@ -415,6 +420,30 @@ PY
   echo "  - Join the tailnet as its own tagged machine (sudo tailscale up --advertise-tags=tag:agent),"
   echo "    with grants to the broker and bellhop on 443 only."
   echo "  - Keep logins off this machine: no signed-in cloud tools, no .env files with real keys, no SSH keys."
+}
+
+# --- update: a client machine's install again, with the role, broker URL and user it saved ---
+cmd_update() {
+  local prefix=/usr/local/bin role user home args
+  if [ $# -gt 0 ]; then
+    [ $# -eq 2 ] && [ "$1" = --prefix ] || die "usage: install.sh update [--prefix BIN_DIR]"
+    prefix=$2
+  fi
+  role=$(cat "$prefix/../share/valetkey/role" 2>/dev/null || true)
+  case $role in
+    agent) args=(--agent) ;;
+    approver) args=(--owner) ;;
+    trusted-server) args=() ;;
+    *) exec bash "$repo/client/install-version-tools" "$@" ;;  # a server: its own updater does the rest
+  esac
+  user=${SUDO_USER:-$(id -un)} home=$HOME
+  if [ -n "${SUDO_USER:-}" ]; then home=$(getent passwd "$user" | cut -d: -f6); fi  # sudo: the user's, not root's
+  HOME=$home XDG_CONFIG_HOME='' VALETKEY_AGENT_SETUP=1 cmd_client "${args[@]}" --prefix "$prefix"
+  if [ "$(id -u)" = 0 ] && [ -d "$home/.config/valetkey" ]; then chown -R "$user": "$home/.config/valetkey"; fi
+  # What `install.sh agent` added, where it is: the bellhop stand-in and the sweep.
+  if [ -e "$prefix/valetkey-bellhop" ]; then install -m 755 "$repo/bellhop/bellhop" "$prefix/valetkey-bellhop"; fi
+  if [ "$(id -u)" = 0 ] && [ -e /usr/local/sbin/valetkey-sweep ]; then install -m 755 "$repo/bellhop/sweep.py" /usr/local/sbin/valetkey-sweep; fi
+  ok "updated this $role machine to ValetKey $version"
 }
 
 # --- doctor: what is installed here, without touching any secret ---
@@ -596,7 +625,8 @@ case ${1:-} in
   uninstall-client) shift; cmd_uninstall_client "$@" ;;
   doctor) cmd_doctor ;;
   guidance) cat "$repo/agents/credential-rules.md" ;;
-  update|version-tools) shift; exec bash "$repo/client/install-version-tools" "$@" ;;
+  update) shift; cmd_update "$@" ;;
+  version-tools) shift; exec bash "$repo/client/install-version-tools" "$@" ;;
   version|--version) echo "ValetKey $version" ;;
   proxmox) shift; cmd_proxmox "$@" ;;
   "") if { : <"$tty"; } 2>/dev/null; then cmd_menu; else usage; fi ;;
