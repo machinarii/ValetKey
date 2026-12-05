@@ -312,7 +312,8 @@ def main(argv=None):
     ap.add_argument("--claude-md", default="~/.claude/CLAUDE.md")
     ap.add_argument("--codex-md", default="~/.codex/AGENTS.md",
                     help="Codex's rules file; offered only when its folder exists (Codex is installed)")
-    ap.add_argument("--policy", default="/etc/claude-code/managed-settings.json",
+    ap.add_argument("--policy", default="/Library/Application Support/ClaudeCode/managed-settings.json"
+                    if sys.platform == "darwin" else "/etc/claude-code/managed-settings.json",
                     help="the root-owned policy file; rules it already holds are not added a second time")
     ap.add_argument("--broker-url", default=None, help="the broker's address (default: what the client saved)")
     ap.add_argument("--bellhop-url", default=None, help="the bellhop's address (default: /etc/bellhop/url)")
