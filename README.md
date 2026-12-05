@@ -267,16 +267,26 @@ Sizes and details for each role are in the
 
 ## Updating procedure
 
-`valetkey` is the same command as `valetkey-broker` on every machine, and `valetkey --help` lists what it does.
-Run `valetkey version` for the installed CLI version and `valetkey update` to update the machine you are on:
-it finds the machine's role (`valetkey role`). On the broker and the bellhop, `sudo valetkey update` shows the
-commits and asks before it installs them (`--dry-run` only shows them). On other machines it says how that
-machine is updated and prints the latest public release.
-The vault updates its Vaultwarden with `valetkey-vault update`, which also asks first and keeps a copy of
-the data. If you turn it on (`valetkey-vault approval`), a new Vaultwarden release waits on the broker's
-entry page for your approval instead. ValetKey's own updates on the broker, the bellhop and the vault can
-wait there too (`web-update on`, off by default). On an agent machine, `valetkey-broker updates` lists what
-waits with its approval link, so an agent can hand it to you. `sudo valetkey-broker check` and `sudo valetkey-bellhop check` show each machine's health afterwards.
+One line per machine, run on that machine:
+
+| Machine | Update |
+|---|---|
+| Broker, bellhop | `sudo valetkey update`: shows the commits and asks before it installs them (`--dry-run` only shows them) |
+| Vault | `sudo valetkey-vault update` for Vaultwarden: asks first and keeps a copy of the data. ValetKey's own commands: `sudo ./install.sh update` in a checkout |
+| Agent machine, approver device or trusted server, from apt | `sudo apt-get update && sudo apt-get upgrade && sudo valetkey-setup update` |
+| The same, from a checkout | `git pull && sudo ./install.sh update` |
+| macOS (Homebrew) | `brew update && brew upgrade $(brew list --formula \| grep '^valetkey-')`, then on an agent machine `valetkey-agent-setup --refresh-rules` |
+
+On an agent machine the update also brings ValetKey's rules up to date where Claude Code's policy,
+`CLAUDE.md` or Codex's `AGENTS.md` has them, and leaves the rest of those files alone. Lines of your
+own for one machine go in `/etc/valetkey/rules.local.md`; every update keeps them after ValetKey's rules.
+
+`valetkey update` on any machine prints the line for that machine and the latest public release
+(`valetkey version` shows the installed one). Updates can also wait on the broker's entry page for your
+approval: Vaultwarden with `valetkey-vault approval`, ValetKey itself on the broker, bellhop and vault
+with `web-update on` (both off by default). On an agent machine, `valetkey-broker updates` lists what
+waits with its approval link, so an agent can hand it to you. `sudo valetkey-broker check` and
+`sudo valetkey-bellhop check` show each machine's health afterwards.
 New installations name their machines `valetkey-broker`, `valetkey-vault` and `valetkey-bellhop`; an existing
 installation keeps its names.
 [Update by role](docs/updating-valetkey.md) · [Approve updates on the entry page](docs/updating-valetkey.md#approving-valetkey-updates-on-the-brokers-page) · [Machine names](docs/updating-valetkey.md#machine-names)
