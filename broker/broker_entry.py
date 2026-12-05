@@ -1394,10 +1394,10 @@ def age_text(seconds):
     return f"{s // 86400} d ago"
 
 
-# Nothing waits: an empty tray, the heading and where a request will appear. Left out when approvals wait.
+# Nothing waits: a few loose lines lying every way, like scattered sticks, the heading and where a request will appear. Left out when approvals wait.
 EMPTY_STATE = ('<section class="empty-state" aria-labelledby="empty-title">'
-               '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 5h13L21 13v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5z"/>'
-               '<path d="M3 13h4.5l1.5 2.5h6l1.5-2.5H21"/></svg>'
+               '<svg viewBox="0 0 24 24" aria-hidden="true">'
+               '<path d="M3.5 9l6-3M14 3.5l3.5 5M20.5 13l-4 5.5M4.5 16l5 3.5M10.5 11.5l4 2.5"/></svg>'
                '<h2 id="empty-title">Nothing is waiting</h2>'
                '<p>When an agent asks for a key, it appears here.</p></section>')
 

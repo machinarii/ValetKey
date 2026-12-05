@@ -199,7 +199,7 @@ class BrokerEntryTest(unittest.TestCase):
         self.srv.ctx["approval_rpc"] = mock.Mock(return_value=(200, []))
         page = self.req("/", peer=OWNER_IP)[2].decode()
         self.assertEqual(page.count('<h2 id="empty-title">Nothing is waiting</h2>'), 1)
-        self.assertIn('<svg viewBox="0 0 24 24" aria-hidden="true">', page)  # the tray is decoration
+        self.assertIn('<svg viewBox="0 0 24 24" aria-hidden="true">', page)  # the icon is decoration
         self.assertNotIn("Waiting for a value", page)
 
     def test_owner_pairing_page_and_confirmation(self):
