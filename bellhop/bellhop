@@ -110,6 +110,32 @@ def send_project():
     return text(resp)
 
 
+HEADLINE = {
+    "local": "needs no key or login: install it on this machine as usual.",
+    "broker": "may not be compatible as an installed tool: use it through a broker route instead.",
+    "bellhop": "works on the bellhop, for commands that need no project folder.",
+    "project": "may not be fully compatible: its main command needs the whole project folder together with "
+               "its login, which works only with an exception the owner approves.",
+    "no": "is not compatible with ValetKey: it would run code or a connection next to its key.",
+}
+
+
+def answer(got, name):
+    """What the agent tells the user after an install request: how the tool fits, and the link."""
+    lines = [f"Request {got['id']} filed for {name}."]
+    if got.get("fits") in HEADLINE:
+        lines += [f"Compatibility: {name} {HEADLINE[got['fits']]}", f"Why: {got.get('why', '')}",
+                  f"Instead or how: {got.get('how', '')}"]
+    if got.get("approve"):
+        lines += ["To allow the installation, the owner opens this link on an approver device and enters an "
+                  "authenticator code; the bellhop then installs it within the hour, and the owner signs it in "
+                  "at the bellhop's console:", got["approve"]]
+    else:
+        lines.append("The owner installs it on the bellhop; it appears in `valetkey-bellhop --list` when it is ready.")
+    lines.append("Tell the user all of this, including the link.")
+    return "\n".join(lines)
+
+
 def send_folder(path):
     """A folder goes as one plain tar file: its files and folders, no links, no owner names."""
     def plain(m):
@@ -146,8 +172,7 @@ def main():
             status, resp = call("POST", "/request", json.dumps(ask).encode(), {"Content-Type": "application/json"})
             if status != 200:
                 die(f"request refused: {text(resp)} ({status})", 126)
-            print(f"request {text(resp)} filed. The owner installs it on the bellhop; "
-                  "it appears in `valetkey-bellhop --list` when it is ready.")
+            print(answer(json.loads(resp.read()), ask["name"]))
             return 0
         if args[0] == "--propose":
             project = args[1:2] == ["--project"]

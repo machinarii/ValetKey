@@ -107,7 +107,9 @@ deny_options = ["--debug", "--token"]
    ```sh
    valetkey-bellhop --request cli acme https://acme.example/cli "what it is for"
    ```
-2. **Owner installs the program on the bellhop** and signs it in as the bellhop user:
+   It answers with any compatibility note for a popular tool and, for an `npm:PACKAGE` source,
+   a link: the owner approves there and the bellhop installs the package within the hour.
+2. **Owner installs the program on the bellhop** (unless it was approved by link) and signs it in as the bellhop user:
    ```sh
    sudo -u bellhop -H acme auth login
    ```

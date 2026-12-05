@@ -8,7 +8,8 @@ Runs on a machine that holds logins and has no agent. A caller (an agent machine
   GET  /file/<id>        fetch a file the tool wrote (deleted once fetched)
   ANY  /mcp/<name>/...   reach a listed MCP server; the bellhop adds its key
   GET  /tools            what this caller may use
-  POST /request          ask the owner to install a tool or MCP server here (names only)
+  POST /request          ask the owner to install a tool or MCP server here (names only); answers with
+                         how a known tool fits (known-tools.toml) and, for an npm tool, an approval link
   POST /propose          ask the owner to allow one more command of a listed tool, on the broker's page
 
 Owner, on the bellhop:  valetkey-bellhop --requests   and   valetkey-bellhop --done ID
@@ -127,6 +128,26 @@ def load(path):
     named = {w for kind in ("tools", "mcp") for e in cfg[kind].values() for w in e["callers"]}
     cfg["requesters"] = set(bellhop.get("requesters", named | set(cfg["addresses"].values())))
     return cfg
+
+
+KNOWN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "known-tools.toml")
+FITS = ("local", "broker", "bellhop", "project", "no")
+
+
+def known(kind, name, source=""):
+    """What known-tools.toml says about a popular tool, or None: how it fits, why, and what to do."""
+    try:
+        with open(KNOWN, "rb") as f:
+            tools = tomllib.load(f).get(kind, {})
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    key = name.lower()
+    for tname, t in tools.items():
+        if key == tname or key in t.get("aliases", []) or (source and source == t.get("source")):
+            if t.get("fits") in FITS:
+                return {"name": tname, "fits": t["fits"], "why": t.get("why", ""), "how": t.get("how", ""),
+                        "source": t.get("source", "")}
+    return None
 
 
 def waiting(cfg):
@@ -366,13 +387,33 @@ class Handler(BrokerHandler):
         for k in ("source", "note"):  # the owner reads these in a terminal: no control characters
             entry[k] = re.sub(r"[^\x20-\x7e]", "?", entry[k])
         entry.update(id=secrets.token_hex(4), who=self.who, at=time.strftime("%Y-%m-%d %H:%M"))
+        info = known(entry["kind"], entry["name"], entry["source"])
+        if info:
+            entry["fits"] = info["fits"]
         with REQUESTS_LOCK:
             if len(waiting(cfg)) >= MAX_REQUESTS:
                 return self.reply("request", 429, "too many requests waiting")
             with open(os.path.join(cfg["spool"], "requests.jsonl"), "a") as f:
                 f.write(json.dumps(entry) + "\n")
-        self.send_text(200, entry["id"])
-        self.audit(self.who, "request", 200, f"{entry['kind']} id={entry['id']}")
+        answer = {"id": entry["id"], **({k: info[k] for k in ("fits", "why", "how")} if info else {})}
+        # An npm tool can be approved on the broker's page: then the bellhop installs it within the hour.
+        # A known tool installs from its known package only, so a look-alike name cannot slip in.
+        source = info["source"] if info else entry["source"]
+        name = (info["name"] if info else entry["name"].lower()).rpartition("/")[2]
+        if entry["kind"] == "cli" and cfg["broker"] and UPDATE_SOURCE.fullmatch(source) and NAME.fullmatch(name):
+            why = re.sub(r"[^\x20-\x7e]", "?", entry["note"])[:200].strip() or "asked by an agent"
+            try:
+                status, raw = broker_call(cfg, "POST", "/v1/route-requests", {
+                    "bellhop": "install", "tool": name, "source": source, "asker": self.who, "why": why,
+                    **({"fits": info["fits"]} if info else {})})
+                rid = json.loads(raw)["id"] if status == 201 else None
+            except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+                rid = None
+            if isinstance(rid, str) and re.fullmatch(r"[0-9a-f]{40}", rid):
+                answer["approve"] = f"{cfg['broker'].geturl().rstrip('/')}/entry/approve/{rid}"
+        self.send_json(200, answer)
+        self.audit(self.who, "request", 200, f"{entry['kind']} id={entry['id']}"
+                   + (f" fits={info['fits']}" if info else "") + (" approval filed" if "approve" in answer else ""))
 
     def propose(self):
         """Ask the owner, on the broker's approval page, to allow one more command of a listed tool for

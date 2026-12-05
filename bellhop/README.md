@@ -264,8 +264,16 @@ python3 -I server.py --requests                                              # b
 python3 -I server.py --done <id>                                             # bellhop: handled
 ```
 
-A request is a note with a name, a source and a reason. The bellhop never installs or runs
-anything because of one.
+A request is a note with a name, a source and a reason. The bellhop checks the name against
+[`known-tools.toml`](known-tools.toml), a list of popular tools that do not all fit ValetKey (a deploy
+tool that uploads the whole project with its login, a tool better used through a broker route), and
+answers the agent with how the tool fits, why and what to do instead. The agent tells the user.
+
+For an npm tool, and only when web approvals are on, the request also goes to the broker's page, and
+the agent gets its link. A known tool is installed from its known package, whatever source the agent
+named. Once the owner approves there, the bellhop's hourly update timer installs the newest release
+with npm. It stays unusable until the owner signs it in and adds its `[tool.NAME]` entry at the
+console. Any other source waits for the owner, as before.
 
 ## Keeping the agent machine clean
 

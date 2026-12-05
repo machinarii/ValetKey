@@ -105,6 +105,7 @@ install -d "$lib/brokerlib" /etc/bellhop
 install -m 644 "$repo"/broker/brokerlib/*.py "$lib/brokerlib/"
 install -m 755 "$repo/broker/broker_front.py" "$repo/bellhop/server.py" "$repo/bellhop/updates.py" \
   "$repo/broker/bin/valetkey-broker-cert" "$repo/broker/bin/valetkey-broker-update" "$lib/"
+install -m 644 "$repo/bellhop/known-tools.toml" "$lib/"
 install -m 644 "$repo/bellhop/bellhop.example.toml" /etc/bellhop/bellhop.example.toml
 # valetkey-bellhop: the bellhop's own commands (check, --requests, --done ID) without the long path,
 # and setup, update, rollback and web-update of its own code: the broker's updater, told it is on the bellhop.

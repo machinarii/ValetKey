@@ -1,0 +1,225 @@
+# Popular command-line tools and MCP servers, and how each one fits ValetKey.
+#
+# The bellhop reads this when an agent files `valetkey-bellhop --request cli|mcp NAME`, and the
+# answer goes back to the agent, which tells the user before anything is installed.
+#
+#   fits = "local"    needs no key or login: install it on the agent machine as usual
+#          "broker"   do not install: call the service through a broker route (no key on any agent machine)
+#          "bellhop"  runs on the bellhop with its login; files you name go along
+#          "project"  its main command needs the whole project folder with the login: only with an
+#                     exception the owner approves (valetkey-bellhop --propose --project)
+#          "no"       runs the project's code, a database or a local server next to its key: not supported
+#   why    one sentence: what about the tool decides that
+#   how    what to do instead, or how to use it
+#   source where the bellhop installs it from, after the owner approves (npm only)
+#
+# Entries describe each tool as its publisher documents it. Check before relying on an address.
+
+[cli.vercel]
+fits = "project"
+source = "npm:vercel"
+why = "vercel deploy uploads the whole project with your Vercel login, and Vercel builds it."
+how = "Connect the repository at Vercel and push with git, or have the owner approve `vercel deploy` with the project folder. Never approve vercel build or vercel dev: they run the project's code."
+
+[cli.netlify]
+aliases = ["netlify-cli"]
+fits = "bellhop"
+source = "npm:netlify-cli"
+why = "netlify deploy can upload a folder you built, without the project."
+how = "Build here, then `netlify deploy --dir=dist/ --site SITE_ID` on the bellhop. Never --build: it runs the project's build next to the login."
+
+[cli.wrangler]
+aliases = ["cloudflare"]
+fits = "project"
+source = "npm:wrangler"
+why = "wrangler deploy bundles the worker from the project folder, and runs any build command wrangler.toml names."
+how = "Prefer Cloudflare's Git integration, or Cloudflare's API through a broker route. Approve `wrangler deploy` with the project folder only for a project whose wrangler.toml has no build command."
+
+[cli.firebase]
+aliases = ["firebase-tools"]
+fits = "no"
+source = "npm:firebase-tools"
+why = "firebase deploy runs predeploy scripts from firebase.json and loads the functions' code to find them."
+how = "Deploy from CI with a service account kept at the CI service, or call Firebase's APIs through a broker route with --auth google:SCOPE."
+
+[cli.supabase]
+fits = "no"
+source = "npm:supabase"
+why = "The Supabase CLI pushes migrations and functions from the project folder and connects to the database with its password."
+how = "Use Supabase's remote MCP server through the broker (OAuth sign-in), or run migrations from CI."
+
+[cli.railway]
+aliases = ["@railway/cli"]
+fits = "project"
+source = "npm:@railway/cli"
+why = "railway up uploads the whole project, and Railway builds it."
+how = "Connect the repository at Railway and push with git, or have the owner approve `railway up` with the project folder."
+
+[cli.eas-cli]
+aliases = ["eas", "expo"]
+fits = "project"
+source = "npm:eas-cli"
+why = "eas build uploads the whole project, and Expo builds it in the cloud."
+how = "Have the owner approve `eas build` with the project folder, or build from CI with Expo's token kept there."
+
+[cli.convex]
+fits = "project"
+source = "npm:convex"
+why = "convex deploy bundles the project's functions and pushes them with the deploy key."
+how = "Deploy from CI with the deploy key kept at the CI service, or have the owner approve `convex deploy` with the project folder."
+
+[cli.heroku]
+fits = "broker"
+source = "npm:heroku"
+why = "Deploys go over git, and the rest is Heroku's API."
+how = "Push through the broker's git route (Basic auth with the API key), and call the Heroku API through a broker route. The CLI can go on the bellhop for other commands."
+
+[cli.sentry-cli]
+aliases = ["@sentry/cli", "sentry"]
+fits = "bellhop"
+source = "npm:@sentry/cli"
+why = "Uploading source maps and releases needs only the built files."
+how = "Build here, then send the built folder: `sentry-cli sourcemaps upload dist/`. It also takes --url, so a broker route works too."
+
+[cli.shopify]
+aliases = ["@shopify/cli"]
+fits = "no"
+source = "npm:@shopify/cli"
+why = "shopify app deploy builds the app's extensions from the project folder next to the login."
+how = "Deploy from CI with Shopify's CLI token kept at the CI service."
+
+[cli.gh]
+aliases = ["github", "github-cli"]
+fits = "broker"
+why = "git and the GitHub API both take an address, so the key can stay in the broker."
+how = "git push and pull through the broker's git route; the GitHub API through a broker route. gh itself can go on the bellhop, called with -R OWNER/REPO, installed by the owner."
+
+[cli.aws]
+aliases = ["awscli", "aws-cli"]
+fits = "broker"
+why = "The AWS CLI and SDKs take an endpoint address."
+how = "Run it here with --endpoint-url pointed at a broker route with --auth sigv4:REGION/SERVICE@ROLE_ARN, and a placeholder key. Never aws configure or aws login here."
+
+[cli.gcloud]
+aliases = ["google-cloud-sdk"]
+fits = "bellhop"
+why = "gcloud keeps a login of its own; most Google APIs can also be called through the broker."
+how = "Call Google APIs through a broker route with --auth google:SCOPE. gcloud on the bellhop is for commands that need no project folder; the owner installs it."
+
+[cli.az]
+aliases = ["azure", "azure-cli"]
+fits = "bellhop"
+why = "The Azure CLI keeps a login of its own."
+how = "On the bellhop, for commands that need no project folder; the owner installs it."
+
+[cli.flyctl]
+aliases = ["fly"]
+fits = "project"
+why = "fly deploy uploads the project to Fly's remote builder with your Fly login."
+how = "Deploy from CI with a Fly deploy token kept there, or have the owner approve `fly deploy` with the project folder (only with Fly's remote builder). The owner installs flyctl."
+
+[cli.stripe]
+fits = "broker"
+why = "Stripe's API takes a fixed key, so the broker can add it."
+how = "Call the Stripe API, or Stripe's remote MCP server, through a broker route. stripe listen forwards webhooks to this machine and does not fit."
+
+[cli.doctl]
+fits = "broker"
+why = "doctl takes an API address."
+how = "Point doctl --api-url at a broker route with a placeholder token, or put doctl on the bellhop."
+
+[cli.kubectl]
+fits = "bellhop"
+why = "kubectl apply reads manifests as data; the cluster login stays with kubectl."
+how = "Send the manifest folder: `kubectl apply -f k8s/` on the bellhop. Never kubectl exec or port-forward from an agent's request without the owner."
+
+[cli.terraform]
+aliases = ["tofu", "opentofu", "pulumi"]
+fits = "no"
+why = "It loads providers and state from the project folder and runs them next to the cloud login."
+how = "Run plans and applies from CI with the login kept there, and protect the branch so the owner approves the apply."
+
+[cli.docker]
+aliases = ["podman"]
+fits = "no"
+why = "Building and pushing an image runs the project's Dockerfile next to the registry login."
+how = "Build and push from CI with the registry login kept there."
+
+[cli.prisma]
+fits = "no"
+why = "prisma migrate connects to the database with its password from the project's environment."
+how = "Run migrations from CI or a trusted server with the database password kept there."
+
+[cli.npm]
+aliases = ["npm-publish", "pnpm", "yarn"]
+fits = "broker"
+why = "npm publish takes a registry address."
+how = "Publish with --registry pointed at a broker route with --auth bearer and a placeholder token. Installing packages needs no key."
+
+[mcp.github]
+fits = "broker"
+why = "GitHub's remote MCP server takes a bearer token; the local server wants the token in its environment."
+how = "File valetkey-broker request github-mcp-token, then request-route for https://api.githubcopilot.com/mcp/. Never the local github-mcp-server with a token in its environment."
+
+[mcp.vercel]
+fits = "broker"
+why = "Vercel's MCP server is remote and signs in with OAuth."
+how = "valetkey-broker request vercel-oauth --oauth https://mcp.vercel.com, then request-route --auth oauth."
+
+[mcp.stripe]
+fits = "broker"
+why = "Stripe's MCP server is remote and takes OAuth or a restricted key."
+how = "valetkey-broker request stripe-oauth --oauth https://mcp.stripe.com, then request-route --auth oauth; or a restricted key with a bearer route."
+
+[mcp.supabase]
+fits = "broker"
+why = "Supabase's MCP server is remote and signs in with OAuth."
+how = "valetkey-broker request supabase-oauth --oauth https://mcp.supabase.com/mcp, then request-route --auth oauth."
+
+[mcp.linear]
+fits = "broker"
+why = "Linear's MCP server is remote and signs in with OAuth."
+how = "valetkey-broker request linear-oauth --oauth https://mcp.linear.app/mcp, then request-route --auth oauth."
+
+[mcp.notion]
+fits = "broker"
+why = "Notion's MCP server is remote and signs in with OAuth."
+how = "valetkey-broker request notion-oauth --oauth https://mcp.notion.com/mcp, then request-route --auth oauth."
+
+[mcp.sentry]
+fits = "broker"
+why = "Sentry's MCP server is remote and signs in with OAuth."
+how = "valetkey-broker request sentry-oauth --oauth https://mcp.sentry.dev/mcp, then request-route --auth oauth."
+
+[mcp.figma]
+fits = "broker"
+why = "Figma's MCP server is remote and signs in with OAuth."
+how = "valetkey-broker request figma-oauth --oauth https://mcp.figma.com/mcp, then request-route --auth oauth."
+
+[mcp.cloudflare]
+fits = "broker"
+why = "Cloudflare's MCP servers are remote and sign in with OAuth."
+how = "valetkey-broker request cloudflare-oauth --oauth ADDRESS with the address of the Cloudflare server you need, then request-route --auth oauth."
+
+[mcp.context7]
+fits = "broker"
+why = "Context7's MCP server is remote and takes an API key in a header."
+how = "valetkey-broker request context7-api-key, then request-route for https://mcp.context7.com/mcp with --header CONTEXT7_API_KEY."
+
+[mcp.brave-search]
+aliases = ["brave"]
+fits = "no"
+why = "The Brave Search MCP server runs locally with the API key in its environment."
+how = "Call the Brave Search API through a broker route with --header X-Subscription-Token instead."
+
+[mcp.postgres]
+aliases = ["postgresql", "mysql", "sqlite", "mongodb", "redis"]
+fits = "no"
+why = "A database MCP server holds a database connection with its password."
+how = "Not from an agent machine. The owner may run it on a trusted server."
+
+[mcp.filesystem]
+aliases = ["playwright", "puppeteer", "fetch", "memory", "sequential-thinking", "git"]
+fits = "local"
+why = "It needs no key or login."
+how = "Install it on the agent machine as usual."

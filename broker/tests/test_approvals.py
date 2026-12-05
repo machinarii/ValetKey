@@ -291,7 +291,7 @@ class ApprovalTests(unittest.TestCase):
         bellhop.identity.return_value, agent.identity.return_value = ("bellhop", True), ("devbox", True)
         owner.identity.return_value = ("laptop", False)
         fetch = dict(op="bellhop-grants", peer="127.0.0.1")
-        self.assertEqual(approval_worker.dispatch(self.store, bellhop, fetch, False), {"grants": [grant], "updates": []})
+        self.assertEqual(approval_worker.dispatch(self.store, bellhop, fetch, False), {"grants": [grant], "updates": [], "installs": []})
         for identity, msg, admin in ((agent, fetch, False), (owner, dict(op="bellhop-list"), False),
                                      (owner, dict(op="bellhop-remove", id=rid), False)):
             with self.assertRaises(Refused):
@@ -353,7 +353,7 @@ class ApprovalTests(unittest.TestCase):
         bellhop, owner = Mock(), Mock()
         bellhop.identity.return_value, owner.identity.return_value = ("bellhop", True), ("laptop", False)
         self.assertEqual(approval_worker.dispatch(self.store, bellhop, dict(op="bellhop-grants", peer="127.0.0.1"), False),
-                         {"grants": [], "updates": [update]})
+                         {"grants": [], "updates": [update], "installs": []})
         command = dict(bellhop="command", tool="vercel", words=["logs"], asker="devbox", why="read the logs")
         rid = self.store.propose("bellhop", command)
         self.assertEqual(approval_worker.dispatch(self.store, owner, dict(op="pending", peer="127.0.0.1"), False),
@@ -364,6 +364,44 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual(self.store.pending("laptop"), [])
         self.now += 7 * 86400  # an approved update is kept a week for the bellhop to fetch
         self.assertEqual(self.store.bellhop_updates("bellhop"), [])
+
+    def test_a_tool_install_asked_for_by_an_agent_waits_for_the_owner_and_is_fetched_by_its_bellhop(self):
+        self.routes.write_text('[security]\nagent_nodes=["devbox"]\nbellhop_nodes=["bellhop"]\n')
+        seed = self.enroll()
+        ask = {"bellhop": "install", "tool": "vercel", "source": "npm:vercel", "asker": "devbox",
+               "why": "deploy the site", "fits": "project"}
+        for who, spec, status in (
+                ("devbox", ask, 403),  # the agent asks through the bellhop, never on its own
+                ("bellhop", dict(ask, asker="laptop"), 403),
+                ("bellhop", dict(ask, source="https://evil.example/install.sh"), 400),
+                ("bellhop", dict(ask, source="npm:vercel@latest"), 400), ("bellhop", dict(ask, fits="yes"), 400),
+                ("bellhop", dict(ask, tool="../x"), 400), ("bellhop", dict(ask, why="\x1b[2J"), 400),
+                ("bellhop", dict(ask, command="sh -c x"), 400),
+                ("bellhop", {k: v for k, v in ask.items() if k != "why"}, 400)):
+            with self.subTest(who=who, spec=spec), self.assertRaises(Refused) as refused:
+                self.store.propose(who, spec)
+            self.assertEqual(refused.exception.status, status)
+        unknown = {k: v for k, v in ask.items() if k != "fits"}  # a tool not on the known list
+        self.assertTrue(self.store.propose("bellhop", dict(unknown, tool="mytool", source="npm:@acme/mytool")))
+        rid = self.store.propose("bellhop", ask)
+        self.now += 86400  # the owner hears of it from the user, maybe the next day
+        self.assertEqual(self.store.review("laptop", rid)["spec"], ask)
+        self.assertEqual(self.store.approve("laptop", rid, totp(seed, self.now // 30)),
+                         "Install approved\nThe bellhop installs vercel within the hour. Then, at the bellhop's "
+                         "console, sign it in and add [tool.vercel] to bellhop.toml so agents can call it.")
+        self.install.assert_not_called()
+        install = dict(id=rid, tool="vercel", source="npm:vercel")
+        self.assertEqual((self.store.bellhop_installs("bellhop"), self.store.bellhop_updates("bellhop")),
+                         ([install], []))  # an install is no update
+        bellhop = Mock()
+        bellhop.identity.return_value = ("bellhop", True)
+        self.assertEqual(approval_worker.dispatch(self.store, bellhop, dict(op="bellhop-grants", peer="127.0.0.1"),
+                                                  False), {"grants": [], "updates": [], "installs": [install]})
+        with self.assertRaises(Refused) as refused:
+            self.store.propose("bellhop", dict(ask, why="again"))
+        self.assertEqual(refused.exception.status, 409)
+        self.now += 7 * 86400  # kept a week for the bellhop to fetch
+        self.assertEqual(self.store.bellhop_installs("bellhop"), [])
 
     def test_a_vaultwarden_update_is_asked_for_by_the_vault_only_and_names_two_versions(self):
         self.routes.write_text('[security]\nagent_nodes=["devbox"]\nbellhop_nodes=["bellhop"]\nvault_nodes=["vault"]\n')
@@ -399,7 +437,7 @@ class ApprovalTests(unittest.TestCase):
         vault = Mock()
         vault.identity.return_value = ("vault", True)
         self.assertEqual(approval_worker.dispatch(self.store, vault, dict(op="bellhop-grants", peer="127.0.0.1"), False),
-                         {"grants": [], "updates": [update]})
+                         {"grants": [], "updates": [update], "installs": []})
         self.assertEqual(self.store.bellhop_updates("bellhop"), [])  # each machine fetches its own
         with self.assertRaises(Refused) as refused:
             self.store.propose("vault", ask)
@@ -456,7 +494,7 @@ class ApprovalTests(unittest.TestCase):
         self.install.assert_not_called()
         update = dict(id=rid, tool="valetkey", source="git:example/valetkey", version=c)
         self.assertEqual(approval_worker.dispatch(self.store, bellhop, dict(op="bellhop-grants", peer="127.0.0.1"), False),
-                         {"grants": [], "updates": [update]})
+                         {"grants": [], "updates": [update], "installs": []})
         self.assertEqual(self.store.bellhop_updates("vault"), [])  # each machine fetches its own
         self.assertEqual(approval_worker.dispatch(self.store, console, dict(op="code-approved"), True), [])
         with self.assertRaises(Refused):

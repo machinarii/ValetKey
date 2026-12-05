@@ -7,6 +7,9 @@ Run as root on the bellhop from bellhop-update.timer, never by a caller.
   updates.py --rollback TOOL   put back the version from before the last update (at the console)
 
 A tool takes part only if bellhop.toml says where its releases come from:  update = "npm:PACKAGE"
+A tool an agent asked for (valetkey-bellhop --request cli) is installed here once the owner approved
+it on the broker's page: the newest release of that npm package. The owner then signs it in and
+adds it to bellhop.toml at the console; until then nothing can call it.
 The owner approves a release on the broker's approval page with an authenticator code. What gets
 installed is that one release of the package named in bellhop.toml: an approval carries no
 command and no address, and one for another package is ignored. A release is proposed once it
@@ -82,9 +85,10 @@ def run_once(cfg, state, run=subprocess.run, fetch=registry, now=None):
     tools = {n: t["update"].partition(":")[2] for n, t in cfg["tools"].items() if t["update"]}
     try:
         status, raw = server.broker_call(cfg, "GET", "/v1/bellhop-grants")
-        approved = json.loads(raw)["updates"] if status == 200 else []
-    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
-        approved, status = [], 0
+        answer = json.loads(raw) if status == 200 else {}
+        approved, installs = answer.get("updates", []), answer.get("installs", [])
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError):
+        approved, installs, status = [], [], 0
     if status != 200:
         lines.append(f"FAIL  could not ask the broker for approved updates ({status or 'unreachable'})")
     for u in approved if isinstance(approved, list) else []:
@@ -105,6 +109,20 @@ def run_once(cfg, state, run=subprocess.run, fetch=registry, now=None):
             back = bool(have) and install(package, have, run)
             lines.append(f"FAIL  {name}: {u['version']} did not install; "
                          + (f"{have} is back in place" if back else "check the tool at the console"))
+    for i in installs if isinstance(installs, list) else []:
+        # Checked here again: an npm package by its plain name, asked for once, not installed yet.
+        if not (isinstance(i, dict) and all(isinstance(i.get(k), str) for k in ("id", "tool", "source"))
+                and server.UPDATE_SOURCE.fullmatch(i["source"]) and i["id"] not in state["done"]):
+            continue
+        package = i["source"].partition(":")[2]
+        state["done"] = [*state["done"], i["id"]][-200:]
+        if installed(package, run):
+            continue
+        run([NPM, "install", "-g", "--silent", package], capture_output=True, timeout=900)
+        have = installed(package, run)
+        lines.append(f"ok    installed {package} {have} (approved on the broker's page): sign it in and add "
+                     f"[tool.{i['tool']}] to bellhop.toml at the console" if have else
+                     f"FAIL  {package} did not install; check it at the console")
     for name, package in sorted(tools.items()):
         have = installed(package, run)
         lines.append(f"      {name} {have}: " + (propose(cfg, name, package, have, now, fetch) if have else
@@ -129,8 +147,8 @@ def main(argv=None):
             sys.exit(f"no earlier version of {args.rollback} is recorded")
         ok = install(tool["update"].partition(":")[2], old, subprocess.run)
         sys.exit(None if ok else f"{args.rollback} {old} did not install")
-    if not cfg["broker"] or not any(t["update"] for t in cfg["tools"].values()):
-        return  # web approvals are off, or no tool names a source
+    if not cfg["broker"]:
+        return  # web approvals are off: updates and installs are the console's
     lines = run_once(cfg, state)
     os.makedirs(os.path.dirname(STATE), mode=0o700, exist_ok=True)
     with open(STATE + ".new", "w") as f:

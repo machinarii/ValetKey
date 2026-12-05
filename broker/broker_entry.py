@@ -677,6 +677,38 @@ class Handler(BrokerHandler):
                         ("Status", f'<span class="pill {pill[0]}">{e(pill[1])}</span>')]
                 card += ('<dl class="spec">' + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in rows)
                          + "</dl>")
+            elif data["spec"].get("bellhop") == "install":
+                spec, state, e = data["spec"], data["state"], html.escape
+                show_form, command, title = state == "pending", "install", "Approve installing a tool"
+                package = spec["source"].partition(":")[2]
+                page = f"https://www.npmjs.com/package/{package}"  # built here, never sent in
+                sentence = f'{spec["asker"]} asks to install {package} on the bellhop {data["node"]}.'
+                card = (f'<div class="flow" role="img" aria-label="{e(sentence)}">'
+                        f'<div><span class="hint">Agent machine:</span><b class="id">{e(spec["asker"])}</b></div>'
+                        '<span class="to"></span>'
+                        f'<div class="adds"><span class="hint">Installs on:</span><b class="id">{e(data["node"])}</b>'
+                        '</div><span class="to"></span>'
+                        f'<div><span class="hint">Package:</span><b class="id">{e(package)}</b></div></div>')
+                pill = {"pending": ("pending", "Waiting for approval"), "active": ("active", "Approved")}.get(
+                    state, ("bad" if state == "rejected" else "", state.capitalize()))
+                fits = {"local": "Needs no key. It can be installed on the agent machine instead.",
+                        "broker": "Usually better through a broker route than installed.",
+                        "bellhop": "Works on the bellhop, for commands that need no project folder.",
+                        "project": "Its main command needs the whole project folder with its login: that works "
+                                   "only with a command you approve with the project folder.",
+                        "no": "Not compatible: it would run code or a connection next to its key."}.get(spec.get("fits"))
+                rows = [("Package", f'<code>{e(spec["source"])}</code><br><a href="{e(page)}" rel="noreferrer">'
+                         "Who publishes it</a>"),
+                        ("Requested by", f'<span class="chip">{e(spec["asker"])}</span>'),
+                        ("Reason given", e(spec["why"])),
+                        ("Fits ValetKey", e(fits) if fits else '<span class="hint">Not on ValetKey\'s list of '
+                         "known tools. Check its publisher and what it runs before you approve.</span>"),
+                        ("After it", '<span class="hint">The bellhop installs the newest release with npm, as '
+                         "root, within the hour. Nothing can call it until you sign it in and add it to "
+                         "bellhop.toml at the bellhop's console.</span>"),
+                        ("Status", f'<span class="pill {pill[0]}">{e(pill[1])}</span>')]
+                card += ('<dl class="spec">' + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in rows)
+                         + "</dl>")
             elif data["spec"].get("bellhop") == "update":
                 spec, state, e = data["spec"], data["state"], html.escape
                 vault = spec["source"] == approval_rpc.VAULT_SOURCE  # the vault's own Vaultwarden, not a tool on the bellhop
@@ -799,6 +831,7 @@ class Handler(BrokerHandler):
                          + "</dl>")
             if show_form:
                 button = ("Confirm pairing" if pairing else "Approve this update" if command in ("update", "vault", "code") else
+                          "Approve this install" if command == "install" else
                           "Approve this tool list" if command == "tools" else
                           "Approve this command" if command else "Approve this route")
                 # One wrapper for the request and the form: on a wide screen they sit side by side.
@@ -807,7 +840,7 @@ class Handler(BrokerHandler):
                          f'<input type="hidden" name="token" value="{token}">'
                          + (f'<p class="deadline">{timer(expires - ctx["clock"](), "This link expires in ", "This link has expired")}</p>'
                             if expires else "") +
-                         ("" if pairing or command in ("update", "vault", "code", "tools") else
+                         ("" if pairing or command in ("update", "vault", "code", "tools", "install") else
                           '<label for="lasts">Access lasts</label><select id="lasts" name="lasts">'
                           + "".join(f'<option value="{n}">{html.escape(text[0].upper() + text[1:])}</option>'
                                     for n, text in approval_rpc.LASTS.items()) + "</select>") +
@@ -1202,6 +1235,9 @@ class Handler(BrokerHandler):
                     rows = [("Update", e(f'ValetKey {s["from"][:7] or "(not known)"} to {s["to"][:7]}'))]
                 elif s["bellhop"] == "update":
                     name, rows = p["node"], [("Update", e(f'{s["tool"]} {s["from"]} to {s["to"]}'))]
+                elif s["bellhop"] == "install":
+                    name, rows = p["node"], [("Requested by", e(s["asker"])),
+                                             ("Install", f'<code>{e(s["source"])}</code>')]
                 else:
                     name, rows = p["node"], [("Requested by", e(s["asker"])),
                                              ("Command", f'<code>{e(" ".join([s["tool"], *s["words"]]))}</code>'

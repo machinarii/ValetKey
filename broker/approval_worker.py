@@ -54,7 +54,8 @@ def dispatch(store, identity, msg, admin):
     if op == "updates":
         return store.updates_waiting(who)
     if op == "bellhop-grants":
-        return {"grants": store.bellhop_grants(who), "updates": store.bellhop_updates(who)}
+        return {"grants": store.bellhop_grants(who), "updates": store.bellhop_updates(who),
+                "installs": store.bellhop_installs(who)}
     if tagged or who not in store.policy()[1].owner_nodes:
         raise Refused(403, "untagged approver device required")
     if op == "pending":

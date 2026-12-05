@@ -44,7 +44,7 @@ def serve(server):
 
 class FakeBroker(http.server.BaseHTTPRequestHandler):
     """Stands in for the broker's entry service: takes proposals, hands out the approved commands."""
-    grants, updates, asked, fetches, up = [], [], [], 0, True
+    grants, updates, installs, asked, fetches, up = [], [], [], [], 0, True
 
     def log_message(self, *a):
         pass
@@ -62,7 +62,8 @@ class FakeBroker(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         FakeBroker.fetches += 1
-        self.answer(200 if FakeBroker.up else 503, {"grants": FakeBroker.grants, "updates": FakeBroker.updates}
+        self.answer(200 if FakeBroker.up else 503, {"grants": FakeBroker.grants, "updates": FakeBroker.updates,
+                                                     "installs": FakeBroker.installs}
                     if self.path == "/entry/v1/bellhop-grants" else {})
 
 
@@ -488,16 +489,74 @@ callers = ["someone-else"]
 
     def test_request_is_filed_for_the_owner_and_cleared_when_done(self):
         ask = {"kind": "mcp", "name": "buffer", "source": "https://mcp.buffer.com/mcp", "note": "post\x1b[2Jdrafts"}
-        status, rid = self.http("POST", "/request", json.dumps(ask).encode())
+        status, got = self.http("POST", "/request", json.dumps(ask).encode())
         self.assertEqual(status, 200)
         cfg = self.bellhop.ctx["cfg"]
-        filed = [r for r in bellhop_server.waiting(cfg) if r["id"] == rid.decode().strip()]
+        filed = [r for r in bellhop_server.waiting(cfg) if r["id"] == json.loads(got)["id"]]
         self.assertEqual((filed[0]["who"], filed[0]["kind"], filed[0]["name"]), ("agent", "mcp", "buffer"))
         self.assertEqual(filed[0]["note"], "post?[2Jdrafts")   # no control characters reach the owner's terminal
         out = subprocess.run([sys.executable, os.path.join(HERE, "server.py"), "--config", self.config,
                               "--done", filed[0]["id"]], capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual([r for r in bellhop_server.waiting(cfg) if r["id"] == filed[0]["id"]], [])
+
+    def test_a_known_tool_comes_back_with_how_it_fits_and_an_npm_tool_with_an_approval_link(self):
+        def request(**ask):
+            status, body = self.http("POST", "/request", json.dumps(dict(note="deploy the site", **ask)).encode())
+            return status, json.loads(body)
+
+        FakeBroker.asked.clear()
+        # A look-alike package named by the agent is ignored: a known tool installs from its known package.
+        status, got = request(kind="cli", name="vercel", source="npm:vercell")
+        self.assertEqual((status, got["fits"], got["approve"]), (200, "project", self.broker_url + "/entry/approve/" + "ab" * 20))
+        self.assertIn("whole project", got["why"])
+        self.assertEqual(FakeBroker.asked[-1], ("/entry/v1/route-requests", {
+            "bellhop": "install", "tool": "vercel", "source": "npm:vercel", "asker": "agent", "why": "deploy the site",
+            "fits": "project"}))
+        self.assertTrue(self.logged("cli id=" + got["id"] + " fits=project approval filed"))
+        status, got = request(kind="cli", name="Netlify-CLI")  # an alias, in any case
+        self.assertEqual((got["fits"], FakeBroker.asked[-1][1]["source"]), ("bellhop", "npm:netlify-cli"))
+        # An unknown npm tool gets the link without a note; one from elsewhere waits for the console.
+        status, got = request(kind="cli", name="mytool", source="npm:@acme/mytool")
+        self.assertEqual((sorted(got), FakeBroker.asked[-1][1]["tool"]), (["approve", "id"], "mytool"))
+        asked = len(FakeBroker.asked)
+        for ask in (dict(kind="cli", name="flyctl"), dict(kind="cli", name="other", source="https://get.example/install.sh"),
+                    dict(kind="mcp", name="github")):
+            status, got = request(**ask)
+            self.assertNotIn("approve", got, ask)
+        self.assertEqual(len(FakeBroker.asked), asked)  # none of those went to the broker
+        self.assertEqual(got["fits"], "broker")
+        self.assertIn("api.githubcopilot.com", got["how"])
+
+        # The client tells the agent what to pass on, the link included.
+        link = os.path.join(self.tmp, "requester", "valetkey-bellhop")
+        os.makedirs(os.path.dirname(link))
+        os.symlink(os.path.join(HERE, "bellhop"), link)
+        done = subprocess.run([link, "--request", "cli", "wrangler", "npm:wrangler", "deploy", "the", "worker"],
+                              env={"BELLHOP_URL": self.url, "PATH": "/usr/bin:/bin", "HOME": self.tmp},
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        for text in ("Compatibility: wrangler may not be fully compatible", "Why: wrangler deploy bundles",
+                     "Instead or how: Prefer Cloudflare's Git integration", "/entry/approve/" + "ab" * 20,
+                     "Tell the user all of this, including the link."):
+            self.assertIn(text, done.stdout)
+
+    def test_every_known_tool_is_complete(self):
+        import tomllib
+        with open(bellhop_server.KNOWN, "rb") as f:
+            listed = tomllib.load(f)
+        names = set()
+        for kind in ("cli", "mcp"):
+            for name, t in listed[kind].items():
+                with self.subTest(name=name):
+                    self.assertIn(t["fits"], bellhop_server.FITS)
+                    self.assertTrue(t["why"].endswith(".") and t["how"].endswith("."))
+                    self.assertTrue(set(t) <= {"fits", "why", "how", "source", "aliases"})
+                    if "source" in t:
+                        self.assertTrue(bellhop_server.UPDATE_SOURCE.fullmatch(t["source"]))
+                    for n in [name, *t.get("aliases", [])]:
+                        self.assertNotIn((kind, n), names)  # one answer per name
+                        names.add((kind, n))
 
     def test_bad_requests_are_refused(self):
         for ask in ({"kind": "run", "name": "x"}, {"kind": "cli", "name": "x; rm -rf /"},
@@ -709,6 +768,8 @@ class Updates(unittest.TestCase):
         if argv[1] == "install":
             self.calls.append(argv[-1])
             package, _, version = argv[-1].rpartition("@")
+            if not package:  # no version named: the newest release
+                package, version = argv[-1], "9.9.9"
             if version not in self.broken:
                 self.have[package] = version
             return subprocess.CompletedProcess(argv, 0, b"", b"")
@@ -737,6 +798,21 @@ class Updates(unittest.TestCase):
         self.have["@fake/tool"] = "1.0.0"  # put back at the console: the same approval is not used twice
         self.run_once()
         self.assertEqual(self.calls, ["@fake/tool@1.1.0"])
+
+    def test_a_tool_approved_for_installing_is_installed_once_and_left_for_the_owner_to_sign_in(self):
+        self.addCleanup(setattr, FakeBroker, "installs", [])
+        FakeBroker.installs = [
+            {"id": "i1", "tool": "vercel", "source": "npm:vercel"},
+            {"id": "i2", "tool": "evil", "source": "https://get.example/install.sh"},  # never from an address
+            {"id": "i3", "tool": "fake", "source": "npm:@fake/tool"},                  # already here: nothing to do
+            "not an install"]
+        lines = self.run_once()
+        self.assertEqual(lines[0], "ok    installed vercel 9.9.9 (approved on the broker's page): sign it in and "
+                                   "add [tool.vercel] to bellhop.toml at the console")
+        self.assertEqual(self.calls, ["vercel"])
+        self.run_once()  # one try per approval
+        self.assertEqual(self.calls, ["vercel"])
+        self.assertNotIn("i2", self.state["done"])
 
     def test_an_approval_is_checked_against_this_machines_own_list(self):
         FakeBroker.updates = [

@@ -16,9 +16,11 @@ credential safety rules. Only the owner handles that login.
   approval link. Once approved, that command sends the files git tracks in the current folder and
   runs inside them. Do not copy the project to the bellhop another way.
 - When the user asks for a command-line tool that needs a key, a login or an account: do not
-  install it here and do not sign in here. File a request with `valetkey-bellhop --request cli NAME SOURCE WHY`,
-  and tell the user the request id and that the owner installs it on the bellhop. It appears in
-  `valetkey-bellhop --list` when it is ready.
+  install it here and do not sign in here. File a request with `valetkey-bellhop --request cli NAME SOURCE WHY`
+  (SOURCE `npm:PACKAGE` for an npm tool). Pass on to the user everything it prints: the request id,
+  any compatibility note (a popular tool that may not work through ValetKey, why, and what to use
+  instead) and the approval link, if there is one. The owner opens that link to allow the
+  installation, then signs the tool in at the bellhop. It appears in `valetkey-bellhop --list` when it is ready.
 - When the user asks for an MCP server that uses a fixed key: it goes through the credential
   broker, not this machine and not the bellhop. File a request for the key by name with
   `valetkey-broker request NAME-api-key --org local --purpose "..."`, use `valetkey-broker request-route` from the consuming machine and give the owner

@@ -30,6 +30,7 @@ UPDATE_VERSION = re.compile(r"[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}")
 # A ValetKey update names a GitHub repository and one commit: the machine fetches that commit itself.
 CODE_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/(?!\.+$)[A-Za-z0-9._-]{1,100}")
 CODE_COMMIT = re.compile(r"[0-9a-f]{40}")
+INSTALL_FITS = ("local", "broker", "bellhop", "project", "no")  # bellhop/known-tools.toml
 UPDATE_WAITS = 7 * 86400  # an update proposal comes from a timer, not from someone who hands over a link
 # An MCP server's tool list: at most this many tools, each with a plain name and one of the
 # three groups access_check sorts tools into.
@@ -204,7 +205,8 @@ class Approvals:
         if self.db.execute("SELECT count(*) FROM proposal WHERE node=?", (who,)).fetchone()[0] >= 20:
             raise Refused(429, "too many recent proposals")
         rid = secrets.token_hex(20)
-        waits = UPDATE_WAITS if spec.get("bellhop") == "update" or "mcp" in spec or "code" in spec else 900
+        waits = (UPDATE_WAITS if spec.get("bellhop") in ("update", "install") or "mcp" in spec or "code" in spec
+                 else 900)
         self.db.execute("INSERT INTO proposal VALUES(?,?,?,?,?,NULL)", (rid, who, encoded, now + waits, "pending"))
         return rid
 
@@ -241,6 +243,8 @@ class Approvals:
             raise Refused(403, "only a configured bellhop can propose a command")
         if spec.get("bellhop") == "update":
             return self.update_spec(who, spec)
+        if spec.get("bellhop") == "install":
+            return self.install_spec(routes, who, spec)
         tool, words, asker, why = (spec.get(k) for k in ("tool", "words", "asker", "why"))
         project = spec.get("project", False)  # the command also takes the asker's whole project folder
         if (set(spec) - {"project"} != {"bellhop", "tool", "words", "asker", "why"} or spec["bellhop"] != "command"
@@ -298,6 +302,28 @@ class Approvals:
             raise Refused(409, "that update is already approved")
         return spec
 
+    def install_spec(self, routes, who, spec):
+        """An agent asked for a tool on the bellhop: its name, the npm package it installs from, the
+        asking machine, the reason, and how well the tool fits (from the bellhop's known-tools list)."""
+        tool, source, asker, why = (spec.get(k) for k in ("tool", "source", "asker", "why"))
+        if (set(spec) - {"fits"} != {"bellhop", "tool", "source", "asker", "why"}
+                or spec.get("fits", "bellhop") not in INSTALL_FITS
+                or not all(isinstance(x, str) for x in (tool, source, asker, why)) or not ROUTE_NAME_RE.fullmatch(tool)
+                or not UPDATE_SOURCE.fullmatch(source) or not ROUTE_NAME_RE.fullmatch(asker)
+                or not 0 < len(why) <= 200 or not (why.isascii() and why.isprintable())):
+            raise Refused(400, "expected a tool, its npm package, the asking machine and a short reason")
+        if asker not in routes.agent_nodes:
+            raise Refused(403, "the asking machine is not a configured agent machine")
+        if any(i["source"] == source for i in self.bellhop_installs(who)):
+            raise Refused(409, "that tool is already approved for installing")
+        return spec
+
+    def bellhop_installs(self, who):
+        """Tools the owner approved for installing on one bellhop: kept a week, for the bellhop to fetch."""
+        self.db.execute("DELETE FROM bellhop_update WHERE until<=?", (int(self.clock()),))
+        return [dict(id=r["id"], tool=r["tool"], source=r["source"]) for r in self.db.execute(
+            "SELECT * FROM bellhop_update WHERE node=? AND version='' ORDER BY rowid", (who,)).fetchall()]
+
     def bellhop_updates(self, who):
         """The updates the owner approved for one bellhop. Each is kept a week, for the bellhop to fetch."""
         routes, _ = self.policy()
@@ -305,7 +331,8 @@ class Approvals:
             raise Refused(403, "only a configured bellhop or vault machine can read its approved updates")
         self.db.execute("DELETE FROM bellhop_update WHERE until<=?", (int(self.clock()),))
         return [dict(id=r["id"], tool=r["tool"], source=r["source"], version=r["version"]) for r in
-                self.db.execute("SELECT * FROM bellhop_update WHERE node=? ORDER BY rowid", (who,)).fetchall()]
+                self.db.execute("SELECT * FROM bellhop_update WHERE node=? AND version<>'' ORDER BY rowid",
+                                (who,)).fetchall()]  # an empty version is an install: bellhop_installs
 
     def updates_waiting(self, who):
         """What an agent machine may know about the updates that wait for the owner, so it can hand
@@ -491,10 +518,18 @@ class Approvals:
             update = spec["bellhop"] == "update"  # an update is for the bellhop itself: no asking machine
             vault = spec.get("source") == VAULT_SOURCE  # then the asking machine is the vault, not a bellhop
             if node not in (routes.vault_nodes if vault else routes.bellhop_nodes) or not update and (
-                    spec["asker"] not in routes.agent_nodes or len(self.bellhop_grants(node)) >= MAX_BELLHOP_GRANTS):
+                    spec["asker"] not in routes.agent_nodes or spec["bellhop"] == "command"
+                    and len(self.bellhop_grants(node)) >= MAX_BELLHOP_GRANTS):
                 raise Refused(409, "bellhop or agent policy changed, or too many commands are approved; "
                               "proposal cannot be applied")
             self.authenticate(who, self.seed(who, self.paired(who)), code)
+            if spec["bellhop"] == "install":  # the newest release of that package, fetched by the bellhop
+                self.db.execute("INSERT INTO bellhop_update VALUES(?,?,?,?,?,?,?)", (
+                    rid, node, spec["tool"], spec["source"], "", int(self.clock()) + UPDATE_WAITS, who))
+                self.db.execute("UPDATE proposal SET state='active', approver=? WHERE id=?", (who, rid))
+                return (f"Install approved\nThe bellhop installs {spec['source'].partition(':')[2]} within the hour. "
+                        f"Then, at the bellhop's console, sign it in and add [tool.{spec['tool']}] to bellhop.toml "
+                        "so agents can call it.")
             if update:
                 self.db.execute("INSERT INTO bellhop_update VALUES(?,?,?,?,?,?,?)", (
                     rid, node, spec["tool"], spec["source"], spec["to"], int(self.clock()) + UPDATE_WAITS, who))

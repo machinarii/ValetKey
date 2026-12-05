@@ -330,6 +330,17 @@ class BrokerEntryTest(unittest.TestCase):
             self.assertIn(text, page)
         self.assertNotIn('name="lasts"', page)  # an update is one act, not access that lasts
 
+        install = {"bellhop": "install", "tool": "vercel", "source": "npm:vercel", "asker": "devbox",
+                   "why": "deploy <the> site", "fits": "project"}
+        for fits, text in (("project", "whole project folder"), (None, "Not on ValetKey's list")):
+            shown = dict(install, fits=fits) if fits else {k: v for k, v in install.items() if k != "fits"}
+            ctx["approval_rpc"] = mock.Mock(return_value=(200, {"node": "bellhop", "spec": shown, "state": "pending"}))
+            page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
+            for want in ("Approve installing a tool", "<code>npm:vercel</code>", "deploy &lt;the&gt; site",
+                         'href="https://www.npmjs.com/package/vercel"', "Approve this install", 'name="code"', text):
+                self.assertIn(want, page)
+            self.assertNotIn('name="lasts"', page)
+
         vault = dict(update, tool="vaultwarden", source="docker:vaultwarden/server", to="1.38.0")
         vault["from"] = "1.37.4"
         ctx["approval_rpc"] = mock.Mock(return_value=(200, {"node": "valetkey-vault", "spec": vault, "state": "pending"}))
