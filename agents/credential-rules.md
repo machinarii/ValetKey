@@ -143,7 +143,7 @@ Pick the path by what the service or tool asks for, before asking the owner for 
 | S3-compatible storage outside AWS | `--auth sigv4-key:REGION/SERVICE` |
 | A command-line tool with its own login | The bellhop. Files you name go along, and a folder written with a slash (`dist/`) |
 | A tool that lets you set its API address (git, AWS CLI, SDKs) | Run it here, pointed at the broker route, with a placeholder where the key would go |
-| A tool that needs the whole project folder and its login together | Not supported. Build here and send the built folder to the bellhop, or push with git and let the service or CI build: `docs/project-folder-tools.md` |
+| A tool that needs the whole project folder and its login together | Build here and send the built folder to the bellhop, or push with git and let the service or CI build: `docs/project-folder-tools.md`. If neither works (a deploy tool that uploads the project and builds at the service), ask the owner for an exception: `valetkey-bellhop --propose --project TOOL "COMMAND" WHY`, and give them the link |
 | A local MCP server with a key in its environment, a WebSocket stream, a database, SSH or mail password, a signature of the service's own, a client certificate | Not supported from an agent machine. Say so and stop; the owner may run it on a trusted server |
 
 A route to the owner's own network (another port, a certificate file) and a key inside the path

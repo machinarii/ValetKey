@@ -83,6 +83,8 @@ class Approvals:
             id TEXT PRIMARY KEY, node TEXT, tool TEXT, source TEXT, version TEXT, until INTEGER, approver TEXT
           );
         """)
+        if "project" not in {r[1] for r in self.db.execute("PRAGMA table_info(bellhop_grant)")}:  # added in 0.7.3
+            self.db.execute("ALTER TABLE bellhop_grant ADD COLUMN project INTEGER DEFAULT 0")
         if len(key) != 32:
             raise ValueError("invalid approval master key")
         self.key, self.routes, self.owners = key, Path(routes), Path(owners)
@@ -240,7 +242,9 @@ class Approvals:
         if spec.get("bellhop") == "update":
             return self.update_spec(who, spec)
         tool, words, asker, why = (spec.get(k) for k in ("tool", "words", "asker", "why"))
-        if (set(spec) != {"bellhop", "tool", "words", "asker", "why"} or spec["bellhop"] != "command"
+        project = spec.get("project", False)  # the command also takes the asker's whole project folder
+        if (set(spec) - {"project"} != {"bellhop", "tool", "words", "asker", "why"} or spec["bellhop"] != "command"
+                or ("project" in spec and project is not True)
                 or not all(isinstance(x, str) and ROUTE_NAME_RE.fullmatch(x) for x in (tool, asker))
                 or not isinstance(words, list) or not 1 <= len(words) <= 4
                 or not all(isinstance(w, str) and BELLHOP_WORD.fullmatch(w) for w in words)
@@ -249,7 +253,8 @@ class Approvals:
                           "machine and a short reason")
         if asker not in routes.agent_nodes:
             raise Refused(403, "the asking machine is not a configured agent machine")
-        if any((g["tool"], g["words"], g["asker"]) == (tool, words, asker) for g in self.bellhop_grants(who)):
+        if any((g["tool"], g["words"], g["asker"], g["project"]) == (tool, words, asker, project)
+               for g in self.bellhop_grants(who)):
             raise Refused(409, "that command is already approved for that machine")
         return spec
 
@@ -344,6 +349,7 @@ class Approvals:
         self.db.execute("DELETE FROM bellhop_grant WHERE until>0 AND until<=?", (int(self.clock()),))
         rows = self.db.execute("SELECT * FROM bellhop_grant ORDER BY rowid").fetchall()
         return [dict(id=r["id"], tool=r["tool"], words=json.loads(r["words"]), asker=r["asker"], until=r["until"],
+                     project=bool(r["project"]),
                      **({"node": r["node"], "approver": r["approver"]} if who is None else {}))
                 for r in rows if who in (None, r["node"]) and r["node"] in routes.bellhop_nodes
                 and r["asker"] in routes.agent_nodes]
@@ -496,12 +502,13 @@ class Approvals:
                 return ("Update approved\nThe vault installs it within the hour. Vaultwarden stops for about a "
                         "minute; nothing more to do." if vault else
                         "Update approved\nThe bellhop installs it within the hour. Nothing more to do.")
-            self.db.execute("INSERT INTO bellhop_grant VALUES(?,?,?,?,?,?,?)", (
+            self.db.execute("INSERT INTO bellhop_grant(id,node,tool,words,asker,until,approver,project) "
+                            "VALUES(?,?,?,?,?,?,?,?)", (
                 rid, node, spec["tool"], json.dumps(spec["words"]), spec["asker"],
-                int(self.clock()) + lasts if lasts else 0, who))
+                int(self.clock()) + lasts if lasts else 0, who, int(spec.get("project") is True)))
             self.db.execute("UPDATE proposal SET state='active', approver=? WHERE id=?", (who, rid))
             return (f"Command allowed\n`{spec['asker']}` can run `{' '.join([spec['tool'], *spec['words']])}` "
-                    f"on the bellhop {how_long(lasts)}.")
+                    + ("in its project folder " if spec.get("project") else "") + f"on the bellhop {how_long(lasts)}.")
         path, data = self.grant_file(rid, node, spec, int(self.clock()) + lasts if lasts else None)
         taken = self.granted(self.stem(node, spec))
         if "join" in spec:

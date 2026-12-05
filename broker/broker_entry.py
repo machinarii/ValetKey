@@ -716,9 +716,12 @@ class Handler(BrokerHandler):
                          + "</dl>")
             elif "bellhop" in data["spec"]:
                 spec, state, e = data["spec"], data["state"], html.escape
-                show_form, command, title = state == "pending", True, "Approve a bellhop command"
+                project = spec.get("project") is True
+                show_form, command = state == "pending", True
+                title = "Approve a bellhop command with the project folder" if project else "Approve a bellhop command"
                 line = " ".join([spec["tool"], *spec["words"]])
-                sentence = f'{spec["asker"]} asks to run {line} on the bellhop {data["node"]}.'
+                sentence = (f'{spec["asker"]} asks to run {line} on the bellhop {data["node"]}'
+                            + (", inside its project folder." if project else "."))
                 card = (f'<div class="flow" role="img" aria-label="{e(sentence)}">'
                         f'<div><span class="hint">Agent machine:</span><b class="id">{e(spec["asker"])}</b></div>'
                         '<span class="to"></span>'
@@ -735,8 +738,19 @@ class Handler(BrokerHandler):
                          '<span class="hint">no other machine</span>'),
                         ("Reason given", e(spec["why"])),
                         ("Status", f'<span class="pill {pill[0]}">{e(pill[1])}</span>')]
+                if project:
+                    rows.insert(2, ("Project folder", "Goes along. The files git tracks in the project on "
+                                    f'{e(spec["asker"])} are copied to the bellhop, and the command runs inside '
+                                    'them. <span class="hint">Files ignored by git, such as .env and '
+                                    "node_modules, stay on the agent machine.</span>"))
                 card += ('<dl class="spec">' + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in rows)
                          + "</dl>")
+                if project:  # the exception the owner accepts, said once, where the decision is made
+                    card += ('<p class="flag">The agent writes that folder. If it puts code or settings there '
+                             "that this tool runs or obeys, they run next to the tool's login on the bellhop "
+                             "and could copy it. Approve only a command that uploads the folder and builds "
+                             "elsewhere, such as <code>vercel deploy</code>, and sign the bellhop's copy of the "
+                             "tool in with a login limited to this project.</p>")
             else:
                 spec, state, e = data["spec"], data["state"], html.escape
                 show_form = state == "pending"
@@ -1190,7 +1204,8 @@ class Handler(BrokerHandler):
                     name, rows = p["node"], [("Update", e(f'{s["tool"]} {s["from"]} to {s["to"]}'))]
                 else:
                     name, rows = p["node"], [("Requested by", e(s["asker"])),
-                                             ("Command", f'<code>{e(" ".join([s["tool"], *s["words"]]))}</code>')]
+                                             ("Command", f'<code>{e(" ".join([s["tool"], *s["words"]]))}</code>'
+                                              + (" with the project folder" if s.get("project") else ""))]
                 # The label says which card a "Review" belongs to when a screen reader lists the links.
                 return (f'<li><div class="head"><span class="name">{e(name)}</span></div><dl class="spec">'
                         + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in rows)

@@ -76,6 +76,25 @@ at the console. It works the way a [route approval](../docs/route-approval.md) d
 3. The bellhop fetches its approved commands from the broker when a call is not on its own list,
    and keeps them for a minute. The broker cannot reach the bellhop or run anything on it.
 
+**With the project folder.** A deploy tool that uploads the whole project and builds at the
+service, such as `vercel deploy`, needs the project and the login together. The agent asks for
+that as an exception, and the approval page says so and shows the risk:
+
+```sh
+valetkey-bellhop --propose --project vercel "deploy" "deploy the site to preview"
+```
+
+Once approved, that command sends the files git tracks in the current folder, plus new files git
+does not ignore and the tool's link to its project (`.vercel/project.json`, `.netlify/state.json`).
+`.env`, `node_modules` and anything else git ignores stay on the agent machine. The command runs
+inside that copy, which is deleted afterwards. A command on the tool's `allow` list never gets the
+folder: only an approval made with it does.
+
+The risk is the one the [project folder guide](../docs/project-folder-tools.md) describes: the agent
+writes that folder, so code or settings the tool runs or obeys run next to its login. Approve it
+only for a command that uploads and builds elsewhere, and sign the bellhop's copy of the tool in
+with a login limited to that project (a Vercel token scoped to one team, for example).
+
 To turn it on:
 
 - On the bellhop, set `broker = "https://valetkey-broker.<tailnet>.ts.net"` under `[bellhop]` and restart
@@ -287,8 +306,8 @@ bellhop/testvm/setup.sh delete
 - **Output arrives when the tool exits.** No live progress for long jobs.
 - **Uploads are capped** at `max_upload_mb` (50 by default, which is also `broker_front`'s cap).
 - **Result files come back from the top of the job folder only**, not from subfolders.
-- **The whole project folder is not sent.** A tool that must run inside the project with its login
-  does not fit; see [Tools that need the project folder](../docs/project-folder-tools.md).
+- **The whole project folder is sent only for a command approved with it.** See
+  [Tools that need the project folder](../docs/project-folder-tools.md).
 - **The sweep detects; it does not prevent.** It looks six folders deep, skips dependency
   folders, and knows a fixed list of login locations. A login hidden elsewhere is missed.
 - **Installs are not blocked.** An agent can still install a program into its home folder. It

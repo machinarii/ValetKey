@@ -13,7 +13,8 @@ A tool that must have both in one place does not fit, and ValetKey does not make
 > The agent writes that folder. An agent that was tricked could then run its own code next to
 > the login and copy it. That is the one thing the bellhop exists to prevent.
 
-Three ways work instead. Each keeps the folder and the login on different machines.
+Three ways work instead. Each keeps the folder and the login on different machines. When none
+fits, you can approve an exception for one command (way 4).
 
 ## 1. Point the tool at the broker
 
@@ -67,12 +68,41 @@ secrets it keeps itself. The agent then needs one thing: `git push`, which goes
 For changes that must not happen without you, protect the branch or require an approval at
 the CI service: the agent can push, and you release.
 
+## 4. An exception you approve
+
+Some deploy tools upload the whole project and build at the service, and offer no other way:
+`vercel deploy` is the usual case. For such a command the agent can ask for the project folder to
+go along, and you decide on the broker's approval page, with your authenticator:
+
+```sh
+valetkey-bellhop --propose --project vercel "deploy" "deploy the site to preview"
+```
+
+The page names the tool, the command, the machine that asked and the reason, says that the
+project folder goes along, and shows the risk. Once approved, for as long as you chose:
+
+- `vercel deploy` on that agent machine sends the files git tracks in the current folder, new
+  files git does not ignore, and the tool's link to its project (`.vercel/project.json`,
+  `.netlify/state.json`). `.env`, `node_modules` and everything else git ignores stay behind.
+  Outside a git repository nothing is sent and the command stops.
+- The command runs inside that copy on the bellhop, which is deleted afterwards. The bellhop's
+  other rules still hold: blocked options, paths outside the folder, and anything that touches
+  the login.
+- Only that command gets the folder. The same command on the tool's `allow` list, or approved
+  without the folder, runs in an empty folder as before.
+
+This accepts the risk described at the top, for one command: if the tool runs or obeys something
+the agent put in the folder, that runs next to the login. Approve only a command that uploads and
+builds elsewhere, never one that builds, installs or runs scripts on the bellhop (`vercel build`,
+`netlify deploy --build`, `terraform apply`). Sign the bellhop's copy of the tool in with a login
+limited to that project, so a copied login reaches no more than the agent could already deploy.
+
 ## What stays unsupported
 
 - A tool that must run inside the project folder **with its login on the same machine** and
-  that runs the project's code or obeys its configuration there: deploy tools that build
-  before they upload, infrastructure tools that load providers and state from the folder,
-  image builds that push to a private registry.
+  that runs the project's code there: deploy tools that build before they upload, infrastructure
+  tools that load providers and state from the folder, image builds that push to a private
+  registry. Way 4 can technically carry them; do not approve them.
 - An MCP server started as a local program with a key in its environment. Use the service's
   remote MCP server through a broker route. The agent already reads the project folder with
   its own tools.

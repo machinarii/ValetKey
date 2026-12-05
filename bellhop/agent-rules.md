@@ -8,9 +8,13 @@ credential safety rules. Only the owner handles that login.
 - See what is available with `valetkey-bellhop --list`. Listed tools are called by their own name, for
   example `higgsfield upload scene.png`. Files you name are sent along, and a folder when you write
   it with a slash (`dist/`); result files come back. A folder goes as data: nothing in it is run there.
-- A tool that needs the whole project folder and its login together is not supported. Build here
-  and send the built folder, point the tool at a broker route if it lets you set its API address,
-  or push with git and let the service build. Do not copy the project to the bellhop another way.
+- A tool that needs the whole project folder and its login together: build here and send the
+  built folder, point the tool at a broker route if it lets you set its API address, or push with
+  git and let the service build. If none of these works (a deploy tool such as `vercel deploy` that
+  uploads the project and builds at the service), ask the owner for an exception with
+  `valetkey-bellhop --propose --project TOOL "FIRST WORDS OF THE COMMAND" WHY` and give the user the
+  approval link. Once approved, that command sends the files git tracks in the current folder and
+  runs inside them. Do not copy the project to the bellhop another way.
 - When the user asks for a command-line tool that needs a key, a login or an account: do not
   install it here and do not sign in here. File a request with `valetkey-bellhop --request cli NAME SOURCE WHY`,
   and tell the user the request id and that the owner installs it on the bellhop. It appears in

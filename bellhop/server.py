@@ -247,7 +247,8 @@ class Approved:
             grants = self.grants if isinstance(self.grants, list) else []
         now = time.time()
         # Each one is checked again here, against today's rules: the broker's answer adds, it never overrides.
-        return [g["words"] for g in grants if isinstance(g, dict) and g.get("tool") == name and g.get("asker") == who
+        return [{"words": g["words"], "project": g.get("project") is True}
+                for g in grants if isinstance(g, dict) and g.get("tool") == name and g.get("asker") == who
                 and isinstance(g.get("until"), int) and (g["until"] == 0 or g["until"] > now)
                 and proposable(tool, g.get("words")) is None]
 
@@ -379,9 +380,11 @@ class Handler(BrokerHandler):
         cfg = self.server.ctx["cfg"]
         try:
             ask = json.loads(self.read_body(8192) or b"")
-            name, words, why = ask["tool"], ask["words"], ask["why"]
+            name, words, why, project = ask["tool"], ask["words"], ask["why"], ask.get("project", False)
         except (ValueError, KeyError, TypeError, AttributeError):
             return self.reply("propose", 400, "body must be JSON with tool, words and why")
+        if not isinstance(project, bool):
+            return self.reply("propose", 400, "project must be true or false")
         tool = cfg["tools"].get(name) if isinstance(name, str) else None
         if not tool or self.who not in tool["callers"]:
             return self.reply("propose", 403, "not allowed")
@@ -397,7 +400,8 @@ class Handler(BrokerHandler):
             return self.reply("propose", 400, "give a short reason in plain characters")
         try:
             status, raw = broker_call(cfg, "POST", "/v1/route-requests", {
-                "bellhop": "command", "tool": name, "words": words, "asker": self.who, "why": why})
+                "bellhop": "command", "tool": name, "words": words, "asker": self.who, "why": why,
+                **({"project": True} if project else {})})
             rid = json.loads(raw)["id"] if status == 201 else None
         except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
             return self.reply("propose", 502, "the broker could not be reached")
@@ -405,7 +409,7 @@ class Handler(BrokerHandler):
             said = re.sub(r"[^\x20-\x7e]", "?", raw.decode(errors="replace"))[:200]
             return self.reply("propose", 502, f"the broker did not take the request ({status}): {said}")
         self.send_json(200, {"id": rid, "approve": f"{cfg['broker'].geturl().rstrip('/')}/entry/approve/{rid}"})
-        self.audit(self.who, "propose", 200, f"{name} id={rid[:8]}")
+        self.audit(self.who, "propose", 200, f"{name} id={rid[:8]}" + (" with the project folder" if project else ""))
 
     def upload(self, query):
         ext = query.get("ext", [""])[0]
@@ -456,34 +460,47 @@ class Handler(BrokerHandler):
         try:
             call = json.loads(self.read_body(1 << 20) or b"")
             args, files, folders = call["args"], call.get("files", []), call.get("folders", [])
+            sent_project = call.get("project")
         except (ValueError, KeyError, TypeError, AttributeError):
             return self.reply(route, 400, "body must be JSON with an args list")
         if not (isinstance(folders, list) and isinstance(files, list) and all(f in files for f in folders)):
             return self.reply(route, 400, "bad folder list")
         why = check_args(tool, args, files)
         approved = why == NOT_LISTED and self.server.ctx["cfg"]["broker"] is not None
+        grants = self.server.ctx["approved"].commands(name, self.who, tool) if approved else []
         if approved:
-            why = check_args(tool, args, files, self.server.ctx["approved"].commands(name, self.who, tool))
+            why = check_args(tool, args, files, [g["words"] for g in grants])
         if why:
             return self.reply(route, 403, why)
+        # Only a command the owner approved with the project folder runs inside the caller's project.
+        project = any(g["project"] and args[:len(g["words"])] == g["words"] for g in grants)
+        if project and sent_project is None:
+            return self.reply(route, 428, "send the project folder")  # the client sends it and calls again
+        if sent_project is not None and not (project and sent_project in files and sent_project not in folders):
+            return self.reply(route, 400, "the project folder was not approved for this command")
         inbox, outbox = self.box("in"), self.box("out")
         if not all(os.path.isfile(os.path.join(inbox, f)) for f in files):
             return self.reply(route, 400, "unknown file id")
         job = tempfile.mkdtemp(dir=self.box("job"))
+        work = os.path.join(job, sent_project) if project else job  # where the tool runs
         try:
-            for f in files:
-                os.rename(os.path.join(inbox, f), os.path.join(job, f))
             try:
+                if project:
+                    os.rename(os.path.join(inbox, sent_project), work)
+                    unpack(work, self.server.ctx["cfg"]["max_upload"])
+                for f in files:
+                    if f != sent_project:
+                        os.rename(os.path.join(inbox, f), os.path.join(work, f))
                 for f in folders:
-                    unpack(os.path.join(job, f), self.server.ctx["cfg"]["max_upload"])
+                    unpack(os.path.join(work, f), self.server.ctx["cfg"]["max_upload"])
             except (tarfile.TarError, OSError, TypeError, ValueError):
                 return self.reply(route, 400, "a folder sent along could not be unpacked: plain files and folders only")
-            before = {fn: os.stat(os.path.join(job, fn)).st_mtime_ns for fn in os.listdir(job)}
+            before = {fn: os.stat(os.path.join(work, fn)).st_mtime_ns for fn in os.listdir(work)}
             env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": os.environ.get("HOME", "/nonexistent"),
                    "LANG": "C.UTF-8"}
             try:
                 # ponytail: output arrives when the tool exits; stream it if long jobs need live progress
-                done = subprocess.run([tool["command"], *args], cwd=job, env=env, stdin=subprocess.DEVNULL,
+                done = subprocess.run([tool["command"], *args], cwd=work, env=env, stdin=subprocess.DEVNULL,
                                       capture_output=True, timeout=tool["timeout"])
             except subprocess.TimeoutExpired:
                 return self.reply(route, 504, "the tool took too long")
@@ -492,8 +509,8 @@ class Handler(BrokerHandler):
             made = []
             # New files, and uploads the tool wrote over, go back to the caller.
             # ponytail: only files at the top of the job folder come back; add folders if a tool needs them
-            for fn in sorted(os.listdir(job)):
-                src = os.path.join(job, fn)
+            for fn in sorted(os.listdir(work)):
+                src = os.path.join(work, fn)
                 if (os.path.isfile(src) and not os.path.islink(src)
                         and before.get(fn) != os.stat(src).st_mtime_ns):
                     fid = secrets.token_hex(16)
@@ -504,7 +521,8 @@ class Handler(BrokerHandler):
         self.send_json(200, {"exit": done.returncode, "files": made,
                              "stdout": done.stdout[-MAX_OUTPUT:].decode(errors="replace"),
                              "stderr": done.stderr[-MAX_OUTPUT:].decode(errors="replace")})
-        self.audit(self.who, route, 200, f"exit={done.returncode}" + (" approved on the web" if approved else ""))
+        self.audit(self.who, route, 200, f"exit={done.returncode}" + (" approved on the web" if approved else "")
+                   + (" in the project folder" if project else ""))
 
     def mcp(self, name, rest, query):
         m = self.server.ctx["cfg"]["mcp"].get(name)

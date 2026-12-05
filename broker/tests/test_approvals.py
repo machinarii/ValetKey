@@ -1,5 +1,6 @@
 import base64
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -217,6 +218,21 @@ class ApprovalTests(unittest.TestCase):
         grant = self.root / "approved-routes.d" / "monitor+kls5.json"
         self.assertEqual(json.loads(grant.read_text())["bind"]["also"], {"DD-APPLICATION-KEY": "dd-app-key"})
 
+    def test_commands_approved_before_the_project_column_are_kept(self):
+        self.store.db.close()
+        old = sqlite3.connect(self.root / "old.sqlite")
+        old.execute("CREATE TABLE bellhop_grant (id TEXT PRIMARY KEY, node TEXT, tool TEXT, words TEXT, "
+                    "asker TEXT, until INTEGER, approver TEXT)")
+        old.execute("INSERT INTO bellhop_grant VALUES('a1','bellhop','vercel','[\"logs\"]','devbox',0,'laptop')")
+        old.commit()
+        old.close()
+        self.routes.write_text('[security]\nagent_nodes=["devbox"]\nbellhop_nodes=["bellhop"]\n')
+        store = Approvals(self.root / "old.sqlite", bytes(range(32)), self.routes, self.owners, self.install,
+                          clock=lambda: self.now)
+        self.addCleanup(store.db.close)
+        self.assertEqual(store.bellhop_grants("bellhop"), [dict(id="a1", tool="vercel", words=["logs"], asker="devbox",
+                                                                until=0, project=False)])
+
     def test_a_bellhop_command_is_approved_for_one_machine_and_fetched_by_that_bellhop(self):
         self.routes.write_text('[security]\nagent_nodes=["devbox"]\nbellhop_nodes=["bellhop"]\n')
         seed = self.enroll()
@@ -229,7 +245,8 @@ class ApprovalTests(unittest.TestCase):
                 ("bellhop", dict(ask, words=["--token"]), 400), ("bellhop", dict(ask, words=["a/b"]), 400),
                 ("bellhop", dict(ask, words="firewall"), 400), ("bellhop", dict(ask, tool="Vercel"), 400),
                 ("bellhop", dict(ask, why=""), 400), ("bellhop", dict(ask, why="x\x1b[2J"), 400),
-                ("bellhop", dict(ask, bellhop="update"), 400), ("bellhop", dict(ask, command="/bin/sh"), 400)):
+                ("bellhop", dict(ask, bellhop="update"), 400), ("bellhop", dict(ask, command="/bin/sh"), 400),
+                ("bellhop", dict(ask, project="yes"), 400), ("bellhop", dict(ask, project=False), 400)):
             with self.subTest(spec=spec), self.assertRaises(Refused) as refused:
                 self.store.propose(who, spec)
             self.assertEqual(refused.exception.status, status)
@@ -244,9 +261,25 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual(self.store.approve("laptop", rid, totp(seed, self.now // 30), 3600), "Command allowed\n`devbox` can run `vercel firewall overview` on the bellhop for 1 hour.")
         self.install.assert_not_called()  # no route changes and nothing is installed
         self.assertEqual(list((self.root / "approved-routes.d").iterdir()), [])
-        grant = dict(id=rid, tool="vercel", words=["firewall", "overview"], asker="devbox", until=self.now + 3600)
+        grant = dict(id=rid, tool="vercel", words=["firewall", "overview"], asker="devbox", until=self.now + 3600,
+                     project=False)
         self.assertEqual(self.store.bellhop_grants("bellhop"), [grant])
         self.assertEqual(self.store.bellhop_grants(), [dict(grant, node="bellhop", approver="laptop")])
+        # The same command with the project folder is a separate approval, said as such.
+        deploy = dict(ask, words=["deploy"], why="deploy the site", project=True)
+        pid = self.store.propose("bellhop", deploy)
+        self.assertEqual(self.store.review("laptop", pid)["spec"], deploy)
+        self.now += 30
+        self.assertEqual(self.store.approve("laptop", pid, totp(seed, self.now // 30), 3600),
+                         "Command allowed\n`devbox` can run `vercel deploy` in its project folder on the bellhop for 1 hour.")
+        self.assertEqual(self.store.bellhop_grants("bellhop")[1],
+                         dict(id=pid, tool="vercel", words=["deploy"], asker="devbox", until=self.now + 3600, project=True))
+        with self.assertRaises(Refused) as refused:
+            self.store.propose("bellhop", deploy)
+        self.assertEqual(refused.exception.status, 409)
+        plain = {k: v for k, v in deploy.items() if k != "project"}  # without the folder: a proposal of its own
+        self.assertNotEqual(self.store.propose("bellhop", plain), pid)
+        self.store.remove_bellhop_grant(pid)
         for who in ("devbox", "laptop", "stranger"):  # only the bellhop reads its list
             with self.assertRaises(Refused):
                 self.store.bellhop_grants(who)

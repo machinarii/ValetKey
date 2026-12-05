@@ -66,7 +66,7 @@ Which goes where:
 |---|---|
 | An HTTP API or remote MCP server with a fixed key | A broker `[api.*]` route. The key stays in the vault |
 | Only a program or SDK, or a login that renews itself | A bellhop entry |
-| A tool that needs the whole project folder with its login | Not the bellhop: see [Tools that need the project folder](project-folder-tools.md) |
+| A tool that needs the whole project folder with its login | Usually not the bellhop: see [Tools that need the project folder](project-folder-tools.md). A deploy tool that builds at the service can have an exception you approve |
 | An MCP server with OAuth sign-in | A broker `[api.*]` route with the owner's sign-in: see [Services you sign in to](oauth-sign-in.md). The token stays in the vault and the broker renews it |
 
 Start with [bellhop/README.md](../bellhop/README.md). To add a tool step by step, follow [the recipe](recipe-new-tool-with-credential.md). [The keyless tool standard](keyless-tool-standard.md) is a draft of how a tool should be built so that either the broker or the bellhop can hold its credential.

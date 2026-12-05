@@ -21,6 +21,10 @@ elif args[:1] == ["tree"] and len(args) == 2:
     for root, _, names in sorted(os.walk(top)):
         for name in sorted(names):
             print(os.path.relpath(os.path.join(root, name), top))
+elif args[:1] == ["ls"]:  # what a deploy tool would see in the folder it runs in
+    for root, _, names in sorted(os.walk(".")):
+        for name in sorted(names):
+            print(os.path.relpath(os.path.join(root, name), "."))
 elif args[:2] == ["auth", "token"]:
     print(login)  # the dangerous subcommand: the bellhop must never let a caller reach it
 elif args[:1] == ["fail"]:

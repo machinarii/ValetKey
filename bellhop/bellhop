@@ -5,20 +5,24 @@
   valetkey-bellhop --list              what the bellhop lets this machine use
   valetkey-bellhop --request mcp|cli NAME [SOURCE] [WHY...]
                               ask the owner to install a tool or MCP server on the bellhop
-  valetkey-bellhop --propose TOOL "FIRST WORDS OF THE COMMAND" WHY...
+  valetkey-bellhop --propose [--project] TOOL "FIRST WORDS OF THE COMMAND" WHY...
                               ask the owner to allow a command the bellhop refused; prints the
-                              approval link to give the owner
+                              approval link to give the owner. --project: the command also needs
+                              the whole project folder (a deploy tool, for example)
 
 An argument that names an existing local file is uploaded and swapped for the bellhop's copy.
 So is a folder, when it is written with a slash (dist/ or ./dist): its files and folders go
 along, without links. A folder is data for the tool: nothing in it is run on the bellhop.
 Files the tool writes come back into the current folder. No key or login is kept here.
+A command the owner approved with the project folder runs inside a copy of it: the files git
+tracks or does not ignore in the current folder go along, so .env and node_modules stay here.
 The bellhop's address comes from $BELLHOP_URL, ~/.config/bellhop/url or /etc/bellhop/url.
 """
 import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -74,6 +78,38 @@ def send_file(path):
     return text(resp)
 
 
+# Where deploy tools keep their link to the project (ids, never a key). Git usually ignores them.
+# ponytail: two known tools; add another tool's link file here when one needs it
+PROJECT_LINKS = (".vercel/project.json", ".netlify/state.json")
+
+
+def send_project():
+    """The project in the current folder, for a command the owner approved with it: the files git
+    tracks and new files it does not ignore, so node_modules, build output and .env stay here."""
+    try:
+        listed = subprocess.run(["git", "ls-files", "-z", "-co", "--exclude-standard"], capture_output=True,
+                                check=True).stdout.decode().split("\0")
+    except (OSError, subprocess.CalledProcessError):
+        die("this command takes the project folder, and only a git repository's can go: "
+            "run it inside the project's repository", 2)
+    with tempfile.TemporaryFile() as f:
+        with tarfile.open(fileobj=f, mode="w") as tar:
+            for name in [n for n in listed if n] + list(PROJECT_LINKS):
+                if os.path.isfile(name) and not os.path.islink(name):
+                    info = tar.gettarinfo(name, arcname=name)
+                    info.uid = info.gid = 0
+                    info.uname = info.gname = ""
+                    info.mode = 0o755 if os.access(name, os.X_OK) else 0o644
+                    with open(name, "rb") as data:
+                        tar.addfile(info, data)
+        size = f.tell()
+        f.seek(0)
+        status, resp = call("PUT", "/file", f, {"Content-Length": str(size)})
+    if status != 200:
+        die(f"the project folder: upload refused: {text(resp)} ({status})", 126)
+    return text(resp)
+
+
 def send_folder(path):
     """A folder goes as one plain tar file: its files and folders, no links, no owner names."""
     def plain(m):
@@ -114,9 +150,13 @@ def main():
                   "it appears in `valetkey-bellhop --list` when it is ready.")
             return 0
         if args[0] == "--propose":
+            project = args[1:2] == ["--project"]
+            if project:
+                args = args[:1] + args[2:]
             if len(args) < 4:
-                die('usage: valetkey-bellhop --propose TOOL "FIRST WORDS OF THE COMMAND" WHY...', 2)
-            ask = {"tool": args[1], "words": args[2].split(), "why": " ".join(args[3:])}
+                die('usage: valetkey-bellhop --propose [--project] TOOL "FIRST WORDS OF THE COMMAND" WHY...', 2)
+            ask = {"tool": args[1], "words": args[2].split(), "why": " ".join(args[3:]),
+                   **({"project": True} if project else {})}
             status, resp = call("POST", "/propose", json.dumps(ask).encode(), {"Content-Type": "application/json"})
             if status != 200:
                 die(f"not filed: {text(resp)} ({status})", 126)
@@ -141,9 +181,14 @@ def main():
                 names[fid] = os.path.basename(local)  # if the tool writes over it, it comes back under this name
             a = head + "=" + fid if flag else fid
         sent.append(a)
-    status, resp = call("POST", "/run/" + urllib.parse.quote(me, safe=""),
-                        json.dumps({"args": sent, "files": files, "folders": folders}).encode(),
+    run = {"args": sent, "files": files, "folders": folders}
+    status, resp = call("POST", "/run/" + urllib.parse.quote(me, safe=""), json.dumps(run).encode(),
                         {"Content-Type": "application/json"})
+    if status == 428:  # the owner approved this command with the project folder: send it, then run
+        pid = send_project()
+        run = dict(run, files=files + [pid], project=pid)
+        status, resp = call("POST", "/run/" + urllib.parse.quote(me, safe=""), json.dumps(run).encode(),
+                            {"Content-Type": "application/json"})
     if status != 200:
         die(f"{me}: {text(resp)} ({status})", 126)
     result = json.loads(resp.read())

@@ -35,7 +35,7 @@ it leaves out on purpose. In every row that works, the agent machine holds no ke
 |---|---|---|
 | Keeps its own login or key file, and needs only the files or folders you name | Yes | The [bellhop](../bellhop/README.md) runs it; `dist/` goes along as data |
 | Lets you set the address of its API (git, AWS CLI, most SDKs) | Yes | It runs on the agent machine, pointed at a broker route |
-| Must run in the whole project folder with its login beside it (deploy tools that build, infrastructure tools, image pushes) | No | [Three ways around it](project-folder-tools.md): point it at the broker, send only the built folder, or push with git and let the service build |
+| Must run in the whole project folder with its login beside it (deploy tools that build, infrastructure tools, image pushes) | Only as an exception you approve | [Three ways around it](project-folder-tools.md): point it at the broker, send only the built folder, or push with git and let the service build. A deploy tool that builds at the service can be [approved with the project folder](project-folder-tools.md#4-an-exception-you-approve) |
 | Speaks no HTTP: a database, SSH or mail password | Not from an agent machine | A [trusted server](secure-setup.md) holds the key and offers a narrow service |
 
 **MCP servers that run as a local program**

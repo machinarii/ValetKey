@@ -296,6 +296,16 @@ class BrokerEntryTest(unittest.TestCase):
                      'name="lasts"', 'name="code"', 'name="reject" value="1" formnovalidate>Reject</button>'):
             self.assertIn(text, page)
         self.assertNotIn("Broker adds the key", page)
+        self.assertNotIn("project folder", page)
+        # With the project folder: the title, a row of its own and the risk, where the decision is made.
+        ctx["approval_rpc"].return_value = (200, {"node": "bellhop", "spec": dict(spec, words=["deploy"], project=True),
+                                                  "state": "pending"})
+        page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
+        for text in ("Approve a bellhop command with the project folder", "<dt>Project folder</dt>",
+                     "such as .env and node_modules, stay on the agent machine",
+                     '<p class="flag">The agent writes that folder.', "a login limited to this project"):
+            self.assertIn(text, page)
+        ctx["approval_rpc"].return_value = (200, {"node": "bellhop", "spec": spec, "state": "pending"})
         # Reject is the same form with the button's own name: no code goes to the worker.
         token = re.search(r'name="token" value="([0-9a-f]+)"', page)[1]
         ctx["approval_rpc"].return_value = (200, "Request rejected\nNothing was opened by `<b>`.")

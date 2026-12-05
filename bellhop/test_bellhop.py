@@ -291,10 +291,63 @@ callers = ["someone-else"]
         self.assertEqual(self.run_tool("fakefield", ["status"])[0], 403)
         self.assertEqual(self.run_tool("fakefield", ["whoami"])[0], 200)
 
+    def test_a_command_approved_with_the_project_folder_runs_inside_it(self):
+        def tar(names):
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w") as t:
+                for name in names:
+                    info = tarfile.TarInfo(name)
+                    info.size = 1
+                    t.addfile(info, io.BytesIO(b"x"))
+            return self.http("PUT", "/file", buf.getvalue())[1].decode().strip()
+
+        def run(args, **call):
+            status, body = self.http("POST", "/run/fakefield", json.dumps({"args": args, **call}).encode())
+            return status, (json.loads(body) if status == 200 else body.decode())
+
+        self.approve(dict(tool="fakefield", words=["ls"], asker="agent", project=True))
+        self.assertEqual(run(["ls"])[0], 428)  # the client is asked for the project, then calls again
+        pid = tar(["vercel.json", "src/app.js"])
+        status, out = run(["ls"], files=[pid], project=pid)
+        self.assertEqual((status, out["stdout"].split()), (200, ["vercel.json", "src/app.js"]))
+        self.assertTrue(self.logged("POST /run/fakefield 200 exit=0 approved on the web in the project folder"))
+        self.assertEqual(os.listdir(os.path.join(self.tmp, "spool", "agent", "job")), [])
+
+        # Without that approval a project folder is refused: a plain command never runs inside one.
+        for args in (["whoami"], ["ls"]):
+            self.approve(dict(tool="fakefield", words=["ls"], asker="agent"))
+            pid = tar(["a.txt"])
+            self.assertEqual(run(args, files=[pid], project=pid)[0], 400, args)
+        self.approve(dict(tool="fakefield", words=["ls"], asker="agent", project=True))
+        pid = tar(["a.txt"])
+        for call in ({"files": [], "project": pid}, {"files": [pid], "folders": [pid], "project": pid}):
+            self.assertEqual(run(["ls"], **call)[0], 400, call)
+
+        # The client sends what git tracks or does not ignore, and the tool's link to the project.
+        work = os.path.join(self.tmp, "project")
+        for name, data in (("vercel.json", "{}"), ("src/app.js", "run()"), (".gitignore", ".env\nnode_modules/\n.vercel\n"),
+                           (".env", "KEY=not-for-the-bellhop"), ("node_modules/x/index.js", "x"),
+                           (".vercel/project.json", '{"projectId": "p"}'), (".vercel/.env.production.local", "KEY=no")):
+            os.makedirs(os.path.dirname(os.path.join(work, name)), exist_ok=True)
+            with open(os.path.join(work, name), "w") as f:
+                f.write(data)
+        subprocess.run(["git", "init", "-q", work], check=True)
+        link = os.path.join(self.tmp, "project-bin", "fakefield")
+        os.makedirs(os.path.dirname(link))
+        os.symlink(os.path.join(HERE, "bellhop"), link)
+        env = {"BELLHOP_URL": self.url, "PATH": "/usr/bin:/bin", "HOME": work}
+        done = subprocess.run([link, "ls"], cwd=work, env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual((done.returncode, done.stdout.split()), (0, [".gitignore", "vercel.json", ".vercel/project.json",
+                                                                       "src/app.js"]), done.stderr)
+        outside = subprocess.run([link, "ls"], cwd=self.tmp + "/project-bin", env=env, capture_output=True, text=True,
+                                 timeout=30)
+        self.assertEqual(outside.returncode, 2)  # not a git repository: nothing is sent
+        self.assertIn("only a git repository's can go", outside.stderr)
+
     def test_a_proposal_is_checked_here_before_the_owner_sees_it(self):
-        def propose(tool="fakefield", words=("status",), why="see the job state"):
+        def propose(tool="fakefield", words=("status",), why="see the job state", **more):
             status, body = self.http("POST", "/propose", json.dumps(
-                {"tool": tool, "words": list(words) if isinstance(words, tuple) else words, "why": why}).encode())
+                {"tool": tool, "words": list(words) if isinstance(words, tuple) else words, "why": why, **more}).encode())
             return status, body.decode()
 
         FakeBroker.asked.clear()
@@ -317,10 +370,16 @@ callers = ["someone-else"]
                 ("another caller's tool", dict(tool="private"), 403),
                 ("no such tool", dict(tool="nosuch"), 403),
                 ("no reason", dict(why=""), 400),
-                ("control characters in the reason", dict(why="x\x1b[2J"), 400)):
+                ("control characters in the reason", dict(why="x\x1b[2J"), 400),
+                ("project that is not true or false", dict(project="yes"), 400)):
             with self.subTest(what):
                 self.assertEqual(propose(**kwargs)[0], status)
         self.assertEqual(len(FakeBroker.asked), 1)  # none of those reached the broker
+        self.assertEqual(propose(words=("deploy",), project=True)[0], 200)
+        self.assertEqual(FakeBroker.asked[-1][1], {"bellhop": "command", "tool": "fakefield", "words": ["deploy"],
+                                                   "asker": "agent", "why": "see the job state", "project": True})
+        self.assertTrue(self.logged("fakefield id=abababab with the project folder"))
+        FakeBroker.asked.pop()
         self.assertEqual(self.http("POST", "/propose", b"not json")[0], 400)
 
         cfg = self.bellhop.ctx["cfg"]
@@ -340,6 +399,9 @@ callers = ["someone-else"]
                               capture_output=True, text=True, timeout=30)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn(self.broker_url + "/entry/approve/" + "ab" * 20, done.stdout)
+        done = subprocess.run([link, "--propose", "--project", "fakefield", "deploy", "ship", "it"], env=env,
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual((done.returncode, FakeBroker.asked[-1][1].get("project")), (0, True), done.stderr)
         refused = subprocess.run([link, "--propose", "fakefield", "auth token", "please"], env=env,
                                  capture_output=True, text=True, timeout=30)
         self.assertEqual(refused.returncode, 126)
