@@ -170,8 +170,8 @@ valetkey-broker set-url https://valetkey-broker.<tailnet>.ts.net
 of your own (apt, on Debian or Ubuntu), add the repository and install the package on each:
 
 ```sh
-curl -fsSL https://machinarii.github.io/valetkey/apt/valetkey.gpg | sudo tee /usr/share/keyrings/valetkey.gpg >/dev/null
-echo "deb [signed-by=/usr/share/keyrings/valetkey.gpg] https://machinarii.github.io/valetkey/apt ./" \
+curl -fsSL https://machinarii.github.io/ValetKey/apt/valetkey.gpg | sudo tee /usr/share/keyrings/valetkey.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/valetkey.gpg] https://machinarii.github.io/ValetKey/apt ./" \
   | sudo tee /etc/apt/sources.list.d/valetkey.list
 sudo apt-get update && sudo apt-get install valetkey
 ```
@@ -209,8 +209,8 @@ and the three servers. One signed package covers them all. Add the repository an
 package:
 
 ```sh
-curl -fsSL https://machinarii.github.io/valetkey/apt/valetkey.gpg | sudo tee /usr/share/keyrings/valetkey.gpg >/dev/null
-echo "deb [signed-by=/usr/share/keyrings/valetkey.gpg] https://machinarii.github.io/valetkey/apt ./" \
+curl -fsSL https://machinarii.github.io/ValetKey/apt/valetkey.gpg | sudo tee /usr/share/keyrings/valetkey.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/valetkey.gpg] https://machinarii.github.io/ValetKey/apt ./" \
   | sudo tee /etc/apt/sources.list.d/valetkey.list
 sudo apt-get update && sudo apt-get install valetkey
 ```

@@ -45,8 +45,8 @@ On Debian or Ubuntu, add ValetKey's signed package repository once on each machi
 package and run its setup command:
 
 ```sh
-curl -fsSL https://machinarii.github.io/valetkey/apt/valetkey.gpg | sudo tee /usr/share/keyrings/valetkey.gpg >/dev/null
-echo "deb [signed-by=/usr/share/keyrings/valetkey.gpg] https://machinarii.github.io/valetkey/apt ./" \
+curl -fsSL https://machinarii.github.io/ValetKey/apt/valetkey.gpg | sudo tee /usr/share/keyrings/valetkey.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/valetkey.gpg] https://machinarii.github.io/ValetKey/apt ./" \
   | sudo tee /etc/apt/sources.list.d/valetkey.list
 sudo apt-get update && sudo apt-get install valetkey
 valetkey-setup                     # asks which machine this is, then sets it up
