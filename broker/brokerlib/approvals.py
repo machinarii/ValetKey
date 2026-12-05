@@ -16,7 +16,7 @@ import time
 import urllib.parse
 
 from . import sigv4
-from .approval_rpc import LASTS, VAULT_SOURCE
+from .approval_rpc import LASTS, TOO_MANY, USED_CODE, VAULT_SOURCE, WRONG_CODE
 from .routes import (GRANT_SUFFIXES, join_binding, load_entry_config, load_routes, new_kind, proposed_api,
                      spec_binding,
                      ROUTE_NAME_RE, RoutesError)
@@ -119,18 +119,20 @@ class Approvals:
         now = int(self.clock())
         owner = self.db.execute("SELECT * FROM owner WHERE name=?", (who,)).fetchone()
         if owner["failures"] >= 5 and now < owner["until_time"]:
-            raise Refused(429, "too many attempts; try again after five minutes")
+            raise Refused(429, TOO_MANY)
         step = now // 30
+        well_formed = isinstance(code, str) and re.fullmatch("[0-9]{6}", code)
         for counter in (step, step - 1, step + 1):
-            if (counter >= 0 and counter > owner["last_step"] and isinstance(code, str)
-                    and re.fullmatch("[0-9]{6}", code) and hmac.compare_digest(totp(seed, counter), code)):
+            if well_formed and counter >= 0 and hmac.compare_digest(totp(seed, counter), code):
+                if counter <= owner["last_step"]:  # the right code a second time: no guess, so no failure
+                    raise Refused(403, USED_CODE)
                 self.db.execute("UPDATE owner SET last_step=?, failures=0, until_time=0 WHERE name=?",
                                 (counter, who))
                 return
         failures = owner["failures"] if now < owner["until_time"] else 0
         self.db.execute("UPDATE owner SET failures=?, until_time=? WHERE name=?",
                         (failures + 1, now + 300, who))
-        raise Refused(403, "invalid or already used code; enter a fresh code")
+        raise Refused(403, WRONG_CODE)
 
     def pair(self, who, rid, code=None):
         _, conf = self.policy()

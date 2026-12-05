@@ -62,6 +62,10 @@ FIELDS = ("password", "notes")
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "entry-page.html")
 REQ_PATH = re.compile(r"^/v1/requests/(r_[a-z2-7]{10})(/value)?$")
 NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+class CodeError(str):
+    """An authenticator code the approval form shows under its button: wrong, or used already."""
+
+
 OUTCOME_STATUS = {"stored": 200, "replaced": 200, "verify-failed": 502, "bw-error": 503}
 
 
@@ -567,11 +571,15 @@ class Handler(BrokerHandler):
             return self.only("GET", who, route) or self.page(who, parts.query)
         return self.only("POST", who, route) or forms[path](who)
 
-    def approval_call(self, who, **msg):
+    def approval_call(self, who, inline=False, **msg):
+        """The worker's answer, or None once an error page is sent. With inline, a wrong or reused
+        code comes back as a CodeError instead, for the form to show under its button."""
         try:
             status, data = self.server.ctx["approval_rpc"](dict(peer=peer_ip(self), **msg))
         except (ValueError, OSError):
             return self.deny(who, "approval", 503, "approval worker unavailable; pair an approver device on the broker")
+        if inline and status in (403, 429) and data in approval_rpc.CODE_ERRORS:
+            return CodeError(approval_rpc.CODE_ERRORS[data])
         if status != 200:
             return self.deny(who, "approval", status, data)
         return data
@@ -579,8 +587,10 @@ class Handler(BrokerHandler):
     def approval_page(self, who, kind, rid):
         ctx = self.server.ctx
         token = hmac.digest(ctx["page_token"].encode(), f"{who}/{kind}/{rid}".encode(), "sha256").hex()
-        pairing, command, main = kind == "pair", False, "<main>"
+        pairing, command, main, error = kind == "pair", False, "<main>", None
         title = "Pair your authenticator" if pairing else "Approve API access"
+        if self.command not in ("GET", "POST"):
+            return self.deny(who, "approval", 405, "GET or POST required")
         if self.command == "POST":
             form = self.body(who, "approval", "application/x-www-form-urlencoded", 1024)
             if form is None:
@@ -589,11 +599,14 @@ class Handler(BrokerHandler):
                 return self.deny(who, "approval", 403, "reload the review page")
             lasts = form.get("lasts", "0")
             result = self.approval_call(who, op="reject", id=rid) if form.get("reject") and not pairing else \
-                self.approval_call(who, op="pair-confirm" if pairing else "approve", id=rid,
+                self.approval_call(who, op="pair-confirm" if pairing else "approve", id=rid, inline=True,
                                    code=form.get("code", ""),
                                    **({} if pairing else {"lasts": int(lasts) if lasts.isdecimal() and len(lasts) < 9 else -1}))
             if result is None:
                 return
+            if isinstance(result, CodeError):  # the same page again, the message under the button
+                error = str(result)
+        if self.command == "POST" and not error:
             # The whole page is the answer: a drawn mark, the result as the heading, one sentence, one button.
             title, line, hint = (html.escape(str(result)).split("\n") + ["", ""])[:3]
             no = form.get("reject") and not pairing
@@ -603,7 +616,7 @@ class Handler(BrokerHandler):
                     f'<circle cx="12" cy="12" r="10"/><path d="{"M8.5 8.5l7 7m0-7l-7 7" if no else "M7.5 12.5l3 3 6-7"}"/>'
                     f'</svg><p>{names}</p><a class="button" href="{html.escape(ctx["prefix"])}/">Done</a>'
                     + (f'<p class="hint">{hint}</p>' if hint else ""))
-        elif self.command == "GET":
+        else:
             data = self.approval_call(who, op="pair-view" if pairing else "review", id=rid)
             if data is None:
                 return
@@ -847,17 +860,18 @@ class Handler(BrokerHandler):
                          '<label id="code-label" for="code">Authenticator code</label>'
                          '<input id="code" class="code" type="password" '
                          'inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" '
-                         f'name="code" required><button class="wide" type="submit" aria-live="polite">'
+                         f'name="code" required{' aria-describedby="code-error"' if error else ""}>'
+                         f'<button class="wide" type="submit" aria-live="polite">'
                          f'<span class="spin" aria-hidden="true"></span>{button}</button>'
+                         + (f'<p class="code-error" id="code-error" role="alert">{html.escape(error)}</p>'
+                            if error else "")
                          # Saying no takes no code: formnovalidate lets it through with the code empty.
                          + ("" if pairing else '<button class="wide quiet" type="submit" name="reject" value="1" '
                             'formnovalidate>Reject</button>') + '</form></div>')
-        else:
-            return self.deny(who, "approval", 405, "GET or POST required")
         page = ctx["template"].replace("Credential entry", title).replace("<main>", main).replace(
             "{{result}}", "").replace("{{pending}}", card)
         self.send_bytes(200, page.encode(), "text/html; charset=utf-8")
-        self.audit(who, kind, 200)
+        self.audit(who, kind, 403 if error else 200)
 
     def only(self, method, who, route):
         if self.command != method and not (method == "GET" and self.command == "HEAD"):

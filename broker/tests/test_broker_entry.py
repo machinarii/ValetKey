@@ -308,6 +308,25 @@ class BrokerEntryTest(unittest.TestCase):
         ctx["approval_rpc"].return_value = (200, {"node": "bellhop", "spec": spec, "state": "pending"})
         # Reject is the same form with the button's own name: no code goes to the worker.
         token = re.search(r'name="token" value="([0-9a-f]+)"', page)[1]
+        # A wrong or used code: the same form again, the message under the approve button, above Reject.
+        review = (200, {"node": "bellhop", "spec": spec, "state": "pending"})
+        for answer, text in (((403, rpc.USED_CODE), "That code was already used. Wait for your authenticator"),
+                             ((403, rpc.WRONG_CODE), "That code is not right."),
+                             ((429, rpc.TOO_MANY), "Too many wrong codes. Try again in five minutes.")):
+            ctx["approval_rpc"] = mock.Mock(side_effect=[answer, review])
+            status, _, body = self.req(path, "POST", peer=OWNER_IP, form={"token": token, "code": "123456", "lasts": "0"},
+                                       headers={rpc.HEADER: rpc.proof(key, "POST", path, OWNER_IP)})
+            page = body.decode()
+            self.assertEqual(status, 200)
+            self.assertIn('name="code" required aria-describedby="code-error">', page)
+            self.assertRegex(page, r'Approve this command</button><p class="code-error" id="code-error" role="alert">'
+                             + re.escape(text) + r'[^<]*</p><button class="wide quiet" type="submit" name="reject"')
+        ctx["approval_rpc"] = mock.Mock(side_effect=[(403, "the owner rejected this request")])
+        status, _, body = self.req(path, "POST", peer=OWNER_IP, form={"token": token, "code": "123456", "lasts": "0"},
+                                   headers={rpc.HEADER: rpc.proof(key, "POST", path, OWNER_IP)})
+        self.assertEqual(status, 403)  # any other refusal is still its own page
+        self.assertNotIn(b'id="code-error"', body)
+        ctx["approval_rpc"] = mock.Mock()
         ctx["approval_rpc"].return_value = (200, "Request rejected\nNothing was opened by `<b>`.")
         result = self.req(path, "POST", peer=OWNER_IP, form={"reject": "1", "token": token, "code": "", "lasts": "0"},
                           headers={rpc.HEADER: rpc.proof(key, "POST", path, OWNER_IP)})

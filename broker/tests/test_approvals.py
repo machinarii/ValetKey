@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 from unittest.mock import Mock
 
 from broker import approval_worker
+from broker.brokerlib.approval_rpc import USED_CODE, WRONG_CODE
 from broker.brokerlib.approvals import Approvals, Refused, totp
 from broker.brokerlib.routes import load_routes
 
@@ -66,8 +67,12 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual(self.store.review("laptop", rid)["spec"], SPEC)
         self.assertEqual(self.store.review("laptop", rid)["expires"], self.now + 900)  # the page counts this down
         self.store = self.open_store()
-        with self.assertRaises(Refused):
+        with self.assertRaises(Refused) as refused:  # the code that paired, again: wait for the next one
             self.store.approve("laptop", rid, totp(seed, self.now // 30))
+        self.assertEqual((refused.exception.status, str(refused.exception)), (403, USED_CODE))
+        with self.assertRaises(Refused) as refused:
+            self.store.approve("laptop", rid, "000000" if totp(seed, self.now // 30) != "000000" else "111111")
+        self.assertEqual(str(refused.exception), WRONG_CODE)
         self.now += 30
         self.assertEqual(self.store.approve("laptop", rid, totp(seed, self.now // 30)).split("\n")[0], "Access approved")
         self.assertEqual(self.store.review("laptop", rid)["state"], "active")

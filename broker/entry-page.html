@@ -260,6 +260,7 @@
   .approve > form select, .approve > form button.wide, .approve > form .code-boxes { width: 100%; max-width: none; }
   .approve > form button.wide { margin: 16px 0 0; }
   .approve > form button.quiet { margin-top: 8px; }
+  .approve > form .code-error { margin: 8px 0 0; color: var(--bad); font-size: 0.875rem; font-weight: 600; }
   .approve > form .deadline { order: 1; text-align: center; }
   @media (min-width: 600px) { .approve > form { max-width: 24rem; } }
   @supports selector(:has(*)) {
@@ -341,6 +342,7 @@
     group.className = 'code-boxes';
     group.setAttribute('role', 'group');
     group.setAttribute('aria-labelledby', 'code-label');
+    if (code.getAttribute('aria-describedby')) group.setAttribute('aria-describedby', code.getAttribute('aria-describedby'));
     function focusAt(i) { var b = boxes[Math.max(0, Math.min(n - 1, i))]; b.focus(); b.select(); }
     function write(i, raw) {
       var d = raw.replace(/\D/g, ''), start = d.length >= n ? 0 : i, k;
@@ -376,7 +378,9 @@
     document.getElementById('code-label').htmlFor = '';  // the label names the group, not one box
     // With a mouse or trackpad the cursor waits in the first box, so the code can be typed at once.
     // Not on a touch screen: its keyboard would cover the request before it is read.
-    if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) boxes[0].focus({ preventScroll: true });
+    // After a wrong or used code the owner types again at once, on any screen.
+    if (window.matchMedia('(hover: hover) and (pointer: fine)').matches || document.getElementById('code-error'))
+      boxes[0].focus({ preventScroll: true });
   });
   // "No expiration" turns the date off; a disabled field is not sent.
   document.addEventListener('change', function (e) {

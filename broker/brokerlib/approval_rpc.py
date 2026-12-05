@@ -13,6 +13,16 @@ HEADER = "X-Broker-Approval-Front"
 # How long an approval can last, in seconds; 0 is until the owner removes it.
 # The one thing a vault machine may ask to update; the approval page words such a request for the vault.
 VAULT_SOURCE = "docker:vaultwarden/server"
+# A code the owner got wrong: the approval page shows it under its button, in these words, and
+# keeps the form. Any other refusal is a page of its own.
+WRONG_CODE = "wrong code; enter the code the authenticator shows now"
+USED_CODE = "code already used; wait for the authenticator's next code"
+TOO_MANY = "too many attempts; try again after five minutes"
+CODE_ERRORS = {
+    WRONG_CODE: "That code is not right. Enter the code your authenticator shows now.",
+    USED_CODE: "That code was already used. Wait for your authenticator to show a new code, then enter it.",
+    TOO_MANY: "Too many wrong codes. Try again in five minutes.",
+}
 LASTS = {0: "until I remove it", 3600: "1 hour", 28800: "8 hours", 86400: "1 day",
          604800: "7 days", 2592000: "30 days"}
 
