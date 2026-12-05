@@ -1047,6 +1047,11 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertIn("<textarea", page)
         self.assertIn("x-api-key-trader", page)
         self.assertIn("may be expired", page)
+        # Asked for again: the request alone, not also "May be expired".
+        self.new_request("x-api-key-trader", org="infra")
+        page = self.req("/", peer=OWNER_IP)[2].decode()
+        self.assertNotIn("May be expired", page)
+        self.assertEqual(page.count('<span class="name">x-api-key-trader</span>'), 1)
         # One script only, the submit-busy handler; nothing else may run on this page.
         self.assertEqual(page.count("<script"), 1)
         self.assertIn("form.classList.add('busy')", page)

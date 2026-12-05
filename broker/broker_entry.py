@@ -1514,8 +1514,10 @@ def render_lists(ctx, result="", rid=""):
     if cards:
         out.append("</ul>")
     vault = {org: ctx["entry"].vault(org) for org in routes_mod.ORGS}
-    out.extend(render_expired(ctx, prefix, hidden, vault, now))
-    suspects = ctx["store"].suspects_since()
+    # A key already asked for again shows once, as the request: not also as expired.
+    asked = {(r.name, r.org) for r in pending}
+    out.extend(render_expired(ctx, prefix, hidden, vault, now, asked))
+    suspects = [x for x in ctx["store"].suspects_since() if (x[0], x[1]) not in asked]
     if suspects:
         out.append("<h2>May be expired</h2><ul>")
         for name, org, since in suspects:
@@ -1538,7 +1540,7 @@ def render_lists(ctx, result="", rid=""):
     return "\n".join(out), placed
 
 
-def render_expired(ctx, prefix, hidden, vault, now):
+def render_expired(ctx, prefix, hidden, vault, now, asked=()):
     """Stored keys whose expiry date, set when the key was entered, has passed."""
     e, cards, today = html.escape, [], datetime.date.fromtimestamp(now)
     ignored = ctx["store"].aside("expired")
@@ -1549,7 +1551,8 @@ def render_expired(ctx, prefix, hidden, vault, now):
                 day = datetime.date.fromisoformat(dates.get(name, ""))
             except ValueError:
                 continue  # no date, or one that was not written by this page
-            if day > today or "backup" in name.split("-") or f"{org}/{name}@{day.isoformat()}" in ignored:
+            if (day > today or "backup" in name.split("-") or f"{org}/{name}@{day.isoformat()}" in ignored
+                    or (name, org) in asked):
                 continue
             ago = (today - day).days
             when = "today" if ago == 0 else "1 day ago" if ago == 1 else f"{ago} days ago"
