@@ -126,7 +126,7 @@ class ApprovalTests(unittest.TestCase):
                 self.store.approve("laptop", rid, totp(seed, self.now // 30), bad)
             self.assertEqual(exc.exception.status, 400)
         self.assertEqual(self.store.approve("laptop", rid, totp(seed, self.now // 30), 3600),
-                         "Access approved\n`devbox` can use the route `reports` for 1 hour.\nThe key stays on the broker.")
+                         "Access approved\n`devbox` can use the route `reports` for 1 hour.")
         self.assertEqual([f.name for f in grants.iterdir()], ["reports.grant"])  # an older version never reads it
         end = self.now + 3600
         route = load_routes(self.routes, self.now).api["reports"]

@@ -518,7 +518,7 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertEqual(response[0], 200)
         self.assertIn(b'<h1>Access approved</h1>', response[2])
         self.assertIn(b'<p><b class="id">devbox</b> can use the route <b class="id">reports</b> for 1 hour.</p>', response[2])
-        self.assertIn(b'<p class="hint">The key stays on the broker.</p>', response[2])
+        self.assertNotIn(b'<p class="hint">', response[2])
         route = load_routes(routes, self.now).api["reports"]
         self.assertEqual((route.upstream, route.until), (SPEC["upstream"], {"*": int(self.now) + 3600}))
         install.assert_called_once()

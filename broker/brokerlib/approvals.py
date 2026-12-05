@@ -581,5 +581,4 @@ class Approvals:
             self.restore(rid, node, spec)
             raise
         self.db.execute("UPDATE proposal SET state='active' WHERE id=?", (rid,))
-        return (f"Access approved\n`{node}` can use the route `{route.name}` {how_long(lasts)}.\n"
-                "The key stays on the broker.")
+        return (f"Access approved\n`{node}` can use the route `{route.name}` {how_long(lasts)}.")

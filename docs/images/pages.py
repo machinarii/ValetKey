@@ -45,8 +45,7 @@ path = "/approve/" + "b" * 40
 review = t.req(path, peer=T.OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, T.OWNER_IP)})[2]
 (out / "3-approve.html").write_bytes(review)
 form = {"token": re.search(rb'name="token" value="([0-9a-f]+)"', review)[1].decode(), "code": "482915", "lasts": "604800"}
-t.srv.ctx["approval_rpc"].return_value = (200, "Access approved\n`devbox` can use the route `trackboard` for 7 days.\n"
-                                          "The key stays on the broker.")
+t.srv.ctx["approval_rpc"].return_value = (200, "Access approved\n`devbox` can use the route `trackboard` for 7 days.")
 (out / "4-active.html").write_bytes(t.req(path, "POST", peer=T.OWNER_IP, form=form,
                                           headers={rpc.HEADER: rpc.proof(key, "POST", path, T.OWNER_IP)})[2])
 
