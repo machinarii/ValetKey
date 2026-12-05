@@ -1261,7 +1261,8 @@ class Handler(BrokerHandler):
                         + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in rows)
                         + f'</dl><div class="actions"><a class="button" aria-label="Review {e(name)}" '
                         f'href="{e(ctx["prefix"])}/approve/{p["id"]}">Review</a></div></li>')
-            lists = "<h2>Waiting for your approval</h2><ul>" + "".join(map(line, waiting)) + "</ul>" + lists
+            lists = ("<h2>Waiting for your approval</h2><ul>" + "".join(map(line, waiting)) + "</ul>"
+                     + lists.replace(EMPTY_STATE, ""))  # something does wait: no "Nothing is waiting"
         parts = {"pending": lists, "result": (
             result_note(result) if result and not placed else "")}
         text = re.sub(r"\{\{(pending|result)\}\}", lambda m: parts[m.group(1)], ctx["template"])
@@ -1393,6 +1394,14 @@ def age_text(seconds):
     return f"{s // 86400} d ago"
 
 
+# Nothing waits: an empty tray, the heading and where a request will appear. Left out when approvals wait.
+EMPTY_STATE = ('<section class="empty-state" aria-labelledby="empty-title">'
+               '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 5h13L21 13v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5z"/>'
+               '<path d="M3 13h4.5l1.5 2.5h6l1.5-2.5H21"/></svg>'
+               '<h2 id="empty-title">Nothing is waiting</h2>'
+               '<p>When an agent asks for a key, it appears here.</p></section>')
+
+
 def render_lists(ctx, result="", rid=""):
     """(html, placed): the lists, and whether `result` was shown under request `rid`."""
     e, prefix, token = html.escape, html.escape(ctx["prefix"]), html.escape(ctx["page_token"])
@@ -1410,7 +1419,7 @@ def render_lists(ctx, result="", rid=""):
     cards = sorted(pending + ([done] if done and done.status != "pending" else []),
                    key=lambda r: r.created)
     if not cards:
-        out.append('<p class="empty">Nothing is waiting. When an agent asks for a key, it appears here.</p>')
+        out = [EMPTY_STATE]
     else:
         out.append("<ul>")
     for r in cards:

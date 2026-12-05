@@ -194,6 +194,14 @@ class BrokerEntryTest(unittest.TestCase):
         h.update(headers or {})
         return call(self.base + path, method, h, data)
 
+    def test_nothing_waiting_shows_the_empty_state_once(self):
+        self.start()
+        self.srv.ctx["approval_rpc"] = mock.Mock(return_value=(200, []))
+        page = self.req("/", peer=OWNER_IP)[2].decode()
+        self.assertEqual(page.count('<h2 id="empty-title">Nothing is waiting</h2>'), 1)
+        self.assertIn('<svg viewBox="0 0 24 24" aria-hidden="true">', page)  # the tray is decoration
+        self.assertNotIn("Waiting for a value", page)
+
     def test_owner_pairing_page_and_confirmation(self):
         self.start()
         ctx = self.srv.ctx
@@ -436,7 +444,9 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertIn("<dt>Command</dt><dd><code>vercel firewall overview</code></dd>", page)
         # The card's main button; its label names the card, since every card says "Review".
         self.assertIn(f'<div class="actions"><a class="button" aria-label="Review bellhop" href="/entry/approve/{"e" * 40}">Review</a>', page)
-        self.assertLess(page.index("Waiting for your approval"), page.index("Waiting for a value"))
+        # Approvals wait and no key does: the list alone, no "Nothing is waiting" under it.
+        self.assertNotIn("Waiting for a value", page)
+        self.assertNotIn("Nothing is waiting", page)
         ctx["approval_rpc"].assert_called_with(dict(peer=OWNER_IP, op="pending"), timeout=3)
         for answer in ((200, []), (403, "approver device required"), (200, "not a list")):
             ctx["approval_rpc"] = mock.Mock(return_value=answer)

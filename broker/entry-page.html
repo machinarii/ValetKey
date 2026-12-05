@@ -52,7 +52,15 @@
   .timer { font-variant-numeric: tabular-nums; }
   .timer.soon, .timer.over { color: var(--warn); font-weight: 600; }
   .deadline { color: var(--muted); font-size: 0.875rem; margin: 12px 0 0; }
-  .meta, .empty { color: var(--muted); font-size: 0.875rem; margin: 4px 0 0; }
+  .meta { color: var(--muted); font-size: 0.875rem; margin: 4px 0 0; }
+  /* Nothing waits: a quiet card, an empty tray drawn in the wordmark's thin line, the heading and one
+     sentence, centred. Muted throughout: an empty page has nothing to stand out. */
+  .empty-state { margin: 1.75rem 0 var(--gap); padding: 32px 16px; text-align: center; background: var(--card);
+                 border: 1px solid var(--line); border-radius: 12px; }
+  .empty-state svg { width: 32px; height: 32px; padding: 14px; border-radius: 50%; background: var(--bg);
+                     fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linejoin: round; }
+  .empty-state h2 { margin: 12px 0 4px; }
+  .empty-state p { margin: 0 auto; max-width: 30ch; color: var(--muted); font-size: 0.875rem; text-wrap: balance; }
   /* The purpose is the agent's own words: set off as a quote, never styled as the page's voice. */
   .purpose { margin: 12px 0; padding: 2px 0 2px 12px; border-left: 3px solid var(--line);
              overflow-wrap: anywhere; }
