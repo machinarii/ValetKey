@@ -1084,6 +1084,8 @@ class BrokerEntryTest(unittest.TestCase):
         page = self.req(f"/?result={urllib.parse.quote('<i>x</i>')}&sig={sig}", peer=OWNER_IP)[2].decode()
         self.assertIn("&lt;i&gt;x&lt;/i&gt;", page)
         self.assertNotIn("<i>x</i>", page)
+        self.assertIn('<div class="result success" role="status">', page)
+        self.assertIn(broker_entry.confirmation_mark(), page)
 
     def test_one_machine_cannot_flood_pending_requests(self):
         self.start()
@@ -1122,6 +1124,8 @@ class BrokerEntryTest(unittest.TestCase):
         page = self.req("/access/" + r["id"], peer=OWNER_IP)[2].decode()
         self.assertIn("notion-api-key", page)
         self.assertIn("No route uses this key yet", page)
+        self.assertIn('<section class="seal" aria-labelledby="stored-title">', page)
+        self.assertIn('href="/entry/">Done</a>', page)
 
     def test_a_refusal_in_the_browser_is_a_page_with_its_code_and_stays_text_for_the_cli(self):
         self.start()
@@ -1132,6 +1136,7 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertEqual((status, headers["Content-Type"]), (403, "text/html; charset=utf-8"))
         self.assertIn('<header class="top">', page)
         self.assertIn('<p class="result bad" role="alert">Error 403: reload the page and try again</p>', page)
+        self.assertNotIn(broker_entry.confirmation_mark(), page)
         self.assertIn('href="/entry/">Back to requests</a>', page)
         # The command-line clients still get one plain line.
         status, headers, body = self.req("/v1/requests/r_aaaaaaaaaa", peer=OWNER_IP)
@@ -1166,6 +1171,10 @@ class BrokerEntryTest(unittest.TestCase):
         status, _, body = self.req("/access/" + r["id"], peer=OWNER_IP)
         page = body.decode()
         self.assertEqual(status, 200)
+        self.assertEqual(len(re.findall(r'<h1\b', page)), 1)
+        self.assertIn('<h1 id="stored-title">Key stored</h1>', page)
+        self.assertEqual(page.count(broker_entry.confirmation_mark()), 1)
+        self.assertLess(page.index('>Done</a>'), page.index('<h2>What agents can do with it</h2>'))
         for text in ("Key stored", "Signed in", "list_reports", "delete_report", "Read only (1)",
                      f"<dt>Expires</dt><dd>{later}</dd>", "No tool was run"):
             self.assertIn(text, page)
@@ -1184,6 +1193,30 @@ class BrokerEntryTest(unittest.TestCase):
         r = self.new_request("other-api-key", purpose="mcp")
         self.assertEqual(self.submit(r["id"], "v-9")[0], 200)
         self.assertIn("Could not check what this key opens", self.req("/access/" + r["id"], peer=OWNER_IP)[2].decode())
+
+    def test_storage_seal_keeps_service_failures_separate(self):
+        self.start()
+        store = self.srv.ctx["store"]
+        r = store.create("example-oauth", "local", None, "password", "Example MCP", False,
+                         requester="devbox")
+        # An unfinished request must never reach the success page.
+        self.assertEqual(self.req("/access/" + r.id, peer=OWNER_IP)[0], 404)
+        store.set_status(r.id, "stored", "stored example-oauth")
+        for check, label in (("refused", "Key refused"), ("error", "Could not check"),
+                             ("not-tested", "Not tested")):
+            with self.subTest(check=check):
+                store.set_access(r.id, {"routes": [{"name": "example-mcp", "nodes": ["devbox"],
+                    "upstream": "https://mcp.example.com", "methods": ["POST"], "paths": ["/mcp"],
+                    "check": check, "detail": "Service access is not verified.", "tools": []}]})
+                status, _, body = self.req("/access/" + r.id, peer=OWNER_IP)
+                page = body.decode()
+                self.assertEqual(status, 200)
+                self.assertIn('<h1 id="stored-title">Key stored</h1>', page)
+                self.assertIn(broker_entry.confirmation_mark(), page)
+                self.assertIn(label, page)
+                self.assertIn("Service access is not verified.", page)
+                self.assertNotIn("Signed in", page)
+                self.assertNotIn("accepted the key", page)
 
     def read_requests(self):
         with open(self.path("requests.json")) as f:

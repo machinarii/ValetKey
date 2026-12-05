@@ -32,7 +32,7 @@ ctx = {"store": store, "entry": NoVault(), "prefix": "/entry", "page_token": "t"
 
 store.set_status(r.id, "stored", "stored trackboard-api-key in local-org")
 store.set_access(r.id, {"expires": (datetime.date.today() + datetime.timedelta(days=365)).isoformat(), "routes": []})
-(out / "2-stored.html").write_text(page("Key stored", be.render_access(ctx, store.get(r.id))))
+(out / "2-stored.html").write_text(be.render_access_page(dict(ctx, template=template), store.get(r.id)))
 
 t = T.BrokerEntryTest("test_join_review_page_names_the_route_and_its_machines")
 t.setUp(); t.start()

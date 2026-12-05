@@ -613,10 +613,7 @@ class Handler(BrokerHandler):
             no = form.get("reject") and not pairing
             names = re.sub(r"`([^`]+)`", r'<b class="id">\1</b>', line)
             main = '<main class="seal">'
-            card = (f'<svg class="mark{" no" if no else ""}" viewBox="0 0 24 24" aria-hidden="true">'
-                    f'<circle cx="12" cy="12" r="10"/><path d="{"M8.5 8.5l7 7m0-7l-7 7" if no else "M7.5 12.5l3 3 6-7"}"/>'
-                    f'</svg><p>{names}</p><a class="button" href="{html.escape(ctx["prefix"])}/">Done</a>'
-                    + (f'<p class="hint">{hint}</p>' if hint else ""))
+            card = confirmation_content(ctx, names, hint, rejected=no)
         else:
             data = self.approval_call(who, op="pair-view" if pairing else "review", id=rid)
             if data is None:
@@ -1120,8 +1117,7 @@ class Handler(BrokerHandler):
         r = self.server.ctx["store"].get(rid)
         if not r or r.status not in ("stored", "replaced"):
             return self.deny(who, f"request/{rid}", 404, "no stored key with this id")
-        text = self.server.ctx["template"].replace("Credential entry", "Key stored").replace(
-            "{{result}}", "").replace("{{pending}}", render_access(self.server.ctx, r))
+        text = render_access_page(self.server.ctx, r)
         self.send_bytes(200, text.encode(), "text/html; charset=utf-8")
         self.audit(who, f"request/{rid}", 200, "access")
 
@@ -1315,6 +1311,27 @@ CHECK_PILL = {"ok": ("active", "Signed in"), "refused": ("bad", "Key refused"),
               "not-tested": ("", "Not tested"), "error": ("bad", "Could not check")}
 
 
+def confirmation_mark(rejected=False):
+    """One decorative, animated mark for full-page and inline outcomes."""
+    path = "M8.5 8.5l7 7m0-7l-7 7" if rejected else "M7.5 12.5l3 3 6-7"
+    return (f'<svg class="mark{" no" if rejected else ""}" viewBox="0 0 24 24" aria-hidden="true">'
+            f'<circle cx="12" cy="12" r="10"/><path d="{path}"/></svg>')
+
+
+def confirmation_content(ctx, message, hint="", rejected=False):
+    """Seal content below its heading. Message and hint are already escaped HTML."""
+    return (confirmation_mark(rejected) + f'<p>{message}</p>'
+            f'<a class="button" href="{html.escape(ctx["prefix"])}/">Done</a>'
+            + (f'<p class="hint">{hint}</p>' if hint else ""))
+
+
+def render_access_page(ctx, r):
+    # Its heading lives inside the confirmation section, above the separate access details.
+    return (ctx["template"].replace("<h1>Credential entry</h1>", "")
+            .replace("Credential entry", "Key stored").replace("{{result}}", "")
+            .replace("{{pending}}", render_access(ctx, r)))
+
+
 def render_access(ctx, r):
     """The confirmation page: where the key is, which routes use it, and what each one opens."""
     e, a = html.escape, r.access or {}
@@ -1322,7 +1339,9 @@ def render_access(ctx, r):
     expires = e(a["expires"]) if a.get("expires") else "Never"
     # With routes the expiry is the first row of each card; without, it stays in the sentence.
     tail = "" if routes else (f" It expires on {expires}." if a.get("expires") else " It does not expire.")
-    out = [f'<p class="lead"><b class="id">{e(r.name)}</b> is in the vault, in the {e(r.org)} org.{tail}</p>',
+    message = f'<b class="id">{e(r.name)}</b> is in the vault, in the {e(r.org)} org.{tail}'
+    out = ['<section class="seal" aria-labelledby="stored-title"><h1 id="stored-title">Key stored</h1>'
+           + confirmation_content(ctx, message) + '</section>',
            "<h2>What agents can do with it</h2>"]
     if a.get("error"):
         out.append(f'<p class="check">{e(a["error"])}</p>')
@@ -1367,8 +1386,10 @@ def render_access(ctx, r):
 def result_note(result):
     """A result line for the page. A refusal starts with "Error <code>:" and is shown as one."""
     bad = result.startswith("Error ")
-    return (f'<p class="result{" bad" if bad else ""}" role="{"alert" if bad else "status"}">'
-            f'{html.escape(result)}</p>')
+    if bad:
+        return f'<p class="result bad" role="alert">{html.escape(result)}</p>'
+    return ('<div class="result success" role="status">' + confirmation_mark()
+            + f'<p>{html.escape(result)}</p></div>')
 
 
 def result_sig(ctx, result, rid):
@@ -1395,10 +1416,12 @@ def age_text(seconds):
     return f"{s // 86400} d ago"
 
 
-# Nothing waits: a few loose lines lying every way, like scattered sticks, the heading and where a request will appear. Left out when approvals wait.
+# Nothing waits: eight rounded, tapered spokes. Static, not a loading indicator. Left out when approvals wait.
 EMPTY_STATE = ('<section class="empty-state" aria-labelledby="empty-title">'
                '<svg viewBox="0 0 24 24" aria-hidden="true">'
-               '<path d="M3.5 9l6-3M14 3.5l3.5 5M20.5 13l-4 5.5M4.5 16l5 3.5M10.5 11.5l4 2.5"/></svg>'
+               + ''.join(f'<path transform="rotate({angle} 12 12)" '
+                         'd="M11.1 1.9a.9.9 0 0 1 1.8 0l-.3 4.3a.6.6 0 0 1-1.2 0Z"/>'
+                         for angle in range(0, 360, 45)) + '</svg>'
                '<h2 id="empty-title">Nothing is waiting</h2>'
                '<p>When an agent asks for a key, it appears here.</p></section>')
 

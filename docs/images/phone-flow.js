@@ -65,7 +65,7 @@ const fs = require('fs');
   await tap(store); await store.click(); await busy();
 
   await caption(2, 'The key is stored in the vault');
-  await go('2-stored.html'); await shot(3200);
+  await go('2-stored.html'); await seal(3200);
 
   await caption(3, 'Review the route an agent asks for');
   await go('3-approve.html'); await shot(2600);
