@@ -1,4 +1,4 @@
-# ValetKey trusted server client. Install: brew tap machinarii/valetkey https://github.com/machinarii/valetkey
+# ValetKey trusted server client. Install: brew tap machinarii/valetkey https://github.com/machinarii/ValetKey
 #                                  brew trust machinarii/valetkey
 #                                  brew install valetkey-trusted-server
 # Release: bump the tag in all three formulas to the new VERSION and push the tag.

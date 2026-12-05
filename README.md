@@ -123,14 +123,27 @@ administers those machines. An optional **trusted server** runs an application t
 directly, such as a web app that reads its database password. Skip this role if all your tools use
 brokered API routes. [Secure setup](docs/secure-setup.md)
 
+Install in this order; each step needs the one before it:
+
+1. **The servers:** the vault, then the broker, then the bellhop. Option 1 does all three on
+   Proxmox; option 2 installs them one by one.
+2. **The approver machine** (a phone needs nothing installed), then pair your authenticator app
+   with the broker. At the broker's console, run `sudo valetkey-broker approval pair <approver machine>`
+   and scan the code it shows.
+3. **The agent machines.** Setup asks for the broker's address,
+   `https://valetkey-broker.<tailnet>.ts.net`.
+
+Then follow [Getting started](docs/installation.md#then-set-it-up): the vault accounts, the
+broker's login, and your first key and route.
+
 ### Option 1: Install ValetKey on Proxmox
 
 Recommended for the servers. As root on the Proxmox VE host, one command creates the **vault**, the
 **broker** and the **bellhop** as separate guests and installs each one:
 
 ```sh
-curl -fsSL https://github.com/machinarii/valetkey/archive/refs/heads/main.tar.gz | tar xz
-cd valetkey-main && bash install.sh proxmox
+curl -fsSL https://github.com/machinarii/ValetKey/archive/refs/heads/main.tar.gz | tar xz
+cd ValetKey-main && bash install.sh proxmox
 ```
 
 To choose the guest IDs, see
@@ -147,7 +160,7 @@ Open the setup that matches your machines. If you used option 1, skip the three 
 **On each Mac** (Homebrew), add ValetKey's packages:
 
 ```sh
-brew tap machinarii/valetkey https://github.com/machinarii/valetkey
+brew tap machinarii/valetkey https://github.com/machinarii/ValetKey
 brew trust machinarii/valetkey
 ```
 
@@ -190,7 +203,7 @@ valetkey-setup
 **On the Mac** (Homebrew), the **approver machine**:
 
 ```sh
-brew tap machinarii/valetkey https://github.com/machinarii/valetkey
+brew tap machinarii/valetkey https://github.com/machinarii/ValetKey
 brew trust machinarii/valetkey
 brew install valetkey-approver
 valetkey-broker set-url https://valetkey-broker.<tailnet>.ts.net
@@ -215,7 +228,8 @@ echo "deb [signed-by=/usr/share/keyrings/valetkey.gpg] https://machinarii.github
 sudo apt-get update && sudo apt-get install valetkey
 ```
 
-Then set the machine up. The command asks which machine this is:
+Then set the machine up. The command asks which machine this is and, on an agent or approver
+machine, the broker's address:
 
 ```sh
 valetkey-setup
@@ -273,7 +287,7 @@ One line per machine, run on that machine:
 |---|---|
 | Broker, bellhop | `sudo valetkey update`: shows the commits and asks before it installs them (`--dry-run` only shows them) |
 | Vault | `sudo valetkey-vault update` for Vaultwarden: asks first and keeps a copy of the data. ValetKey's own commands: `sudo ./install.sh update` in a checkout |
-| Agent machine, approver device or trusted server, from apt | `sudo apt-get update && sudo apt-get upgrade && sudo valetkey-setup update` |
+| Agent machine, approver device or trusted server, from apt | `sudo apt-get update && sudo apt-get upgrade && sudo valetkey-setup update`. Without `apt-get update` first, apt does not see the new version |
 | The same, from a checkout | `git pull && sudo ./install.sh update` |
 | macOS (Homebrew) | `brew update && brew upgrade $(brew list --formula \| grep '^valetkey-')`, then on an agent machine `valetkey-agent-setup --refresh-rules` |
 

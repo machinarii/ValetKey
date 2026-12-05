@@ -22,7 +22,7 @@ A **trusted server** is optional. You need one only if an application must hold 
 Add ValetKey's Homebrew tap once on each Mac:
 
 ```sh
-brew tap machinarii/valetkey https://github.com/machinarii/valetkey
+brew tap machinarii/valetkey https://github.com/machinarii/ValetKey
 brew trust machinarii/valetkey
 ```
 
@@ -75,8 +75,8 @@ bellhop as separate guests and installs each one. Run it as root on the host; a 
 `curl` and `tar` but usually neither `git` nor `sudo`:
 
 ```sh
-curl -fsSL https://github.com/machinarii/valetkey/archive/refs/heads/main.tar.gz | tar xz
-cd valetkey-main && bash install.sh proxmox          # add --no-bellhop to skip the bellhop
+curl -fsSL https://github.com/machinarii/ValetKey/archive/refs/heads/main.tar.gz | tar xz
+cd ValetKey-main && bash install.sh proxmox          # add --no-bellhop to skip the bellhop
 ```
 
 **Another Linux distribution, or straight from the source.** The apt package runs this same

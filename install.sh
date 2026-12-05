@@ -586,7 +586,7 @@ cmd_menu() {
   done
   role=${roles[$((n - 1))]}
   case $role in
-    agent|owner|consumer) ask_url broker "broker URL" "${suffix:+https://broker.$suffix}" ;;
+    agent|owner|consumer) ask_url broker "broker URL" "${suffix:+https://valetkey-broker.$suffix}" ;;
   esac
   case $role in
     proxmox) as_root proxmox ;;
@@ -597,7 +597,7 @@ cmd_menu() {
       if [ "$(uname -s)" = Darwin ]; then
         cmd_client --agent --broker-url "$broker"
       else
-        ask_url bellhop "bellhop URL (if you have a bellhop)" "${suffix:+https://bellhop.$suffix/bellhop}" optional
+        ask_url bellhop "bellhop URL (if you have a bellhop)" "${suffix:+https://valetkey-bellhop.$suffix/bellhop}" optional
         [ -z "$bellhop" ] || ask tools "bellhop tools to link here, comma-separated" "" optional
         args=(--user "${SUDO_USER:-$(id -un)}" --broker-url "$broker")
         [ -z "$bellhop" ] || args+=(--bellhop-url "$bellhop")
