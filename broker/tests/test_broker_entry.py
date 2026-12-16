@@ -873,7 +873,7 @@ class BrokerEntryTest(unittest.TestCase):
         r = json.loads(body)
         self.assertEqual((status, r["encode"]), (201, "basic-pair"))
         self.assertIn("name:password", self.req("/", peer=OWNER_IP)[2].decode())
-        for bad in ("only-a-password\n", ":no-name\n"):
+        for bad in ("only-a-password\n", "no-password:\n"):
             status, _, body = self.submit(r["id"], bad)
             self.assertNotEqual(status, 200)
             self.assertIn(b"name:password", body)
@@ -881,6 +881,10 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertEqual(self.submit(r["id"], "me@example.com:tok:en-123\n")[0], 200)  # the password may hold a colon
         self.assertEqual(self.items_named("tickets-api-basic")[0]["login"]["password"],
                          base64.b64encode(b"me@example.com:tok:en-123").decode())
+        r = json.loads(self.req("/v1/requests", "POST", {"name": "azure-git-basic", "org": "local", "project": None,
+                                                         "purpose": "p", "replace": False, "encode": "basic-pair"})[2])
+        self.assertEqual(self.submit(r["id"], ":tok-123\n")[0], 200)  # no user name: Azure DevOps
+        self.assertEqual(self.items_named("azure-git-basic")[0]["login"]["password"], base64.b64encode(b":tok-123").decode())
 
     def test_local_notes_item(self):
         self.start()

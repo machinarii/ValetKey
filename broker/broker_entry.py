@@ -362,7 +362,7 @@ class Entry:
             if req.encode == "basic":  # HTTP Basic with the key as user name and no password
                 value = base64.b64encode((value + ":").encode()).decode()
             elif req.encode == "basic-pair":  # HTTP Basic with a user name and a password
-                if not value.partition(":")[0] or ":" not in value:
+                if not value.partition(":")[2]:  # the name may be empty: Azure DevOps takes :token
                     return "enter the user name, a colon and the password, as in name:password"
                 value = base64.b64encode(value.encode()).decode()
             # Date and time: a second replace on the same day keeps its own backup.
@@ -1468,7 +1468,8 @@ def render_lists(ctx, result="", rid=""):
         # How to enter the value belongs under the field, not with who asked.
         how = ("A value of several lines." if r.field == "notes" else
                "Paste the key as it is; it is stored for Basic auth." if r.encode == "basic" else
-               "Enter the user name, a colon and the password (name:password); it is stored for Basic auth."
+               "Enter the user name, a colon and the password (name:password); it is stored for Basic auth. "
+               "Where the service wants no user name, start with the colon."
                if r.encode == "basic-pair" else "")
         flags = ""
         twin = next((o.name for o in pending if o.id != r.id and o.org == r.org

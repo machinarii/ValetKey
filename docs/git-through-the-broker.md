@@ -109,6 +109,33 @@ makes git state the upload size up front: the broker reads a request body only w
 To go back to a direct login on a client, remove the rewrite with
 `git config --global --unset-all url."<same address>".insteadOf`.
 
+## Other git hosts
+
+GitLab, Bitbucket, Gitea, Forgejo (Codeberg) and Azure DevOps work the same way: git logs in with
+HTTP Basic, and the host's API is a second route. Rather than encoding the value yourself, file the
+item with `--encode basic-pair` and enter `name:token` on the entry page; the broker stores the encoded
+form. GitHub takes this too, as `x-access-token:<token>`.
+
+```sh
+valetkey-broker request gitlab-git-basic-acme --org local --encode basic-pair --purpose "git for acme's GitLab group from devbox"
+valetkey-broker request-route git-gitlab-acme --org local --item gitlab-git-basic-acme --auth basic \
+  --upstream https://gitlab.com --method GET --method POST --path /acme/
+```
+
+| Host | `upstream` | Enter | Token for git | `paths` | API |
+|---|---|---|---|---|---|
+| GitHub | `https://github.com` | `x-access-token:<token>` | fine-grained, Contents read and write | `/<account>/` | `https://api.github.com`, bearer |
+| GitLab | `https://gitlab.com` | `oauth2:<token>` | `read_repository`, `write_repository` | `/<group>/` | same origin, path `/api/v4/`, bearer, with a token that has `api` |
+| Bitbucket Cloud | `https://bitbucket.org` | `x-token-auth:<token>` | repository, project or workspace access token: Repositories read and write | `/<workspace>/` | `https://api.bitbucket.org`, path `/2.0/`, bearer |
+| Gitea, Forgejo, Codeberg | `https://codeberg.org` | `<user name>:<token>` | repository read and write | `/<owner>/` | same origin, path `/api/v1/`, bearer |
+| Azure DevOps | `https://dev.azure.com` | `:<token>`, nothing before the colon | Code read and write | `/<organization>/` | the same route: the API takes the same Basic login under `/<organization>/` |
+
+Point git at the route as in step 3, with that host's address:
+`url."https://valetkey-broker.<tailnet>.ts.net/local/git-gitlab-acme/acme/".insteadOf "https://gitlab.com/acme/"`.
+For a self-hosted GitLab, Gitea or Forgejo, the `upstream` is your server's address. If it is on your own
+network, write the route in `routes.toml` yourself. Each host's CLI (`glab`, `tea`, `az repos`) wants its
+own login: the agent uses git and the API routes instead, or the CLI goes on the bellhop.
+
 ## Rotating the token
 
 1. `valetkey-broker request github-git-basic-acme --org local --replace --purpose "…"` and enter the new

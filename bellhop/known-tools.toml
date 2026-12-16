@@ -94,6 +94,24 @@ fits = "broker"
 why = "git and the GitHub API both take an address, so the key can stay in the broker."
 how = "git push and pull through the broker's git route; the GitHub API through a broker route. gh itself can go on the bellhop, called with -R OWNER/REPO, installed by the owner."
 
+[cli.glab]
+aliases = ["gitlab", "gitlab-cli"]
+fits = "broker"
+why = "git and the GitLab API both take an address, so the key can stay in the broker."
+how = "git push and pull through a broker git route (Basic, oauth2:TOKEN); the GitLab API under /api/v4/ through a bearer route. See docs/git-through-the-broker.md, Other git hosts. glab itself can go on the bellhop, called with -R GROUP/PROJECT."
+
+[cli.tea]
+aliases = ["gitea", "forgejo", "codeberg", "berg"]
+fits = "broker"
+why = "git and the Gitea or Forgejo API both take an address, so the key can stay in the broker."
+how = "git push and pull through a broker git route (Basic, USER:TOKEN); the API under /api/v1/ through a bearer route. See docs/git-through-the-broker.md, Other git hosts."
+
+[cli.bitbucket]
+aliases = ["bitbucket-cli"]
+fits = "broker"
+why = "Bitbucket Cloud has git and an API, both reached by address; it has no official CLI to sign in."
+how = "git push and pull through a broker git route at https://bitbucket.org (Basic, x-token-auth:TOKEN); the API at https://api.bitbucket.org/2.0/ through a bearer route. See docs/git-through-the-broker.md, Other git hosts."
+
 [cli.aws]
 aliases = ["awscli", "aws-cli"]
 fits = "broker"
@@ -110,7 +128,7 @@ how = "Call Google APIs through a broker route with --auth google:SCOPE. gcloud 
 aliases = ["azure", "azure-cli"]
 fits = "bellhop"
 why = "The Azure CLI keeps a login of its own."
-how = "On the bellhop, for commands that need no project folder; the owner installs it."
+how = "On the bellhop, for commands that need no project folder; the owner installs it. For Azure Repos, use git through a broker route instead (Basic, :TOKEN): docs/git-through-the-broker.md, Other git hosts."
 
 [cli.flyctl]
 aliases = ["fly"]
