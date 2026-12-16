@@ -5,6 +5,11 @@ This holds in Claude Code, Codex and T3 Code sessions alike.
 Claude Code’s own subscription sign-in follows the machine-specific owner approval in the
 credential safety rules. Only the owner handles that login.
 
+- The bellhop is its own separate machine. Never suggest installing the bellhop, its tools or their
+  logins on any other machine: not this one, the owner's computer, the approver device, the broker or
+  the vault. The `valetkey-bellhop` command belongs only on agent machines, where ValetKey's setup
+  installs it; never suggest installing it anywhere else.
+
 - See what is available with `valetkey-bellhop --list`. Listed tools are called by their own name, for
   example `higgsfield upload scene.png`. Files you name are sent along, and a folder when you write
   it with a slash (`dist/`); result files come back. A folder goes as data: nothing in it is run there.

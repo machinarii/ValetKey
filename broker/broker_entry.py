@@ -811,7 +811,8 @@ class Handler(BrokerHandler):
                         '<span class="to"></span>'
                         f'<div><span class="hint">Sends the call to:</span><b class="id">{e(spec["upstream"])}</b>'
                         '</div></div>')
-                pill = {"pending": ("pending", "Waiting for approval"), "active": ("active", "Active")}.get(
+                pill = {"pending": ("pending", "Waiting for approval"), "active": ("active", "Active"),
+                        "failed": ("bad", "Not installed"), "recovery": ("bad", "Not installed")}.get(
                     state, ("bad" if state == "rejected" else "", state.capitalize()))
                 rows = [("Route", f'<code>{e(spec.get("join") or spec["name"])}</code>'),
                         ("Methods", "".join(f'<span class="chip">{e(m)}</span>' for m in spec["methods"])),
@@ -840,6 +841,14 @@ class Handler(BrokerHandler):
                         ("Status", f'<span class="pill {pill[0]}">{e(pill[1])}</span>')]
                 card += ('<dl class="spec">' + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in rows)
                          + "</dl>")
+                if state in ("failed", "recovery"):  # approved, but the broker could not install it
+                    check = f'<code>sudo valetkey-broker check {e(spec["org"])}</code>'
+                    card += ('<p class="flag">The broker could not install this route. Usually a key fails its '
+                             f"check: at the broker's console, {check} says which. "
+                             + ("It has not yet put the previous routes back, so other routes wait too; the next "
+                                "route you approve does that first. " if state == "recovery" else
+                                "Nothing else changed. ")
+                             + "Once the check passes, ask the agent to request this route again.</p>")
             if show_form:
                 button = ("Confirm pairing" if pairing else "Approve this update" if command in ("update", "vault", "code") else
                           "Approve this install" if command == "install" else

@@ -85,6 +85,11 @@ install_org() {
     rm -f "$tmp"; echo "FAIL  api.toml for $org not generated" >&2; return 1
   fi
   n=$(grep -c '^\[\[proxy.rules\]\]' "$tmp" || true)
+  # Nothing changes and the service runs: done, without checking items. Putting routes back after an
+  # approval stopped before writing must not fail on a key `valetkey-broker check` reports.
+  if [ -f "$home/api.toml" ] && cmp -s "$tmp" "$home/api.toml" && listening "$org"; then
+    rm -f "$tmp"; echo "ok    $home/api.toml unchanged: $n api routes; valetkey-broker-$org running"; return 0
+  fi
   if [ "${verified:-no}" != yes ] && [ "$n" != 0 ] && [ -f "/etc/credstore.encrypted/bw-unlock-$org" ]; then
     bad=$(api_item_problems "$org")
     if [ -n "$bad" ]; then

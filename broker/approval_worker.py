@@ -105,7 +105,10 @@ def main():
     key = (Path(os.environ["CREDENTIALS_DIRECTORY"]) / "valetkey-broker-approval-key").read_bytes()
     store = Approvals("/var/lib/valetkey-broker-approval/state.sqlite", key, "/etc/valetkey-broker/routes.toml",
                       "/etc/valetkey-broker/entry.toml", install)
-    store.recover()
+    try:
+        store.recover()
+    except Exception:  # left in 'recovery': route approvals retry it; pairing, updates and the rest keep working
+        pass
     Path(SOCKET).unlink(missing_ok=True)
     with socketserver.UnixStreamServer(SOCKET, Handler) as server:
         server.store = store

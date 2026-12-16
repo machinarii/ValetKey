@@ -631,6 +631,28 @@ class ApprovalTests(unittest.TestCase):
         self.store.recover()
         self.assertEqual(self.store.review("laptop", rid)["state"], "failed")
 
+    def test_the_next_approval_puts_back_what_an_earlier_one_left_halfway(self):
+        seed = self.enroll()
+        rid = self.store.propose("devbox", SPEC)
+        self.now += 30
+        self.install.side_effect = [False, False]  # activation and putting back both fail
+        with self.assertRaises(Refused):
+            self.store.approve("laptop", rid, totp(seed, self.now // 30))
+        other = self.store.propose("devbox", dict(SPEC, name="other"))
+        self.now += 30
+        self.install.side_effect = [False]  # still cannot put back: refused, nothing new installed
+        with self.assertRaises(Refused) as exc:
+            self.store.approve("laptop", other, totp(seed, self.now // 30))
+        self.assertEqual(exc.exception.status, 503)
+        self.assertIn("valetkey-broker check local", str(exc.exception))
+        self.assertEqual(self.store.review("laptop", other)["state"], "pending")
+        self.now += 30
+        self.install.side_effect = [True, True]  # put back, then the new route
+        self.store.approve("laptop", other, totp(seed, self.now // 30))
+        self.assertEqual(self.store.review("laptop", rid)["state"], "failed")
+        self.assertEqual(self.store.review("laptop", other)["state"], "active")
+        self.assertIn("other", load_routes(self.routes).api)
+
     def test_refresh_rate_expiry_and_policy(self):
         seed = self.enroll()
         old = self.store.open_pairing("laptop")

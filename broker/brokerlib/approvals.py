@@ -558,9 +558,13 @@ class Approvals:
             if node not in routes.agent_nodes or route.name in routes.api or taken:
                 raise Refused(409, "agent or route policy changed; proposal cannot be applied")
         ticket = self.paired(who)
-        if self.db.execute("SELECT 1 FROM proposal WHERE state IN ('installing','recovery')").fetchone():
-            raise Refused(503, "previous activation requires recovery")
         self.authenticate(who, self.seed(who, ticket), code)
+        if self.db.execute("SELECT 1 FROM proposal WHERE state IN ('installing','recovery')").fetchone():
+            try:  # an earlier approval stopped halfway: put the previous routes back before anything new
+                self.recover()
+            except Exception:
+                raise Refused(503, "an earlier route approval could not be undone yet; at the broker's console run "
+                              f"sudo valetkey-broker check {spec['org']}, fix what it reports, then approve again")
         self.db.execute("UPDATE proposal SET state='installing', approver=? WHERE id=?", (who, rid))
         try:
             with tempfile.NamedTemporaryFile(dir=self.grants, delete=False) as f:

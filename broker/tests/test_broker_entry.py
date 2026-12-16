@@ -287,6 +287,13 @@ class BrokerEntryTest(unittest.TestCase):
         ctx["approval_rpc"].return_value = (200, {"node": "kls5", "spec": spec, "state": "pending"})
         page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
         self.assertIn("Basic (stored value)", page)
+        # Approved but not installed: what happened and what to run, no form.
+        for state, text in (("recovery", "the next route you approve does that first"), ("failed", "Nothing else changed")):
+            ctx["approval_rpc"].return_value = (200, {"node": "kls5", "spec": spec, "state": state})
+            page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
+            for shown in ("Not installed", "<code>sudo valetkey-broker check local</code>", text):
+                self.assertIn(shown, page)
+            self.assertNotIn('name="code"', page)
 
     def test_a_bellhop_command_has_its_own_review_page_and_only_the_front_door_reaches_the_list(self):
         self.start()
