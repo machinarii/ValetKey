@@ -117,7 +117,8 @@ def check_items(bw, rep, org, block):
 def _also_matching(name, items):
     """Other item names that contain `name`. fnox finds an [api.*] item with `bw get item <name>`,
     which matches every item whose name contains it (a `--replace` backup does) and fails on more
-    than one match; fnox then refuses to start and the whole read service is down."""
+    than one match; fnox then refuses to start and the whole read service is down. A direct route
+    (a sign-in, a signature, a key in the address) is read by its exact name, not through fnox."""
     return sorted(n for n in items if n != name and name.lower() in n.lower())
 
 
@@ -130,7 +131,7 @@ def check_routes(rep, routes, items):
                 rep.fail(f"[{kind}.{rname}] item {name} missing")
             elif not value_of(it, field):
                 rep.fail(f"[{kind}.{rname}] item {name} has no {field} value")
-            elif kind == "api" and _also_matching(name, items):
+            elif kind == "api" and not r.direct and _also_matching(name, items):
                 rep.fail(f"[{kind}.{rname}] item {name} is ambiguous for fnox: delete or rename "
                          + ", ".join(_also_matching(name, items)))
             else:
@@ -161,7 +162,8 @@ def check_api_items(bw, name, routes_path, org_ids_path):
     collections = set(block["collections"].values())
     for route in routes_mod.load_routes(routes_path).for_org(name).api.values():
         ref, field = split_ref(route.item)
-        matches = [it for it in items if ref.lower() in it.get("name", "").lower()]
+        matches = [it for it in items if (it.get("name") == ref if route.direct  # read by exact name
+                                          else ref.lower() in it.get("name", "").lower())]
         if (len(matches) != 1 or matches[0]["name"] != ref
                 or not collections.intersection(matches[0].get("collectionIds") or [])
                 or not value_of(matches[0], field)):

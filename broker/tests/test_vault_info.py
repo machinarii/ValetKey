@@ -164,21 +164,39 @@ nodes    = ["laptop"]
 org   = "local"
 item  = "gh-token"
 nodes = ["laptop"]
+
+[api.notes]
+org      = "local"
+item     = "notes-oauth"
+upstream = "https://mcp.example.com"
+auth     = "Bearer {}"
+oauth    = true
+methods  = ["POST"]
+paths    = ["/mcp"]
+nodes    = ["laptop"]
 ''')
         with_backup = [dict(item, id="g1", name="gh-token"),
-                       dict(item, id="g2", name="gh-token-backup-20260101")]
+                       dict(item, id="g2", name="gh-token-backup-20260101"),
+                       dict(item, id="n1", name="notes-oauth"),  # a sign-in route reads its item by exact name
+                       dict(item, id="n2", name="notes-oauth-backup-20260101-101500")]
         support.write_state(self.state, dict(STATE, items=with_backup))
         r = self.run_tool("check", "local", "--routes", routes, "--org-ids", org_ids)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("FAIL  [api.gh] item gh-token is ambiguous for fnox: delete or rename "
                       "gh-token-backup-20260101", r.stdout)
         self.assertIn("ok    [value.gh-raw] gh-token", r.stdout)  # values are read by exact name
+        self.assertIn("ok    [api.notes] notes-oauth", r.stdout)
         self.assertNotIn(VALUE, r.stdout + r.stderr)
 
-        support.write_state(self.state, dict(STATE, items=with_backup[:1]))
+        support.write_state(self.state, dict(STATE, items=with_backup[:1] + with_backup[2:]))
         r = self.run_tool("check", "local", "--routes", routes, "--org-ids", org_ids)
         self.assertIn("ok    [api.gh] gh-token", r.stdout)
         self.assertNotIn("ambiguous", r.stdout)
+        # Approving a route runs this: a sign-in route's backup no longer blocks it, a fixed key's still does.
+        api_only = ("check", "local", "--routes", routes, "--org-ids", org_ids, "--api-only")
+        self.assertEqual(self.run_tool(*api_only).returncode, 0)
+        support.write_state(self.state, dict(STATE, items=with_backup))
+        self.assertEqual(self.run_tool(*api_only).returncode, 1)
 
     def test_check_syncs_before_listing(self):
         org_ids = os.path.join(self.dir.name, "org.json")

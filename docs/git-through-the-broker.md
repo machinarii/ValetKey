@@ -147,7 +147,7 @@ own login: the agent uses git and the API routes instead, or the CLI goes on the
    changes nothing if a backup is still there.
 
 A restart or a reboot of the broker while such a backup exists still stops that org's read service. Until
-fnox can look items up by id, do not leave backups of `[api.*]` items in the vault.
+fnox can look items up by id, do not leave backups of `[api.*]` items with a fixed key in the vault. Routes with a sign-in, a signature or the key in the address read their item by its exact name, so their backups are harmless.
 
 ## What the client can and cannot do
 
