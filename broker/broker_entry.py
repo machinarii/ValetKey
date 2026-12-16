@@ -1416,12 +1416,11 @@ def age_text(seconds):
     return f"{s // 86400} d ago"
 
 
-# Nothing waits: eight rounded, tapered spokes. Static, not a loading indicator. Left out when approvals wait.
+# Nothing waits: two gusts of wind and a leaf, an empty place. Left out when approvals wait.
 EMPTY_STATE = ('<section class="empty-state" aria-labelledby="empty-title">'
                '<svg viewBox="0 0 24 24" aria-hidden="true">'
-               + ''.join(f'<path transform="rotate({angle} 12 12)" '
-                         'd="M11.1 1.9a.9.9 0 0 1 1.8 0l-.3 4.3a.6.6 0 0 1-1.2 0Z"/>'
-                         for angle in range(0, 360, 45)) + '</svg>'
+               '<path d="M3 9h8.5a2.5 2.5 0 1 0-2.5-2.5"/><path d="M3 13h12a2.5 2.5 0 1 1-2.5 2.5"/><path d="M5 17h3.5"/>'
+               '<path d="M15.5 10c.3-2.7 2.1-4.3 5.5-4.5-.1 3.3-2.1 4.8-5.5 4.5Z"/><path d="M15.5 10l3-2.5"/></svg>'
                '<h2 id="empty-title">Nothing is waiting</h2>'
                '<p>When an agent asks for a key, it appears here.</p></section>')
 
