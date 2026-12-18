@@ -55,52 +55,43 @@ without a change. ValetKey's macOS agent package writes no policy.
 
 ## Native GitHub PR and CI controls
 
-**Git transport and GitHub API access are separate.** A successful push through
-[the broker](git-through-the-broker.md) only tests Git. T3's PR and CI controls make
-their own REST and GraphQL requests from the T3 server. A GitHub CLI login on a
-separate bellhop cannot authenticate those requests. GitHub.com works without an
-Enterprise subscription or changes to T3's source.
+**Keep GitHub disconnected in T3 on agent machines.** Native PR and CI controls
+make direct REST and GraphQL requests from the T3 server. They bypass broker
+permissions, approval checks and audit logs. A successful broker Git push does
+not authorize those calls. Leave the working [Git route](git-through-the-broker.md)
+in place even if T3 cannot recognize its repository URL.
 
-Choose the credential boundary before connecting an account.
+Use approved broker API routes for supported GitHub operations. For anything
+else, review the PR or workflow on a separate trusted device. Do not install a
+local login or change a remote to restore native controls.
 
-- **Broker-only machines.** Leave T3's GitHub login disconnected. Keep Git on the
-  broker and review PRs and checks on a separate trusted device.
-- **Owner-approved exception.** If native controls are required, approve the specific
-  T3 environment and repositories. The owner manages the login privately in
-  **Settings → Source control & issues → GitHub**. Rescan and test existing access
-  before adding a credential. Treat the credential as accessible to code running
-  under the T3 server account. GitHub permissions govern those calls. ValetKey
-  approvals, audit history and revocation cover only traffic through ValetKey.
+### What still works
 
-Limit access to the required repositories and operations. Start with read access,
-set an expiry where supported and revoke the login at GitHub when retiring it.
-[GitHub lists the Checks API as a limitation of fine-grained personal access tokens](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens).
-Test the exact CI view you need before considering broader access.
+| Task | Where it happens |
+| --- | --- |
+| Inspect changes, commit, branch or merge locally | Git on the agent machine, including T3's local Git tools |
+| Fetch and push | Git through the approved broker route |
+| Run tests on a push or PR | GitHub Actions, when the workflow matches the event |
+| Review a PR or inspect a failed run | Approved broker operations or GitHub on a trusted device |
+| Watch a PR and wake a T3 thread when checks or reviews change | Requires a connected hosting integration and stays off here |
 
-### What the Git transport test established
+Git tracks commits and branches. GitHub stores review conversations, approvals
+and workflow results. [T3's native integration](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/source-control.md)
+brings those records into a thread. Disconnecting it leaves GitHub workflows
+and branch protection in place.
 
-A [Git remote helper](https://git-scm.com/docs/gitremote-helpers) can keep a
-canonical GitHub address visible to T3 while routing named fetches and pushes to
-the broker. In an isolated test, Git selected the helper for both operations.
-The helper rejected missing and mismatched broker mappings. This requires a
-separately configured helper. Changing the remote URL alone can send Git
-directly to GitHub. The public agent package does not install this helper.
+### Retire a previous login
 
-### Verify repository detection and CI
+The owner should check **Settings → Source control & issues → GitHub** on each
+T3 environment. Disable the GitHub host and remove any saved login. Check for
+other sign-in sources such as a local GitHub CLI login or a token supplied to
+the T3 server at startup. Remove them privately without displaying credentials.
+Review and revoke any dedicated token or app authorization at GitHub. Check for
+shared consumers before revoking a shared credential.
 
-1. Check the fetch address that Git reports for the project with `git remote get-url origin`
-   in a private terminal. Keep the output private. [T3 0.1.16's repository resolver](https://github.com/pingdotgg/t3code/blob/v0.1.16/packages/source-control-github/src/server/gitHubRepositoryResolution.ts)
-   expects a GitHub host and an `OWNER/REPO` path. A broker prefix added by
-   `insteadOf` can prevent recognition even when Git works. Preserve the working
-   Git route while investigating detection.
-2. In the same T3 environment, open a known PR and compare its head commit with GitHub.
-3. Open **Checks** on a PR with a completed run. Compare the conclusion and a
-   failed step if available. An empty PR list leaves CI access unverified.
-   Test reruns and merges only when you intend to perform those actions.
-
-See [T3's sign-in options](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/source-control.md)
-and [API endpoint selection](https://github.com/pingdotgg/t3code/blob/v0.1.16/packages/source-control-github/src/server/GitHubRequestPolicy.ts)
-for the version reviewed. Recheck these assumptions after upgrading.
+Restart the affected server after changing startup settings. Confirm that T3
+shows GitHub as disconnected and that Git still uses the approved broker route.
+Updating ValetKey alone does not clear credentials in another application.
 
 ## Signing in to Claude in T3
 

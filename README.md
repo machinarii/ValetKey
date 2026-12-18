@@ -321,7 +321,7 @@ installation keeps its names.
 | Use Google Gemini or Amazon Nova models | [Gemini and Nova models](docs/gemini-and-nova.md) |
 | Use API credits with Claude Code or Codex | [Model API accounts and OpenRouter](docs/model-api-accounts.md) |
 | Configure Claude Code, Codex or optional claude-mem capture | [Agent setup](docs/agent-setup.md) · Run `valetkey-broker guide claude-mem` for offline guidance |
-| Run your agents from T3 Code | [T3 Code](docs/t3-code.md) · [Native GitHub PR and CI controls](docs/t3-code.md#native-github-pr-and-ci-controls) |
+| Run your agents from T3 Code | [T3 Code](docs/t3-code.md) · [GitHub without a local login](docs/t3-code.md#native-github-pr-and-ci-controls) |
 | Add a tool, MCP server or Git remote | [New tool recipe](docs/recipe-new-tool-with-credential.md) · [Git through the broker](docs/git-through-the-broker.md) · [Several keys for one service](docs/several-keys-per-service.md) |
 | Review the threat model or report a security issue | [Security model](docs/security-boundaries.md#security-model) · [Security policy](SECURITY.md) |
 | See measured overhead or run the test suite | [Token and latency measurements](docs/performance.md) · [Development](docs/development.md) |
