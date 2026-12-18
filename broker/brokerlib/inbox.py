@@ -4,7 +4,7 @@ from html import escape
 
 from .connections import ENROLLMENT_ERROR, timestamp
 
-LABELS = {"github":"GitHub access", "health":"Machine health", "command":"Diagnostic command", "automation":"Scheduled check",
+LABELS = {"connection":"Communication", "github":"GitHub access", "health":"Machine health", "command":"Diagnostic command", "automation":"Scheduled check",
           "transfer":"File transfer", "service":"Service status", "resource":"Cooperative reservation"}
 
 
@@ -64,6 +64,28 @@ def github_details(scope, pending):
     return detail, once
 
 
+def communication_details(row):
+    spec = row["permissions"]
+    def machine(key):
+        name = spec[key]
+        return "trusted service" if name == "@service" else escape(name)
+    text = (f'<p><strong>Communication · {escape(spec["profile"])}</strong></p>'
+            f'<p>Requested by {escape(row["by"])} · {machine("sender")} → {machine("receiver")}</p>')
+    if spec["purposes"]:
+        labels = {"work":"delegate tasks", "information":"share information", "conversation":"conversation"}
+        reply = "brief replies" if spec["replies"] == "brief" else "status only"
+        text += f'<p>Messages · {", ".join(labels[name] for name in spec["purposes"])} · {reply}</p>'
+    rights = {"history":"read history", "model":"use model", "chat":"chat",
+              "notify":"send notices", "remind":"schedule reminders"}
+    if spec["rights"]:
+        text += '<p>Permissions · ' + ", ".join(rights[name] for name in spec["rights"]) + '</p>'
+    if spec["destinations"]:
+        text += '<p>Notify · ' + escape(", ".join(spec["destinations"])) + '</p>'
+    if row["replaces"]:
+        text += '<p>Approval replaces this direction’s active grant. Previously queued work loses access.</p>'
+    return text
+
+
 def render(ctx, session, data, *, approvals="", credentials=""):
     prefix = escape(ctx["prefix"])
 
@@ -82,7 +104,9 @@ def render(ctx, session, data, *, approvals="", credentials=""):
         destination = "GitHub" if kind == "github" else row["target"].upper()
         direction = escape(row["source"].upper() + " → " + destination)
         once = kind not in ("automation", "resource")
-        if kind == "github":
+        if kind == "connection":
+            detail = communication_details(row)
+        elif kind == "github":
             detail, once = github_details(row["scope"], pending)
         else:
             scope = escape(row["scope"])
@@ -97,6 +121,10 @@ def render(ctx, session, data, *, approvals="", credentials=""):
             timing = ("One use within an hour of approval." if once else "Access lasts up to one hour.")
             timing += " Review by " + deadline
             label = "Approve once" if once else "Approve for 1 hour"
+            if kind == "connection":
+                duration = str(row["hours"]) + (" hour" if row["hours"] == 1 else " hours")
+                label = "Approve for " + duration
+                timing = "Review by " + deadline
             actions = button(rid, "approve", label, subject) + button(rid, "reject", "Reject", subject)
         else:
             timing = "Expires " + deadline
@@ -121,6 +149,8 @@ def render(ctx, session, data, *, approvals="", credentials=""):
     if active:
         groups.append(("active", "Active access", f'<h2>Active access · {len(active)}</h2><ul>{"".join(active)}</ul>'))
     html = ENROLLMENT_ERROR if data.get("enrollment_error") else ""
+    if data.get("communication_error"):
+        html += '<p role="alert">Communication permissions unavailable. Check communications.toml and policy storage.</p>'
     if len(groups) > 1:
         links = "".join(f'<a href="#{key}">{label}</a>' for key, label, _ in groups)
         html += f'<nav class="request-links" aria-label="Jump to section">{links}</nav>'

@@ -52,12 +52,14 @@ def proof(key, method, path, peer):
 
 
 def request(message, timeout=450):
+    # The signed-in inbox merges bounded job, profile and history lists. Requests stay at LIMIT.
+    limit = 4 * LIMIT if message.get("op") == "owner-jobs" else LIMIT
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(timeout)
         sock.connect(SOCKET)
         sock.sendall(json.dumps(message).encode() + b"\n")
         with sock.makefile("rb") as stream:
-            line = stream.readline(LIMIT + 1)
-        if len(line) > LIMIT or not line.endswith(b"\n"):
+            line = stream.readline(limit + 1)
+        if len(line) > limit or not line.endswith(b"\n"):
             raise OSError("invalid approval response")
         return json.loads(line)

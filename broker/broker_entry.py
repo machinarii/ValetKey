@@ -1378,7 +1378,7 @@ class Handler(BrokerHandler):
         data = self.approval_call(who,op="owner-jobs",session=current,body={"action":"inbox"})
         if data is None:
             return
-        empty = not (data.get("enrollment_error") or approvals or lists
+        empty = not (data.get("communication_error") or data.get("enrollment_error") or approvals or lists
                      or any(row["state"] == "pending" for row in data["jobs"]))
         lists = inbox.render(ctx, current, data, approvals=approvals, credentials=lists)
         if empty:

@@ -228,5 +228,28 @@ class FrontTest(unittest.TestCase):
         self.assertEqual(self.backends["local"].seen[0]["method"], "HEAD")
 
 
+    def test_communication_adapter(self):
+        from unittest.mock import patch
+        path = "/mailbox/v1/worker"
+        self.assertEqual(self.get(path, "POST", data=b"{}")[0],404)
+        self.srv.ctx["adapter"] = "/run/example/front.sock"
+        with patch.object(broker_front, "AdapterConnection") as ctor:
+            conn = ctor.return_value
+            resp = conn.getresponse.return_value
+            resp.status = 200
+            resp.read.return_value = b'{"accepted":true}'
+            for bad in (path+"?q=1",path+"/other","/mailbox/v1/../other","/mailbox//v1/worker"):
+                self.assertEqual(self.get(bad, "POST", data=b"{}")[0],404)
+            self.assertEqual(self.get(path,"POST",data=b"x"*16385)[0],413)
+            self.assertEqual(self.get(path)[0],404)
+            ctor.assert_not_called()
+            spoof = {"X-Broker-Peer":"made-up", "Authorization":"dummy"}
+            self.assertEqual(self.get(path, "POST", headers=spoof, data=b"{}")[0],200)
+            conn.request.assert_called_once_with("POST", "/v1/worker", b"{}",
+                {"X-Broker-Peer":"127.0.0.1","Content-Type":"application/json"})
+            resp.status = 403
+            self.assertEqual(self.get(path, "POST", data=b"{}")[0],403)
+
+
 if __name__ == "__main__":
     unittest.main()

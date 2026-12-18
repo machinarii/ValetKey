@@ -22,7 +22,7 @@ class MachineJobs(unittest.TestCase):
         self.setUpStore()
         self.routes.write_text('[security]\nagent_nodes=["builder","worker","staging"]\n')
         self.pins = {"builder":"nOneCNTRL","worker":"nTwoCNTRL","staging":"nThreeCNTRL"}
-        self.enterContext(patch.object(jobs,"PINS",self.root/"pins"))
+        self.enterContext(patch.object(jobs,"PINS",self.routes.parent/"agent-pins.json"))
         jobs.PINS.write_text(json.dumps(self.pins))
         seed = self.enroll()
         self.now += 31
@@ -188,6 +188,10 @@ class MachineJobs(unittest.TestCase):
             with patch.dict(opts.fn.__globals__,role=lambda:"agent",call=call,BASE="https://example.invalid"), redirect_stdout(output):
                 opts.fn(opts)
             return output.getvalue()
+        self.communication_policy()
+        proposal = run("builder","connect","delegate","--hours","8")
+        self.assertIn("Owner review:",proposal)
+        self.assertEqual(self.owner("inbox")["jobs"][0]["hours"], 8)
         asked = run("builder","command","worker","disk-check")
         rid = json.loads(asked.splitlines()[0])["id"]
         self.assertIn("https://example.invalid/entry/",asked)
@@ -222,3 +226,112 @@ class MachineJobs(unittest.TestCase):
                 self.client["artifact_file"]("alias.bin")
             with self.assertRaises(SystemExit):
                 self.client["artifact_file"]("../fixture.bin")
+
+    def communication_policy(self):
+        path = self.routes.parent / "communications.toml"
+        path.write_text("""
+[peers]
+"build/code" = "builder"
+runner = "worker"
+desk = "@service"
+[profile.delegate]
+source = "build/code"
+target = "runner"
+purposes = ["work"]
+rights = ["history"]
+replies = "brief"
+max_hours = 8
+[profile.reverse]
+source = "desk"
+target = "build/code"
+purposes = ["information"]
+[profile.notice]
+source = "build/code"
+target = "desk"
+rights = ["notify", "remind"]
+destinations = ["dashboard"]
+""")
+        return path
+
+    def test_connection_approval_and_replacement(self):
+        from broker.brokerlib import communication, connections
+        path = self.communication_policy()
+        self.enterContext(patch.object(communication.time, "time", side_effect=lambda:self.now))
+        def active():
+            return communication.snapshot(path.parent)["grants"]
+        for fields in (dict(profile="reverse",hours=1), dict(profile="delegate",hours=24),
+                       dict(profile="delegate",hours=1,rights=["chat"]),
+                       dict(profile="delegate",hours=True), dict(profile="delegate",hours=1,who="worker")):
+            with self.assertRaises(Refused):
+                self.agent("connect",**fields)
+        rid = self.agent("connect",profile="delegate",hours=8)["id"]
+        self.assertFalse(active())
+        with self.assertRaises(Refused):
+            self.agent("approve", id=rid)
+        ctx = {"prefix":"/entry","page_token":"test"}
+        data = self.owner("inbox")
+        html = inbox.render(ctx, self.token, data)
+        self.assertIn("Approve for 8 hours", html)
+        self.assertIn("delegate tasks", html)
+        self.assertNotIn(self.pins["builder"],html)
+        self.assertIn("desk → build/code", connections.render(data, "/entry", "csrf", "token"))
+        self.owner("approve",id=rid)
+        self.assertEqual(self.agent("status",id=rid)["state"], "approved")
+        self.assertIsNone(self.claim())
+        self.assertEqual(active()["build/code>runner"]["generation"], rid)
+        self.assertNotIn("runner>build/code",active())
+        new = self.agent("connect",profile="delegate",hours=1)["id"]
+        self.owner("approve",id=new)
+        self.assertEqual(self.agent("status",id=rid)["state"], "superseded")
+        self.assertEqual(active()["build/code>runner"]["generation"], new)
+        pending = self.agent("connect",profile="delegate",hours=1)["id"]
+        self.owner("revoke",id=new)
+        self.assertFalse(active())
+        with self.assertRaises(Refused):
+            self.owner("approve",id=pending)
+        self.assertEqual(self.owner("inbox")["history"][0]["state"],"revoked")
+
+    def test_connection_expiry_and_binding(self):
+        from broker.brokerlib import communication
+        path = self.communication_policy()
+        self.enterContext(patch.object(communication.time, "time", side_effect=lambda:self.now))
+        def active():
+            return communication.snapshot(path.parent)["grants"]
+        rid = self.owner("connect",profile="reverse",hours=1)["id"]
+        self.owner("approve",id=rid)
+        self.assertIn("desk>build/code",active())
+        notice = self.agent("connect",profile="notice",hours=1)["id"]
+        self.owner("approve",id=notice)
+        self.assertEqual(active()["build/code>desk"]["purposes"],[])
+        path.write_text(path.read_text().replace("dashboard","alerts"))
+        self.assertEqual(set(active()),{"desk>build/code"})
+        jobs.PINS.write_text(json.dumps(dict(self.pins,builder="nChangedCNTRL")))
+        self.assertFalse(active())
+        jobs.PINS.write_text(json.dumps(self.pins))
+        self.now += 3600
+        self.assertFalse(active())
+        self.assertEqual(self.agent("status",id=notice)["state"],"expired")
+
+    def test_connection_reject_and_bad_policy(self):
+        path = self.communication_policy()
+        rid = self.agent("connect",profile="notice",hours=1)["id"]
+        self.owner("reject",id=rid)
+        with self.assertRaises(Refused):
+            self.agent("connect",profile="notice",hours=1)
+        path.write_text(path.read_text().replace('"notify", ',''))
+        self.request()
+        data = self.owner("inbox")
+        self.assertTrue(data["communication_error"])
+        self.assertEqual(len(data["jobs"]),1)
+
+    def test_connection_cannot_be_approved_after_policy_change(self):
+        path = self.communication_policy()
+        rid = self.agent("connect",profile="notice",hours=1)["id"]
+        path.write_text(path.read_text().replace("dashboard","other"))
+        with self.assertRaises(Refused):
+            self.owner("approve",id=rid)
+        self.assertEqual(self.agent("status",id=rid)["state"],"revoked")
+        reverse = self.owner("connect",profile="reverse",hours=1)["id"]
+        self.now += 301
+        with self.assertRaises(Refused):
+            self.owner("approve",id=reverse)

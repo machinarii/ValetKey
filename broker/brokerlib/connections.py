@@ -1,5 +1,6 @@
 """Signed-in machine activity, grouped by requesting agent."""
 from datetime import datetime, timezone
+import hmac
 from html import escape
 
 from .console import THEME, header
@@ -26,7 +27,12 @@ button,select,input{font:inherit;border-radius:8px;padding:10px;border:1px solid
 button{border:0}button:hover{filter:brightness(.94)}
 .note{margin:14px 0;padding:12px;background:var(--ok-bg);border-radius:8px}
 .caution{color:var(--warn);background:var(--warn-bg);padding:12px;border-radius:8px}
-details{margin:16px 0}.bar a{font-size:13px}
+details{margin:16px 0}
+.sessions .profile{align-items:center;margin:0}
+.profile strong,.sessions .bar span{overflow-wrap:anywhere}
+.profile strong{flex:1 1 15rem}.profile small{display:block;font-weight:400}
+.sessions .profile button{flex:0 1 10rem}
+@media(max-width:600px){.sessions .profile button,.profile label{flex:1 1 100%}}.bar a{font-size:13px}
 main nav a,.bar a{display:inline-flex;align-items:center;min-height:44px}
 main nav a:focus-visible,.row:focus-visible{outline-offset:-4px}
 .login main{width:min(100%,30rem);padding:clamp(30px,9vh,110px) 18px;text-align:center}
@@ -66,17 +72,21 @@ ENROLLMENT_ERROR = ('<p role="alert">Machine requests are unavailable. '
                     'Check agent-pins.json on the broker.</p>')
 
 
-def render(data, prefix, csrf):
+def render(data, prefix, csrf, request_token=""):
     from .inbox import LABELS
     groups = {}
     for job in data["jobs"]:
-        groups.setdefault(job["source"], []).append(job)
+        machine = job.get("permissions", {}).get("sender", job["source"])
+        groups.setdefault(job["source"] if machine == "@service" else machine, []).append(job)
     sections = []
     for source, jobs in sorted(groups.items()):
         rows = []
         for job in jobs:
             target = "GitHub" if job["kind"] == "github" else job["target"]
             label = LABELS[job["kind"]]
+            if job["kind"] == "connection":
+                target = job["source"] + " → " + target
+                label = escape(job["scope"])
             state = "Needs review" if job["state"] == "pending" else job["state"].capitalize()
             rows.append(f'<a class="bar" href="{prefix}/#job-{job["id"]}">'
                         f'<span>{escape(target)} · {label}</span>'
@@ -85,6 +95,23 @@ def render(data, prefix, csrf):
     content = "".join(sections) or '<p>No pending or active machine requests.</p>'
     if data.get("enrollment_error"):
         content = ENROLLMENT_ERROR
+    if data.get("communication_error"):
+        content += '<p role="alert">Check communications.toml and communication policy storage.</p>'
+    if data.get("profiles") and request_token:
+        forms = []
+        for profile in data["profiles"]:
+            name = escape(profile["profile"])
+            path = escape(profile["source"] + " → " + profile["target"])
+            options = "".join(f'<option value="{name}/{hours}">{hours} hour{"s" if hours != 1 else ""}</option>'
+                              for hours in (1, 8, 24) if hours <= profile["max_hours"])
+            forms.append(f'<form class="bar profile" method="post" action="{prefix}/connections">'
+                         f'<input type="hidden" name="token" value="{request_token}">'
+                         f'<strong>{path}<small>{name}</small></strong>'
+                         f'<label>Duration<select name="choice">{options}</select></label>'
+                         f'<button type="submit" aria-label="Request review · {name}">Request review</button></form>')
+        content = ('<details><summary>Request communication access</summary>'
+                   '<p class="bar">Choose one direction. Access starts only after approval in Requests.</p>'
+                   + "".join(forms) + '</details>') + content
     return f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Connections · ValetKey</title><style>{STYLE}</style>
@@ -95,10 +122,26 @@ def render(data, prefix, csrf):
 
 
 def serve(handler, who):
+    from .inbox import token
+    request_token = token(handler.server.ctx, handler.console_session, "profile", "connect")
+    if handler.command == "POST":
+        form = handler.body(who, "connections", "application/x-www-form-urlencoded", 512)
+        if form is None:
+            return
+        profile, _, hours = form.get("choice", "").partition("/")
+        if not hmac.compare_digest(request_token.encode(), form.get("token", "").encode()):
+            return handler.deny(who, "connections", 403, "Reload connections")
+        if hours not in ("1","8","24"):
+            return handler.deny(who, "connections", 400, "Choose a duration")
+        result = handler.approval_call(who, op="owner-jobs", session=handler.console_session,
+                                       body=dict(action="connect", profile=profile, hours=int(hours)))
+        if result is not None:
+            handler.redirect(who, "connections", "Review the communication request before approving.", "connect")
+        return
     if handler.only("GET", who, "connections"):
         return
     data = handler.approval_call(who, op="owner-jobs", session=handler.console_session, body={"action":"inbox"})
     if data is not None:
-        page = render(data, escape(handler.server.ctx["prefix"]), handler.console_csrf)
+        page = render(data, escape(handler.server.ctx["prefix"]), handler.console_csrf, request_token)
         handler.send_bytes(200, page.encode(), "text/html; charset=utf-8")
         handler.audit(who, "connections", 200)

@@ -318,6 +318,7 @@ installation keeps its names.
 |---|---|
 | Sign in or pair another device | [Owner sign-in](docs/route-approval.md#owner-sign-in) |
 | Request a health check, diagnostic, transfer or reservation | [Machine requests](docs/machine-requests.md) |
+| Approve messages, notifications or task delegation | [Communication permissions](docs/communication-permissions.md) |
 | Use native Claude Remote Control | [Claude sign-in and launch controls](docs/native-oauth.md) |
 | Work with GitHub pull requests and CI | [GitHub App and valetkey-gh](docs/github-app.md) |
 | Limit agent sessions or use Infisical | [Isolated sessions and access history](docs/workload-access.md) |

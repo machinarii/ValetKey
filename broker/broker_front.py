@@ -8,10 +8,12 @@ incoming X-Broker-Peer or X-Broker-Loopback ever passes through. Backend paths m
 callers only (refresh, names, the entry suspect marks) are answered 404 here without forwarding.
 """
 import argparse
+from contextlib import closing
 import http.client
 import json
 import re
 import os
+import socket
 import ssl
 import subprocess
 import sys
@@ -47,7 +49,25 @@ def loopback_only(prefix, rest):
     return False
 
 
+class AdapterConnection(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.host)
+
+
 class Handler(BrokerHandler):
+    def send_message(self, who, rest, body):
+        # The adapter authenticates this front process, resolves the peer and enforces grants.
+        with closing(AdapterConnection(self.server.ctx["adapter"], timeout=20)) as conn:
+            conn.request("POST", rest, body, {"X-Broker-Peer":who, "Content-Type":"application/json"})
+            resp = conn.getresponse()
+            data = resp.read(65537)
+            if resp.status != 200 or len(data) > 65536:
+                return self.deny("mailbox", 403, "delivery refused")
+            self.send_json(200, json.loads(data))
+            self.audit(who, "mailbox", 200)
+
     def handle_guarded(self):
         self.guarded(self.handle_any, self.client_address[0], "-")
 
@@ -96,7 +116,12 @@ class Handler(BrokerHandler):
         seg = parts.path.lstrip("/").split("/", 1)
         prefix = seg[0]
         backends = self.server.ctx["backends"]
-        if prefix not in backends:
+        adapter = prefix == "mailbox" and self.server.ctx.get("adapter")
+        if adapter:
+            if self.command != "POST" or not re.fullmatch(r"/mailbox/v1/[a-z][a-z0-9-]{0,31}", self.path):
+                self.close_connection = True
+                return self.deny(prefix, 404, "not found")
+        elif prefix not in backends:
             return self.deny("-", 404, "not found")
         rest = "/" + (seg[1] if len(seg) > 1 else "")
         rest = "/" + rest.lstrip("/")
@@ -107,7 +132,7 @@ class Handler(BrokerHandler):
             return self.deny(prefix, 400, "bad content length")
         body = None
         if self.headers.get("Content-Length", "").strip() not in ("", "0"):
-            body = self.read_body(MAX_BODY)
+            body = self.read_body(16384 if adapter else MAX_BODY)
             if body is None:
                 self.close_connection = True
                 return self.deny(prefix, 413, "body too large or invalid")
@@ -118,6 +143,13 @@ class Handler(BrokerHandler):
                 return self.deny(prefix, 403, "workload access refused")
         elif prefix == "entry" and rest == "/workloads":
             return self.deny(prefix, 404, "workload enforcement disabled")
+        if adapter:
+            if not body or verdict not in (None, "pass"):
+                return self.deny(prefix, 403, "delivery refused")
+            try:
+                return self.send_message(who, rest, body)
+            except (OSError, ValueError, RecursionError, http.client.HTTPException):
+                return self.deny(prefix, 502, "adapter unavailable")
         host, port = backends[prefix]
         headers = {k: v for k, v in self.headers.items() if k.lower() not in DROP_IN}
         if verdict:
@@ -178,6 +210,7 @@ def parse_backend(text):
 def parse_args(argv):
     ap = argparse.ArgumentParser(prog="broker_front.py")
 
+    ap.add_argument("--communication-socket", help="Trusted local adapter socket under /run/")
     ap.add_argument("--backend", action="append", type=parse_backend, required=True,
                     help="NAME=HOST:PORT, repeatable")
     mode = ap.add_mutually_exclusive_group(required=True)
@@ -185,6 +218,9 @@ def parse_args(argv):
     mode.add_argument("--plain", action="store_true", help="no TLS (tests); needs --bind")
     ap.add_argument("--bind", help="HOST:PORT for --plain")
     args = ap.parse_args(argv)
+    if args.communication_socket and (not re.fullmatch(r"/run/[a-z0-9_-]+/[a-z0-9_-]+[.]sock", args.communication_socket)
+                                      or "mailbox" in dict(args.backend)):
+        ap.error("Choose one local communication socket under /run/<service>/")
     if args.plain and not args.bind:
         ap.error("--plain needs --bind HOST:PORT")
     return args
@@ -195,6 +231,7 @@ def build_server(args, **overrides):
     if not isinstance(args, argparse.Namespace):
         args = parse_args(args)
     ctx = {"workloads": bool(os.environ.get("VALETKEY_WORKLOADS")), "backends": dict(args.backend), "approval_front": approval_rpc.front_key()}
+    ctx["adapter"] = args.communication_socket
     ctx.update(overrides)
     if args.plain:
         host, _, port = args.bind.rpartition(":")

@@ -367,6 +367,35 @@ class BrokerEntryTest(unittest.TestCase):
         ctx["approval_rpc"].assert_called_with(dict(op="owner-jobs",peer=OWNER_IP,session="fixture",
                                                     body=dict(id=rid,action="approve")))
 
+    def test_owner_communication_request(self):
+        self.start()
+        ctx = self.srv.ctx
+        key = ctx["approval_front"] = b"test-front"
+        rpc = broker_entry.approval_rpc
+        path = "/connections"
+        def visit(peer=OWNER_IP, form=None):
+            method = "POST" if form else "GET"
+            headers = {rpc.HEADER:rpc.proof(key,method,path,peer), "Cookie":"__Secure-vk-console=fixture"}
+            return self.req(path,method,peer=peer,headers=headers,form=form)
+        signed = (200,{"signed_in":True})
+        profile = dict(source="desk",target="worker",profile="announce",max_hours=8)
+        ctx["approval_rpc"] = mock.Mock(side_effect=[
+            signed,(200,dict(jobs=[],history=[],profiles=[profile])),signed,signed,(200,{"state":"pending"})])
+        status,_,page = visit()
+        self.assertEqual(status,200)
+        self.assertIn(b'after approval',page)
+        self.assertNotIn(b'announce/24',page)
+        token = re.search(rb'action="/entry/connections"><input type="hidden" name="token" value="([a-f0-9]+)"',page)[1]
+        self.assertEqual(visit(form=dict(choice="announce/1",token="stale"))[0],403)
+        form = dict(choice="announce/8",token=token.decode())
+        self.assertEqual(visit(peer=AGENT_IP,form=form)[0],403)
+        self.assertEqual(visit(form=form)[0],303)
+        ctx["approval_rpc"].assert_called_with(dict(op="owner-jobs",peer=OWNER_IP,session="fixture",
+            body=dict(action="connect",profile="announce",hours=8)))
+        ctx["approval_rpc"].side_effect = [(200,{"signed_in":False})]
+        self.assertNotEqual(visit(form=form)[0],200)
+        self.assertEqual(ctx["approval_rpc"].call_args.args[0]["op"],"console-check")
+
     def test_native_reports_and_session_owner_page(self):
         self.start()
         ctx = self.srv.ctx

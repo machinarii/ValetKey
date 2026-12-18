@@ -18,9 +18,9 @@ def unique_pins(pairs):
     return result
 
 
-def enrolled(routes):
+def enrolled(routes, path=None):
     try:
-        pins = json.loads(PINS.read_text(encoding="utf-8"), object_pairs_hook=unique_pins)
+        pins = json.loads((path or PINS).read_text(encoding="utf-8"), object_pairs_hook=unique_pins)
     except FileNotFoundError:
         return {}
     except (OSError, ValueError):
@@ -155,10 +155,18 @@ def handle(store, who, stable, body, *, owner=False, github=False):
             return dict(jobs=[], history=[], now=now, enrollment_error=True)
         raise
     if owner:
-        check(who in config.owner_nodes and action in ("inbox","approve","reject","revoke"),"Owner required",403)
+        check(who in config.owner_nodes and action in ("inbox","approve","reject","revoke","connect"),"Owner required",403)
     else:
         check(stable and pins.get(who)==stable and who not in config.owner_nodes,"Enrolled agent required",403)
-        check(github or action in ("request","status","upload","claim","finish"),"Agent action required",403)
+        check(github or action in ("request","status","upload","claim","finish","connect"),"Agent action required",403)
+    from . import communication
+    errors = (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError)
+    if action == "connect" or (action in ("approve","reject","revoke","status")
+                                and isinstance(body.get("id"), str) and body["id"].startswith("c-")):
+        try:
+            return communication.handle(store, who, pins, body, owner)
+        except errors as exc:
+            raise Refused(503, "Check communication policy on the broker") from exc
     db = store.db
     if not hasattr(store,"transfers"):
         store.transfers = {}
@@ -189,6 +197,15 @@ def handle(store, who, stable, body, *, owner=False, github=False):
     try:
         answer = (github_decision(store, routes, who, pins, body, now) if github
                   else decide(store, who, pins, body, now))
+        if action == "inbox":
+            try:
+                result = communication.handle(store, who, pins, body, owner)
+                answer["jobs"].extend(result["jobs"])
+                answer["profiles"] = result["profiles"]
+                answer["history"] = sorted(answer["history"] + result["history"],
+                                            key=lambda event: event["at"], reverse=True)[:50]
+            except errors:
+                answer["communication_error"] = True
         db.execute("RELEASE decision")
         return answer
     except Exception:

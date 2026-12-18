@@ -537,6 +537,9 @@ def top_help(server):
 def add_access(sub):
     access = command(sub, "access")
     actions = access.add_subparsers(dest="action",required=True)
+    connect = actions.add_parser("connect", help="Request a named outbound communication profile")
+    connect.add_argument("profile")
+    connect.add_argument("--hours", type=int, choices=(1,8,24), default=1)
     for name, choices in (("health",None),("service",None),("command",("disk-check","clock-sync")),
                           ("automation",("health","disk-check","clock-sync")),("resource",("cpu","gpu")),
                           ("transfer",None)):
@@ -647,6 +650,8 @@ def cmd_access(a):
                 time.sleep(30)
         if action=="status":
             response = job_call(action=action,id=a.id)
+        elif action=="connect":
+            response = job_call(action=action,profile=a.profile,hours=a.hours)
         elif action in ("transfer","upload"):
             with artifact_file(a.artifact) as f:
                 raw = f.read(24577)

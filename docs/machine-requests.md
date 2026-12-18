@@ -16,6 +16,8 @@ Without this file no machines are enrolled. Each process on a machine shares tha
 
 Open **Connections** to see pending and active jobs grouped by source machine. Select a job to review it in **Requests**. Check both machines, scope and expiry before approving. The five-minute browser session and the lifetime of an approved job are independent.
 
+For directional messages, task delegation and notifications, see [Communication permissions](communication-permissions.md).
+
 ## Ask for a machine job
 
 Run each example on the machine in the From column. Each command creates a separate request. Keep the returned ID for status checks. Do not repeat a rejected request.
