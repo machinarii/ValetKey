@@ -7,7 +7,9 @@ installed file (`~/.local/share/valetkey/credential-rules.md` with the default p
 policy and machine isolation enforce access. A missing guide never permits reading a key.
 
 These rules are the same in Claude Code, Codex and T3 Code. T3 Code starts Claude Code and Codex
-sessions on an agent machine, and its own `t3-code` tools hold no keys. Never take a service's
+sessions on an agent machine. T3's native GitHub PR and CI controls can use a separate
+owner-approved login. Only the owner manages it. Never retrieve, export or reuse its credential.
+Keep Git fetch and push on the approved Git route. Never take a service's
 key, password or token through T3's secret prompt (`request_secret`), its chat, terminal, preview
 pane or built-in browser: the value would arrive on the agent machine. File a
 `valetkey-broker request` and give the owner the broker's entry link.

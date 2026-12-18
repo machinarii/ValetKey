@@ -3,7 +3,8 @@
 [T3 Code](https://github.com/pingdotgg/t3code) is an app that runs Claude Code and Codex sessions
 for you, in a desktop window or a browser. It has two parts: a **server** that starts the agents,
 and a **client** you look at. ValetKey treats the machine where the T3 server runs as an **agent
-machine**: it holds no keys, and agents reach services through the broker and the bellhop.
+machine**. By default, agents reach services through the broker and the bellhop.
+A native login on that server changes which credentials local code can reach.
 
 ## Where each part runs
 
@@ -26,7 +27,7 @@ Then set up Claude Code and Codex as in [Agent setup](agent-setup.md).
 T3 gives each Claude session it starts an MCP server named `t3-code`, at its own address
 `<T3 server origin>/mcp`, with a token for that session only. With T3's default port that address is
 `http://127.0.0.1:3773/mcp`. The tools let an agent read and start T3 threads and show previews.
-They run inside T3 on the same machine and hold no provider keys.
+They run inside T3 on the same machine. This session token is separate from a GitHub login.
 
 On Linux the agent role writes a Claude Code policy, `/etc/claude-code/managed-settings.json`,
 that allows MCP servers only at the broker and the bellhop. If T3 Code is installed for the agent's
@@ -51,6 +52,55 @@ MCP server is still blocked unless it is on the broker or the bellhop.
 
 The policy covers Claude Code only. Codex reads its own settings, and T3's tools work there
 without a change. ValetKey's macOS agent package writes no policy.
+
+## Native GitHub PR and CI controls
+
+**Git transport and GitHub API access are separate.** A successful push through
+[the broker](git-through-the-broker.md) only tests Git. T3's PR and CI controls make
+their own REST and GraphQL requests from the T3 server. A GitHub CLI login on a
+separate bellhop cannot authenticate those requests. GitHub.com works without an
+Enterprise subscription or changes to T3's source.
+
+Choose the credential boundary before connecting an account.
+
+- **Broker-only machines.** Leave T3's GitHub login disconnected. Keep Git on the
+  broker and review PRs and checks on a separate trusted device.
+- **Owner-approved exception.** If native controls are required, approve the specific
+  T3 environment and repositories. The owner manages the login privately in
+  **Settings → Source control & issues → GitHub**. Rescan and test existing access
+  before adding a credential. Treat the credential as accessible to code running
+  under the T3 server account. GitHub permissions govern those calls. ValetKey
+  approvals, audit history and revocation cover only traffic through ValetKey.
+
+Limit access to the required repositories and operations. Start with read access,
+set an expiry where supported and revoke the login at GitHub when retiring it.
+[GitHub lists the Checks API as a limitation of fine-grained personal access tokens](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens).
+Test the exact CI view you need before considering broader access.
+
+### What the Git transport test established
+
+A [Git remote helper](https://git-scm.com/docs/gitremote-helpers) can keep a
+canonical GitHub address visible to T3 while routing named fetches and pushes to
+the broker. In an isolated test, Git selected the helper for both operations.
+The helper rejected missing and mismatched broker mappings. This requires a
+separately configured helper. Changing the remote URL alone can send Git
+directly to GitHub. The public agent package does not install this helper.
+
+### Verify repository detection and CI
+
+1. Check the fetch address that Git reports for the project with `git remote get-url origin`
+   in a private terminal. Keep the output private. [T3 0.1.16's repository resolver](https://github.com/pingdotgg/t3code/blob/v0.1.16/packages/source-control-github/src/server/gitHubRepositoryResolution.ts)
+   expects a GitHub host and an `OWNER/REPO` path. A broker prefix added by
+   `insteadOf` can prevent recognition even when Git works. Preserve the working
+   Git route while investigating detection.
+2. In the same T3 environment, open a known PR and compare its head commit with GitHub.
+3. Open **Checks** on a PR with a completed run. Compare the conclusion and a
+   failed step if available. An empty PR list leaves CI access unverified.
+   Test reruns and merges only when you intend to perform those actions.
+
+See [T3's sign-in options](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/source-control.md)
+and [API endpoint selection](https://github.com/pingdotgg/t3code/blob/v0.1.16/packages/source-control-github/src/server/GitHubRequestPolicy.ts)
+for the version reviewed. Recheck these assumptions after upgrading.
 
 ## Signing in to Claude in T3
 

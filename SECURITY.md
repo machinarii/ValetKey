@@ -41,6 +41,8 @@ See [Claude Code subscription sign-in](docs/secure-setup.md#claude-code-subscrip
 
 ## Known limits
 
+- **[T3 native GitHub login](docs/t3-code.md#native-github-pr-and-ci-controls).** An owner-approved login gives the T3 server direct GitHub API access. Code running as the same user may copy or misuse its credential. Removing a broker route does not revoke that login. Revoke it at GitHub and remove it from T3 separately.
+
 - **Same-machine code shares identity.** Never run agents on the broker, vault server, approver devices, raw-key consumers or their management host. Keep VMs isolated from host management, shared secret volumes and forwarding sockets. A different Unix user or ordinary container on an agent host is not this guarantee.
 - **Pulled values are in process memory.** A `[project]` or `[value]` consumer can leak what it holds. Prefer `[api]` routes.
 - **Approver devices hold entry values.** An agent there could submit requests, capture input or read process/browser memory. Hidden prompts prevent echo, not a local compromise.
