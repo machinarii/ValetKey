@@ -1,4 +1,9 @@
+import io
 import os
+import runpy
+import secrets
+import sys
+from unittest.mock import patch, Mock
 import stat
 import tempfile
 import unittest
@@ -26,6 +31,31 @@ class OwnerTests(unittest.TestCase):
         with open(self.path, "w") as f:
             f.write(ENTRY)
         os.chmod(self.path, 0o644)
+
+    def test_password_setup_requires_a_private_prompt_and_confirmation(self):
+        with patch.object(sys, "path", ["broker", *sys.path]):
+            main = runpy.run_path("broker/bin/valetkey-broker-approval")["main"]
+        request = Mock(return_value=(200, {"updated":True}))
+        self.enterContext(patch.dict(main.__globals__, request=request))
+        self.enterContext(patch.object(sys, "argv", ["approval", "password"]))
+        self.enterContext(patch("os.getuid", return_value=0))
+        prompt = self.enterContext(patch("getpass.getpass"))
+        output = self.enterContext(patch("sys.stdout", new_callable=io.StringIO))
+        with patch.object(sys, "stdin", Mock(isatty=lambda:False)), self.assertRaisesRegex(SystemExit, "private"):
+            main()
+        with patch.object(sys, "argv", ["approval", "password", "laptop"]), patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+            main()
+        prompt.assert_not_called()
+        self.enterContext(patch.object(sys, "stdin", Mock(isatty=lambda:True)))
+        value = secrets.token_hex(16)
+        prompt.side_effect = [value, "other"]
+        with self.assertRaisesRegex(SystemExit, "did not match"):
+            main()
+        request.assert_not_called()
+        prompt.side_effect = [value, value]
+        main()
+        request.assert_called_once_with(dict(op="set-console-password", password=value))
+        self.assertNotIn(value, output.getvalue())
 
     def test_only_your_own_untagged_devices_of_this_tailnet_are_offered(self):
         self.assertEqual(owners.devices(STATUS), {"janes-iphone": ("iOS", ["100.64.0.7", "fd7a:115c:a1e0::7"]),

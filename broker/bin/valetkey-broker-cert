@@ -8,7 +8,19 @@ tls=/var/lib/valetkey-broker-front/tls
 dns=$(tailscale status --json | jq -r '.Self.DNSName' | sed 's/\.$//')
 [ -n "$dns" ] && [ "$dns" != null ] || { echo "valetkey-broker-cert: no tailnet DNS name" >&2; exit 1; }
 install -d -o root -g valetkey-broker-front -m 750 "$tls"
+# Never replace a working pair with a mismatched key, a different host or a near-expired leaf.
+trap 'rm -f -- "$tls/cert.pem.new" "$tls/key.pem.new"' EXIT
 tailscale cert --cert-file "$tls/cert.pem.new" --key-file "$tls/key.pem.new" "$dns" >/dev/null
+openssl x509 -in "$tls/cert.pem.new" -noout -checkend 604800 >/dev/null
+openssl verify -verify_hostname "$dns" -untrusted "$tls/cert.pem.new" "$tls/cert.pem.new" >/dev/null
+/usr/bin/python3 -I - "$tls" <<'PYTHON'
+import ssl
+import sys
+
+directory = sys.argv[1]
+cert = directory + "/cert.pem.new"
+ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(cert, directory + "/key.pem.new")
+PYTHON
 chgrp valetkey-broker-front "$tls/cert.pem.new" "$tls/key.pem.new"
 chmod 640 "$tls/cert.pem.new" "$tls/key.pem.new"
 mv -f "$tls/cert.pem.new" "$tls/cert.pem"

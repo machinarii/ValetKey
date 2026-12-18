@@ -31,13 +31,13 @@ import urllib.parse
 import urllib.request
 
 if __package__:
-    from .brokerlib import access_check, minted, oauth, routes as routes_mod, sigv4
+    from .brokerlib import access_check, github, minted, oauth, provider, routes as routes_mod, sigv4
     from .brokerlib.bwclient import Bw, BwError, ItemCache, split_ref
     from .brokerlib.httpbase import BrokerHandler, BrokerServer
     from .brokerlib.identity import Whois, peer_ip
 else:  # installed as a script next to brokerlib/
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from brokerlib import access_check, minted, oauth, routes as routes_mod, sigv4
+    from brokerlib import access_check, github, minted, oauth, provider, routes as routes_mod, sigv4
     from brokerlib.bwclient import Bw, BwError, ItemCache, split_ref
     from brokerlib.httpbase import BrokerHandler, BrokerServer
     from brokerlib.identity import Whois, peer_ip
@@ -53,7 +53,7 @@ HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", 
        "transfer-encoding", "upgrade", "host", "content-length"}
 # accept-encoding: the broker asks for plain replies so it can look for the key in them.
 DROP_IN = HOP | {"authorization", "cookie", "x-api-key", "forwarded", "x-forwarded-for", "accept-encoding",
-                 "x-broker-peer", "x-broker-loopback", "x-http-method-override", "x-http-method",
+                 "x-broker-workloads", "x-broker-peer", "x-broker-loopback", "x-http-method-override", "x-http-method",
                  "x-method-override", "x-original-url", "x-rewrite-url"}
 BW_ENV_KEYS = ("BW_SESSION", "BITWARDENCLI_APPDATA_DIR")
 NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -202,7 +202,12 @@ class Handler(BrokerHandler):
 
         if first in ("refresh", "names") and not rest:
             return self.loopback(first)
-        who = ctx["whois"].machine(peer_ip(self))
+        binding = self.headers.get("X-Broker-Workloads")
+        who = ctx["whois"].device(peer_ip(self))[0] if binding else ctx["whois"].machine(peer_ip(self))
+        if binding and binding != "pass":
+            candidate = ctx["routes"].api.get(first)
+            if not candidate or binding != candidate.workload_binding(who):
+                return self.deny(who, first, 403, "route changed")
         if not who:
             return self.deny(who, first, 403, "unknown caller")
         if first == "value":
@@ -349,13 +354,17 @@ class Handler(BrokerHandler):
             return self.deny(who, "check", 413, "too many names")
         result = {}
         before = self.server.ctx["cache"].sync_failures
+        routes = self.server.ctx["routes"]
         try:
             for n in names:  # n is a ref (name or name/notes), as the shim would fetch it
                 api_allowed = any(n in (r.item, *r.also.values()) and r.allows(who, self.server.ctx["now"]())
-                                  for r in self.server.ctx["routes"].api.values())
-                setup_token = self.server.ctx["routes"].allows_claude_setup_token(who, n)
+                                  for r in routes.api.values())
+                setup_token = routes.allows_claude_setup_token(who, n)
                 if not (api_allowed or setup_token or self.allowed(who, split_ref(n)[0])):
                     result[n] = "not-allowed"
+                elif any(r.infisical_report and r.item == n and r.allows(who, self.server.ctx["now"]())
+                         for r in routes.api.values()):
+                    result[n] = "external"
                 else:
                     result[n] = "ok" if self.server.ctx["cache"].get(n) is not None else "missing"
         except BwError:
@@ -462,10 +471,33 @@ class Handler(BrokerHandler):
                 return self.deny(who, route, 403, "model endpoint not allowed")
         elif not routes_mod.api_path_allowed(rest, r.paths):
             return self.deny(who, route, 403, "path not allowed")
-        body = self.read_body(MAX_BODY)
+        body = self.read_body(16384 if r.github_repo else MAX_BODY)
         if body is None:
             self.close_connection = True
             return self.deny(who, route, 413, "body too large")
+        if r.github_repo:
+            def authorize(data, bundle):
+                # Only operation identifiers go to the inbox. Never forward PR text.
+                message = dict(peer=peer_ip(self), route=r.name, binding=r.workload_binding(who),
+                               bundle=bundle)
+                if bundle in ("merge", "release", "rerun"):
+                    message.update({k: data[k] for k in ("number", "tag", "sha", "attempt") if k in data})
+                req = urllib.request.Request(ctx["entry_url"].rstrip("/") + "/v1/github-authorize",
+                    data=json.dumps(message).encode(), headers={"X-Broker-Loopback": ctx["loopback_secret"],
+                                                               "Content-Type": "application/json"})
+                try:
+                    with NO_PROXY.open(req, timeout=10) as response:
+                        return json.loads(response.read(4096))
+                except urllib.error.HTTPError as exc:
+                    if exc.code == 403:
+                        return {"state": "denied"}
+                    raise
+            try:
+                return github.serve(self, who, r, rest, query, body, direct_conn, authorize)
+            except (BwError, minted.Refused):
+                return self.deny(who, route, 503, "GitHub App authentication unavailable")
+        if r.infisical_report:
+            return provider.report(self, who, r, rest, query, body, direct_conn)
         if (r.tools is not None or pinned(ctx, r.name) is not None) and body and self.tool_refused(who, r, body):
             return
         token = self.oauth_token(r) if r.oauth else None
@@ -664,6 +696,7 @@ def build_server(args, **overrides):
         "entry_url": args.entry_url,
         "upstream_scheme": args.upstream_scheme,
     }
+    ctx["provider"] = provider.configured(args.org, routes, SYSTEM_CAS, ctx["cache"])
     ctx.update(overrides)
     return BrokerServer((args.bind, args.port), Handler, ctx)
 
@@ -684,6 +717,8 @@ def list_tools(ctx, r):
     """The tools the route's MCP server lists now, as access_check describes them, asked the way a
     forwarded call goes (fnox swaps the placeholder for the key). None when the list cannot be had."""
     up = urllib.parse.urlsplit(r.upstream)
+    if r.infisical_report or r.github_repo:
+        return None
     aws, held = None, {None: placeholder(r.name)}
     try:
         if sigv4.scope(r.auth):  # nothing for fnox to swap: the list is asked signed, as the route's role

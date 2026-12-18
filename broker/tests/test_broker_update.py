@@ -139,6 +139,14 @@ class BrokerUpdateTests(unittest.TestCase):
         self.assertEqual(self.payload(), "old\n")
         self.assertEqual((self.libexec / "COMMIT").read_text().strip(), self.first)
 
+    def test_cleanup_with_quoted_root(self):
+        alias = self.tmp / "owner's test root"
+        alias.symlink_to(self.root, target_is_directory=True)
+        self.env["BROKER_UPDATE_ROOT"] = str(alias)
+        result = sh("bash", str(TOOL), "update", "--dry-run", env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(list(self.root.glob("valetkey-broker-update.*")), [])
+
     def test_a_dry_run_shows_the_commits_and_installs_nothing(self):
         self.commit("second", payload="new\n")
         for words in (("update", "--dry-run"), ("install", "-n")):

@@ -30,6 +30,12 @@ Keep agents off the **approver device** too. Hidden input prevents terminal echo
 protect against code on that device capturing keystrokes, browser fields or process memory.
 Never use a recorded agent terminal or shared agent browser for entry.
 
+## Owner web access
+
+[Pair each approver device](route-approval.md#pair-once) and set one owner password on the broker.
+Sign out before leaving the browser. A password reset ends all current web sessions.
+The separate terminal entry command still relies on device authorization.
+
 ## Model API accounts
 
 Claude Code and Codex can use API credits through a broker route, including OpenRouter.

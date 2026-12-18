@@ -29,6 +29,13 @@ class Whois:
             hit = self._cache.get(ip)
             if hit and now - hit[1] < self.ttl:
                 return hit[0]
+        identity = self.device(ip)[:2]
+        with self._lock:
+            self._cache[ip] = (identity, now)
+        return identity
+
+    def device(self, ip):
+        """Fresh machine name, tag status and stable ID from one lookup."""
         try:
             out = self.runner(["tailscale", "whois", "--json", ip],
                               capture_output=True, timeout=5, check=True)
@@ -43,13 +50,9 @@ class Whois:
             own = json.loads(own.stdout)["Self"]["DNSName"].rstrip(".").lower().partition(".")[2]
             if not own or suffix != own:
                 name = ""
-            tagged = bool(node.get("Tags"))
+            return name, bool(node.get("Tags")), node.get("StableID")
         except Exception:
-            name, tagged = "", True
-        identity = (name, tagged)
-        with self._lock:
-            self._cache[ip] = (identity, now)
-        return identity
+            return "", True, None
 
 
 def peer_ip(handler):

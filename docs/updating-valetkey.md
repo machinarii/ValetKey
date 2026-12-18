@@ -2,6 +2,14 @@
 
 Both version commands use Python 3.9+ and its standard library. `valetkey-broker version` works offline. `valetkey-broker update` (available since 0.2.1) checks public GitHub tags anonymously and prints the newest stable version. It needs DNS, direct outbound HTTPS to `api.github.com` on TCP 443 and a working TLS trust store. It bypasses environment proxy settings. The check runs independently of Git, the broker and the vault. On the broker with `sudo`, `valetkey-broker update` goes further and installs the broker's own update; it shows what changes and asks first.
 
+## Moving to 0.8.1
+
+Update the broker before the clients. Existing authenticator pairings carry over. Set the
+shared owner password once at the trusted broker console with `sudo valetkey-broker approval password`.
+The owner web UI stays locked until that step is complete. If a password is already configured,
+running the command again resets it and ends active sessions on every device.
+[Sign-in and recovery](route-approval.md#owner-sign-in) covers additional devices.
+
 ## One command on every machine
 
 `valetkey` is the same command as `valetkey-broker`, and `valetkey update` finds the machine's role
@@ -127,9 +135,9 @@ vault's own data and stay on the vault machine.
 ### Approving a Vaultwarden update on the broker's page
 
 Optional, and off until you turn it on. The vault then looks once an hour. When a Vaultwarden
-release has been out for 3 days, it appears under **Waiting for your approval** on the broker's
+release has been out for 3 days, it appears under **Requests** on the broker's
 entry page (`https://valetkey-broker.<tailnet>.ts.net/entry`) on an approver device. You read the
-release notes from the link there and approve with your authenticator code. Within the hour the
+release notes from the link there and approve during your [owner session](route-approval.md#owner-sign-in). Within the hour the
 vault installs that release in the same steps as `valetkey-vault update`: image first, a copy of
 the data, and the previous version back if the new one does not answer. Rejecting it changes
 nothing, and the same release is not asked again for a week.
@@ -176,10 +184,9 @@ A vault installed before this command existed gets it from one copy of
 ## Approving ValetKey updates on the broker's page
 
 Optional, and off on every machine until you turn it on there. A machine with it on looks at its
-repository once an hour. Newer code appears under **Waiting for your approval** on the broker's
+repository once an hour. Newer code appears under **Requests** on the broker's
 entry page (`https://valetkey-broker.<tailnet>.ts.net/entry`), one line per machine, with the
-number of commits, their titles and a link to the changes on GitHub. You approve with your
-authenticator code, and within the hour that machine installs exactly that commit in the same
+number of commits, their titles and a link to the changes on GitHub. Approve each machine separately. Within the hour that machine installs exactly that commit in the same
 steps as its console update: settings checked with the new code, a copy of the running code
 kept, and the copy put back if the machine does not come up. When the branch moves on, the
 waiting line moves with it; what you approved is what gets installed.
@@ -192,7 +199,7 @@ waiting line moves with it; what you approved is what gets installed.
 
 `web-update run` does one pass now (on the vault: `valetkey-vault approval run`), and
 `web-update off` goes back to the console only. `update` and `rollback` at the console work as
-before. Each approval takes its own authenticator code, so three machines take three codes.
+before. One [five-minute sign-in](route-approval.md#owner-sign-in) covers multiple decisions.
 
 The vault has no installer of its own: its ValetKey code is the `valetkey-vault` command, the
 setup scripts and the version commands. It reads them from a public repository on GitHub, and

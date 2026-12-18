@@ -15,7 +15,7 @@
   <img alt="Self-hosted with Proxmox, Tailscale and Vaultwarden" src="https://img.shields.io/badge/self--hosted-Proxmox%20%C2%B7%20Tailscale%20%C2%B7%20Vaultwarden-1d4e6e?style=flat-square">
   <img alt="Clients: Linux and macOS" src="https://img.shields.io/badge/clients-Linux%20%C2%B7%20macOS-2d81ff?style=flat-square">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3a3a3a?style=flat-square">
-  <img alt="Status: 0.7.5, for personal use" src="https://img.shields.io/badge/status-0.7.5%20%C2%B7%20for%20personal%20use-d69e2e?style=flat-square">
+  <img alt="Status: 0.8.1, for personal use" src="https://img.shields.io/badge/status-0.8.1%20%C2%B7%20for%20personal%20use-d69e2e?style=flat-square">
 </p>
 
 <p align="center">
@@ -25,7 +25,7 @@
   <a href="#screenshots">Screenshots</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#prerequisites">Prerequisites</a> ·
-  <a href="#updating-procedure">Updating</a> ·
+  <a href="#updating-valetkey">Updating</a> ·
   <a href="#guides">Guides</a> ·
   <a href="#status">Status</a> ·
   <a href="#license-and-credits">License</a>
@@ -73,7 +73,7 @@ Codex and/or T3 Code, and does not replace it.
     </td>
     <td width="25%" valign="top">
       <p><b>🙋 You stay in charge</b></p>
-      Agents ask for keys and routes by name. You type the value, or approve a route or an update with an authenticator code, on your own approver machine.
+      Agents ask for keys and routes by name. Sign in on your approver device to enter a key, review requests or revoke access.
     </td>
   </tr>
 </table>
@@ -106,7 +106,7 @@ its own ChatGPT sign-in and has no corresponding ValetKey grant.
 
 ## Screenshots
 
-The pages you use on your approver machine, shown on a phone. The service in them is made up.
+This earlier phone walkthrough uses an example service. The current web UI starts with password and authenticator verification.
 
 <p align="center">
   <picture>
@@ -129,7 +129,9 @@ Install in this order; each step needs the one before it:
    Proxmox; option 2 installs them one by one.
 2. **The approver machine** (a phone needs nothing installed), then pair your authenticator app
    with the broker. At the broker's console, run `sudo valetkey-broker approval pair <approver machine>`
-   and scan the code it shows.
+   and complete pairing. After pairing your first device, set the shared owner password
+   once at the broker console with `sudo valetkey-broker approval password`. [Sign in](docs/route-approval.md#owner-sign-in)
+   with the password and that device’s code for a five-minute session.
 3. **The agent machines.** Setup asks for the broker's address,
    `https://valetkey-broker.<tailnet>.ts.net`.
 
@@ -279,7 +281,11 @@ Sizes and details for each role are in the
 
 <a id="upgrading"></a>
 
-## Updating procedure
+## Updating ValetKey
+
+**Upgrading to 0.8.1?** Update the broker first. Keep existing pairings and set the shared
+owner password once with `sudo valetkey-broker approval password` in a private broker terminal.
+The owner web UI stays locked until you do. [Sign-in and recovery](docs/route-approval.md#owner-sign-in)
 
 One line per machine, run on that machine:
 
@@ -289,7 +295,8 @@ One line per machine, run on that machine:
 | vault | `sudo valetkey-vault update` for Vaultwarden: asks first and keeps a copy of the data. ValetKey's own commands: `sudo ./install.sh update` in a checkout |
 | agent machine, approver device or trusted server, using apt | `sudo apt-get update && sudo apt-get upgrade && sudo valetkey-setup update`. Without `apt-get update` first, apt does not see the new version |
 | agent machine, approver device or trusted server, using checkout | `git pull && sudo ./install.sh update` |
-| macOS (Homebrew) | `brew update && brew upgrade $(brew list --formula \| grep '^valetkey-')`, then on an agent machine `valetkey-agent-setup --refresh-rules` |
+| macOS agent | `brew update && brew upgrade machinarii/valetkey/valetkey-agent && valetkey-agent-setup --refresh-rules` |
+| macOS approver or trusted server | Run `brew update`, then `brew upgrade valetkey-approver` or `brew upgrade valetkey-trusted-server` for the installed role. |
 
 On an agent machine the update also brings ValetKey's rules up to date where Claude Code's policy,
 `CLAUDE.md` or Codex's `AGENTS.md` has them, and leaves the rest of those files alone. Lines of your
@@ -309,6 +316,11 @@ installation keeps its names.
 
 | I want to… | Read |
 |---|---|
+| Sign in or pair another device | [Owner sign-in](docs/route-approval.md#owner-sign-in) |
+| Request a health check, diagnostic, transfer or reservation | [Machine requests](docs/machine-requests.md) |
+| Use native Claude Remote Control | [Claude sign-in and launch controls](docs/native-oauth.md) |
+| Work with GitHub pull requests and CI | [GitHub App and valetkey-gh](docs/github-app.md) |
+| Limit agent sessions or use Infisical | [Isolated sessions and access history](docs/workload-access.md) |
 | Understand the broker, bellhop and network layout | [System design and containment](docs/system-design.md) |
 | Add a credential, update a route or diagnose a failure | [Operations and command reference](docs/operations.md) · [Troubleshooting](docs/operations.md#troubleshooting) |
 | Approve an API route with an authenticator, limit it in time or to some tools | [Route approval](docs/route-approval.md) |

@@ -141,6 +141,12 @@ restore() {  # the installed code becomes exactly what $backup holds
   set -e
 }
 
+# Both commands create one directory. Keep its path available after the function returns.
+cleanup_on_exit() {
+  readonly update_tmp="$1"
+  trap 'rm -rf -- "$update_tmp"' EXIT
+}
+
 cmd_setup() {
   local url=${1:-} branch=${2:-main} tmp
   [[ $url =~ ^(https://github\.com/|git@github\.com:)[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\.git$ ]] \
@@ -159,7 +165,7 @@ cmd_setup() {
     command -v "$c" >/dev/null || fail "$c missing: sudo apt-get install -y git openssh-client"
   done
   tmp=$(mktemp -d -p /run valetkey-broker-update.XXXXXX)
-  trap "rm -rf '$tmp'" EXIT  # expanded now: tmp is local and gone by the time the script exits
+  cleanup_on_exit "$tmp"
   if [ -f "$cred" ]; then
     systemd-creds decrypt --name=valetkey-broker-update-key "$cred" "$tmp/key"
     ssh-keygen -y -f "$tmp/key" > "$tmp/key.pub"
@@ -216,7 +222,7 @@ fetch_head() {  # $1: yes for a dry run. Sets url, branch, new (the branch's new
 
   # --- fetch: nothing fetched is checked out or run here ---
   tmp=$(mktemp -d -p "${root:-/run}" valetkey-broker-update.XXXXXX)
-  trap "rm -rf '$tmp'" EXIT  # expanded now: tmp is local and gone by the time the script exits
+  cleanup_on_exit "$tmp"
   export GIT_TERMINAL_PROMPT=0  # a private repository over https fails here instead of asking for a login
   if [ -f "$cred" ] && [[ $url != https://* ]]; then
     systemd-creds decrypt --name=valetkey-broker-update-key "$cred" "$tmp/key"

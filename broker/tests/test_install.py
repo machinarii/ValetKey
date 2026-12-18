@@ -24,10 +24,36 @@ class InstallClientTests(unittest.TestCase):
         return subprocess.run(["bash", str(INSTALL), *args], env=env, capture_output=True,
                               text=True, timeout=60)
 
+    def test_native_launcher_only_for_agents(self):
+        args = ("client","--prefix",str(self.prefix))
+        launcher = self.prefix / "claude-remote"
+        self.assertEqual(self.run_install(*args,"--agent").returncode,0)
+        self.assertIn(b"--watch",subprocess.check_output([launcher,"--help"]))
+        self.assertEqual(self.run_install(*args,"--owner").returncode,0)
+        self.assertFalse(launcher.exists())
+        launcher.write_text("unrelated")
+        self.assertEqual(self.run_install(*args,"--agent").returncode,0)
+        self.assertEqual(launcher.read_text(),"unrelated")
+
     def test_version(self):
         r = self.run_install("version")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), "ValetKey " + (ROOT / "VERSION").read_text().strip())
+
+    def test_agent_github_launcher(self):
+        args = ("client", "--prefix", str(self.prefix))
+        self.assertEqual(self.run_install(*args, "--agent").returncode, 0)
+        self.assertFalse(os.path.lexists(self.prefix / "git-remote-valetkey"))
+        guide = subprocess.check_output([self.prefix / "valetkey-broker", "guide"], text=True)
+        self.assertIn("Keep GitHub disconnected in T3", guide)
+        gh = self.prefix / "valetkey-gh"
+        self.assertIn("--route", subprocess.check_output([gh, "--help"], text=True))
+        self.assertFalse((self.prefix / "gh").exists())
+        self.assertEqual(self.run_install(*args, "--owner").returncode, 0)
+        self.assertFalse(gh.is_symlink())
+        gh.write_text("unrelated")
+        self.assertEqual(self.run_install(*args, "--agent").returncode, 0)
+        self.assertEqual(gh.read_text(), "unrelated")
 
     def test_installed_client_version_without_broker(self):
         r = self.run_install("client", "--agent", "--prefix", str(self.prefix))
@@ -67,8 +93,13 @@ class InstallClientTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(broker.is_symlink())
         self.assertFalse((self.prefix / "valetkey-broker-version").exists())
+        names = ("claude-remote", "valetkey-gh")
+        for name in names:
+            (self.prefix / name).unlink()  # simulate a client installed before these commands
         result = self.run_install("update", *args)
         self.assertEqual(result.returncode, 0, result.stderr)
+        for name in names:
+            self.assertEqual((self.prefix / name).resolve(strict=True), broker)
         self.assertIn("request", subprocess.check_output([broker, "--help"], text=True))
 
     def test_version_tools_leave_an_unrelated_relay_alone(self):
@@ -297,6 +328,17 @@ class T3OriginTests(unittest.TestCase):
             self.assertEqual(origin(), "http://127.0.0.1:3773")
 
 
+class ReleaseTests(unittest.TestCase):
+    def test_role_formulas_track_the_client_release(self):
+        version = (ROOT / "VERSION").read_text().strip()
+        for role in ("agent", "approver", "trusted-server"):
+            with self.subTest(role=role):
+                formula = (ROOT / f"Formula/valetkey-{role}.rb").read_text()
+                self.assertIn(f'tag: "v{version}"', formula)
+                for command in ("claude-remote", "valetkey-gh", "valetkey-bellhop"):
+                    self.assertEqual(f'=> "{command}"' in formula, role == "agent")
+
+
 class AptPackageTests(unittest.TestCase):
     """The .deb carries the installer and one command; its files are root-owned and not group-writable."""
 
@@ -312,7 +354,10 @@ class AptPackageTests(unittest.TestCase):
             deb = f"{out}/apt/valetkey_{version}_all.deb"
             listing = subprocess.check_output(["dpkg-deb", "-c", deb], text=True)
             for wanted in ("./usr/bin/valetkey-setup", "./usr/share/valetkey/install.sh",
-                           "./usr/share/valetkey/client/broker", "./usr/share/valetkey/broker/setup.sh"):
+                           "./usr/share/valetkey/client/broker", "./usr/share/valetkey/broker/setup.sh",
+                           *(f"./usr/share/valetkey/broker/brokerlib/{module}.py" for module in
+                             ("console", "connections", "inbox", "jobs", "native_sessions",
+                              "github", "github_ci", "workloads", "workload_page", "provider"))):
                 self.assertIn(wanted, listing)
             for unwanted in ("broker/tests", "testvm", "docs/", ".git"):
                 self.assertNotIn(unwanted, listing)

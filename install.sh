@@ -125,7 +125,7 @@ sys.exit(0 if good else 1)
   [ "$agent" = no ] || tools="valetkey-broker"
   install -d -m 755 "$prefix"
   for t in $tools; do
-    case $t in valetkey-broker) src=broker ;; valetkey-entry) src=vault-entry ;; *) src=$t ;; esac
+    case $t in valetkey-broker) src=broker ;; valetkey-entry) src="vault-entry" ;; *) src=$t ;; esac
     # A server's link to the version tool must go first, or install would write through it.
     if [ -L "$prefix/$t" ]; then rm -f "${prefix:?}/${t:?}"; fi
     install -m 755 "$repo/client/$src" "$prefix/$t"
@@ -138,6 +138,25 @@ sys.exit(0 if good else 1)
   remove_old_names "$prefix"
   install -d -m 755 "$prefix/../share/valetkey"
   install -m 644 "$repo/agents/credential-rules.md" "$prefix/../share/valetkey/credential-rules.md"
+  if [ -L "$prefix/valetkey-gh" ] && [ "$(readlink "$prefix/valetkey-gh")" = valetkey-broker ]; then
+    rm -f "${prefix:?}/valetkey-gh"
+  fi
+  if [ -L "$prefix/claude-remote" ] && [ "$(readlink "$prefix/claude-remote")" = valetkey-broker ]; then
+    rm -f "${prefix:?}/claude-remote"
+  fi
+  if [ "$agent" = yes ]; then
+    if [ -e "$prefix/valetkey-gh" ] || [ -L "$prefix/valetkey-gh" ]; then
+      warn "kept unrelated valetkey-gh executable"
+    else
+      ln -s valetkey-broker "$prefix/valetkey-gh"
+    fi
+    if [ -e "$prefix/claude-remote" ] || [ -L "$prefix/claude-remote" ]; then
+      warn "kept unrelated claude-remote executable"
+    else
+      ln -s valetkey-broker "$prefix/claude-remote"
+      ok "Optional native Remote Control launcher: claude-remote --help"
+    fi
+  fi
   # What `valetkey role` and `valetkey update` go by on this machine.
   local role=trusted-server
   [ "$owner" = no ] || role=approver
@@ -216,6 +235,12 @@ cmd_uninstall_client() {
   [ "${1:-}" = --prefix ] && prefix=${2:?--prefix needs a directory}
   remove_old_names "$prefix"
   if [ -L "$prefix/valetkey" ] && [ "$(readlink "$prefix/valetkey")" = valetkey-broker ]; then rm -f "${prefix:?}/valetkey"; fi
+  if [ -L "$prefix/valetkey-gh" ] && [ "$(readlink "$prefix/valetkey-gh")" = valetkey-broker ]; then
+    rm -f "${prefix:?}/valetkey-gh"
+  fi
+  if [ -L "$prefix/claude-remote" ] && [ "$(readlink "$prefix/claude-remote")" = valetkey-broker ]; then
+    rm -f "${prefix:?}/claude-remote"
+  fi
   rm -f "${prefix:?}/../share/valetkey/role"
   for t in valetkey-broker valetkey-entry valetkey-fnox-to-broker vault; do
     # Only our Python scripts: never a real HashiCorp vault binary of the same name.
@@ -436,7 +461,7 @@ cmd_update() {
     trusted-server) args=() ;;
     *) exec bash "$repo/client/install-version-tools" "$@" ;;  # a server: its own updater does the rest
   esac
-  user=${SUDO_USER:-$(id -un)} home=$HOME
+  user=${SUDO_USER:-root} home=$HOME
   if [ -n "${SUDO_USER:-}" ]; then home=$(getent passwd "$user" | cut -d: -f6); fi  # sudo: the user's, not root's
   HOME=$home XDG_CONFIG_HOME='' VALETKEY_AGENT_SETUP=1 cmd_client "${args[@]}" --prefix "$prefix"
   if [ "$(id -u)" = 0 ] && [ -d "$home/.config/valetkey" ]; then chown -R "$user": "$home/.config/valetkey"; fi

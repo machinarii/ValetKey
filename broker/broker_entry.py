@@ -36,7 +36,7 @@ from pathlib import Path
 DEFAULT_COLLECTIONS = {"local": "local-broker-collection", "infra": "infra-broker-collection"}
 
 if __package__:
-    from .brokerlib import access_check, approval_rpc, minted, oauth, sigv4
+    from .brokerlib import access_check, approval_rpc, console, inbox, minted, oauth, sigv4
     from .brokerlib import routes as routes_mod
     from .brokerlib.bwclient import Bw, BwError, value_of
     from .brokerlib.httpbase import BrokerHandler, BrokerServer
@@ -45,7 +45,7 @@ if __package__:
     from .broker_read import read_env_file
 else:  # installed as a script next to brokerlib/
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from brokerlib import access_check, approval_rpc, minted, oauth, sigv4
+    from brokerlib import access_check, approval_rpc, console, inbox, minted, oauth, sigv4
     from brokerlib import routes as routes_mod
     from brokerlib.bwclient import Bw, BwError, value_of
     from brokerlib.httpbase import BrokerHandler, BrokerServer
@@ -62,10 +62,6 @@ FIELDS = ("password", "notes")
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "entry-page.html")
 REQ_PATH = re.compile(r"^/v1/requests/(r_[a-z2-7]{10})(/value)?$")
 NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-class CodeError(str):
-    """An authenticator code the approval form shows under its button: wrong, or used already."""
-
-
 OUTCOME_STATUS = {"stored": 200, "replaced": 200, "verify-failed": 502, "bw-error": 503}
 
 
@@ -479,6 +475,8 @@ class Handler(BrokerHandler):
             link = (f'<p><a class="back" href="{html.escape(ctx["prefix"] + path)}">Try again</a></p>' if again else
                     "" if path == "/" else
                     f'<p><a class="back" href="{html.escape(ctx["prefix"])}/">Back to requests</a></p>')
+            if path in ("/login","/connections","/sessions","/logout"):
+                link = f'<p><a class="back" href="{html.escape(ctx["prefix"])}/login">Return to sign-in</a></p>'
             page = ctx["template"].replace("Credential entry", "Something went wrong").replace(
                 "{{result}}", "").replace("{{pending}}", result_note(f"Error {status}: {msg}") + link)
             self.send_bytes(status, page.encode(), "text/html; charset=utf-8")
@@ -494,17 +492,105 @@ class Handler(BrokerHandler):
             if not (key and self.client_address[0] == "127.0.0.1" and hmac.compare_digest(
                     provided, approval_rpc.proof(key, self.command, path, peer_ip(self)).encode())):
                 return self.deny("?", "approval", 403, "authenticated broker front required")
+        if path == "/v1/workload-check":
+            if self.command != "POST":
+                return self.send_empty(403)
+            body = self.read_body(1024)
+            if not body:
+                return self.send_empty(403)
+            result = self.approval_call("-", op="workload-check", body=json.loads(body))
+            if result is not None:
+                if result:
+                    return self.send_text(200, result)
+                self.send_empty(403)
+            return
         if path in ("/v1/suspect", "/v1/unsuspect"):
             return self.mark(path[len("/v1/"):])
         if path == "/v1/oauth-refresh":
             return self.mark("oauth-refresh")
+        if path == "/v1/github-authorize":
+            secret = ctx["loopback_secret"]
+            if (self.command != "POST" or self.client_address[0] != "127.0.0.1" or not secret
+                    or not hmac.compare_digest(self.headers.get("X-Broker-Loopback", "").encode(), secret.encode())):
+                return self.send_empty(403)
+            data = self.json_body("loopback", "github")
+            if data is None:
+                return
+            status, result = ctx["approval_rpc"](dict(op="github-authorize", peer=data.pop("peer"), body=data))
+            if status != 200:
+                return self.send_empty(status)
+            return self.send_json(200, result)
         if path == "/v1/mcp-tools":
             return self.tools_seen()
-        who = ctx["whois"].machine(peer_ip(self))
+        if self.headers.get("X-Broker-Workloads"):
+            who, tagged, _ = ctx["whois"].device(peer_ip(self))
+            owner = not tagged and who in ctx["owners"] and who not in ctx["agent_nodes"]
+        else:
+            who = ctx["whois"].machine(peer_ip(self))
+            owner = (who not in ctx["agent_nodes"]
+                     and ctx["whois"].owner_machine(peer_ip(self)) in ctx["owners"])
         if not who:
             return self.deny(who, "entry", 403, "unknown caller")
-        owner = (who not in ctx["agent_nodes"]
-                 and ctx["whois"].owner_machine(peer_ip(self)) in ctx["owners"])
+        forms = {"/submit": self.submit_form, "/replace": self.replace_form, "/ignore": self.ignore_form,
+                 "/remove": self.remove_request_form, "/remove-key": self.remove_key_form,
+                 "/oauth-app": self.oauth_app_form,
+                 "/ignore-similar": self.ignore_similar_form, "/ignore-expired": self.ignore_expired_form}
+        match = re.fullmatch(r"/(pair|approve)/([a-f0-9]{40})", path)
+        access = re.fullmatch(r"/access/(r_[a-z2-7]{10})", path)
+        start = re.fullmatch(r"/oauth/start/(r_[a-z2-7]{10})", path)
+        # Pairing bootstraps sign-in. OAuth returns verify the initiating session by state.
+        if (path in ("/", "/login", "/logout", "/sessions", "/connections", "/jobs", "/workloads")
+                or path in forms or access or start or (match and match[1] == "approve")):
+            if not owner:
+                return self.deny(who, "console", 403, "Approver device required")
+            if console.gate(self, who, path, parts.query):
+                return
+        if path == "/workloads":
+            if __package__:
+                from .brokerlib.workload_page import serve
+            else:
+                from brokerlib.workload_page import serve
+            return serve(self, who)
+        if path == "/jobs":
+            if self.command != "POST":
+                return self.deny(who,"jobs",405,"POST required")
+            return inbox.decide(self,who)
+        if path == "/v1/jobs":
+            if self.command != "POST" or who not in ctx["agent_nodes"]:
+                return self.deny(who,"jobs",403,"Agent request required")
+            body = self.body(who,"jobs","application/json",35000)
+            if body is not None:
+                answer = self.approval_call(who,op="agent-jobs",body=body)
+                if answer is not None:
+                    self.send_json(200,answer)
+                    self.audit(who,"jobs",200)
+            return
+        if path == "/v1/native-session":
+            if who not in ctx["agent_nodes"] or self.command != "POST":
+                return self.deny(who,"sessions",403,"Agent report required")
+            report = self.body(who,"sessions","application/json",256)
+            if report is not None:
+                answer = self.approval_call(who,op="native-report",report=report)
+                if answer is not None:
+                    self.send_json(200,answer)
+                    self.audit(who,"sessions",200)
+            return
+        if path == "/sessions":
+            if not owner:
+                return self.deny(who,"sessions",403,"Approver device required")
+            if __package__:
+                from .brokerlib.native_sessions import serve
+            else:
+                from brokerlib.native_sessions import serve
+            return serve(self,who)
+        if path == "/connections":
+            if not owner:
+                return self.deny(who,"connections",403,"Approver device required")
+            if __package__:
+                from .brokerlib.connections import serve
+            else:
+                from brokerlib.connections import serve
+            return serve(self, who)
         if path == "/v1/route-requests":
             if self.command != "POST":
                 return self.deny(who, "proposal", 405, "POST required")
@@ -531,17 +617,12 @@ class Handler(BrokerHandler):
                 self.send_json(200, grants)
                 self.audit(who, "bellhop", 200)
             return
-        match = re.fullmatch(r"/(pair|approve)/([a-f0-9]{40})", path)
         if match:
             if not owner:
                 return self.deny(who, "approval", 403, "approver device required")
             return self.approval_page(who, *match.groups())
-        access = re.fullmatch(r"/access/(r_[a-z2-7]{10})", path)
         if access:
-            if not owner:
-                return self.deny(who, "entry", 403, "not allowed")
             return self.only("GET", who, "entry") or self.access_page(who, access.group(1))
-        start = re.fullmatch(r"/oauth/start/(r_[a-z2-7]{10})", path)
         if start or path == "/oauth/callback":
             if not owner:
                 return self.deny(who, "oauth", 403, "not allowed")
@@ -552,10 +633,6 @@ class Handler(BrokerHandler):
             return self.create(who)
         if m and not m.group(2):
             return self.only("GET", who, f"request/{m.group(1)}") or self.show(who, m.group(1))
-        forms = {"/submit": self.submit_form, "/replace": self.replace_form, "/ignore": self.ignore_form,
-                 "/remove": self.remove_request_form, "/remove-key": self.remove_key_form,
-                 "/oauth-app": self.oauth_app_form,
-                 "/ignore-similar": self.ignore_similar_form, "/ignore-expired": self.ignore_expired_form}
         known = path in ("/v1/requests", "/v1/replace", "/") or path in forms or m
         if not known:
             return self.deny(who, "entry", 404, "not found")
@@ -575,19 +652,30 @@ class Handler(BrokerHandler):
     def approval_call(self, who, inline=False, **msg):
         """The worker's answer, or None once an error page is sent. With inline, a wrong or reused
         code comes back as a CodeError instead, for the form to show under its button."""
+        if msg["op"] == "native-sessions":
+            msg["session"] = self.console_session
         try:
             status, data = self.server.ctx["approval_rpc"](dict(peer=peer_ip(self), **msg))
         except (ValueError, OSError):
             return self.deny(who, "approval", 503, "approval worker unavailable; pair an approver device on the broker")
         if inline and status in (403, 429) and data in approval_rpc.CODE_ERRORS:
-            return CodeError(approval_rpc.CODE_ERRORS[data])
+            return console.CodeError(approval_rpc.CODE_ERRORS[data], status)
         if status != 200:
             return self.deny(who, "approval", status, data)
         return data
 
+    def owner_template(self, who, signed_in):
+        ctx = self.server.ctx
+        if not signed_in:
+            return ctx["template"]
+        prefix = html.escape(ctx["prefix"])
+        return ctx["template"].replace(console.header(prefix, ""),
+            console.header(prefix, "", console.logout_csrf(ctx, who)), 1)
+
     def approval_page(self, who, kind, rid):
         ctx = self.server.ctx
-        token = hmac.digest(ctx["page_token"].encode(), f"{who}/{kind}/{rid}".encode(), "sha256").hex()
+        current = self.console_session if kind == "approve" else ""
+        token = hmac.digest(ctx["page_token"].encode(), f"{who}/{kind}/{rid}/{current}".encode(), "sha256").hex()
         pairing, command, main, error = kind == "pair", False, "<main>", None
         title = "Pair your authenticator" if pairing else "Approve API access"
         if self.command not in ("GET", "POST"):
@@ -599,13 +687,16 @@ class Handler(BrokerHandler):
             if not hmac.compare_digest(form.get("token", "").encode(), token.encode()):
                 return self.deny(who, "approval", 403, "reload the review page")
             lasts = form.get("lasts", "0")
-            result = self.approval_call(who, op="reject", id=rid) if form.get("reject") and not pairing else \
-                self.approval_call(who, op="pair-confirm" if pairing else "approve", id=rid, inline=True,
-                                   code=form.get("code", ""),
-                                   **({} if pairing else {"lasts": int(lasts) if lasts.isdecimal() and len(lasts) < 9 else -1}))
+            if pairing:
+                result = self.approval_call(who, op="pair-confirm", id=rid, inline=True, code=form.get("code", ""))
+            elif form.get("reject"):
+                result = self.approval_call(who, op="reject", id=rid, session=current)
+            else:
+                duration = int(lasts) if lasts.isdecimal() and len(lasts) < 9 else -1
+                result = self.approval_call(who, op="approve", id=rid, session=current, lasts=duration)
             if result is None:
                 return
-            if isinstance(result, CodeError):  # the same page again, the message under the button
+            if isinstance(result, console.CodeError):  # the same page again, the message under the button
                 error = str(result)
         if self.command == "POST" and not error:
             # The whole page is the answer: a drawn mark, the result as the heading, one sentence, one button.
@@ -615,7 +706,8 @@ class Handler(BrokerHandler):
             main = '<main class="seal">'
             card = confirmation_content(ctx, names, hint, rejected=no)
         else:
-            data = self.approval_call(who, op="pair-view" if pairing else "review", id=rid)
+            data = (self.approval_call(who, op="pair-view", id=rid) if pairing else
+                    self.approval_call(who, op="review", id=rid, session=current))
             if data is None:
                 return
             show_form = True
@@ -854,6 +946,7 @@ class Handler(BrokerHandler):
                           "Approve this install" if command == "install" else
                           "Approve this tool list" if command == "tools" else
                           "Approve this command" if command else "Approve this route")
+                described = ' aria-describedby="code-error"' if error else ""
                 # One wrapper for the request and the form: on a wide screen they sit side by side.
                 card = ('<div class="approve">' + card
                         + f'<form method="post" action="{html.escape(ctx["prefix"])}/{kind}/{rid}">'
@@ -864,18 +957,17 @@ class Handler(BrokerHandler):
                           '<label for="lasts">Access lasts</label><select id="lasts" name="lasts">'
                           + "".join(f'<option value="{n}">{html.escape(text[0].upper() + text[1:])}</option>'
                                     for n, text in approval_rpc.LASTS.items()) + "</select>") +
-                         '<label id="code-label" for="code">Authenticator code</label>'
+                         ("" if not pairing else '<label id="code-label" for="code">Authenticator code</label>'
                          '<input id="code" class="code" type="password" '
                          'inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" '
-                         f'name="code" required{' aria-describedby="code-error"' if error else ""}>'
+                         f'name="code" required{described}>') +
                          f'<button class="wide" type="submit" aria-live="polite">'
                          f'<span class="spin" aria-hidden="true"></span>{button}</button>'
                          + (f'<p class="code-error" id="code-error" role="alert">{html.escape(error)}</p>'
                             if error else "")
-                         # Saying no takes no code: formnovalidate lets it through with the code empty.
                          + ("" if pairing else '<button class="wide quiet" type="submit" name="reject" value="1" '
                             'formnovalidate>Reject</button>') + '</form></div>')
-        page = ctx["template"].replace("Credential entry", title).replace("<main>", main).replace(
+        page = self.owner_template(who, current).replace("Credential entry", title).replace("<main>", main).replace(
             "{{result}}", "").replace("{{pending}}", card)
         self.send_bytes(200, page.encode(), "text/html; charset=utf-8")
         self.audit(who, kind, 403 if error else 200)
@@ -980,7 +1072,8 @@ class Handler(BrokerHandler):
         now, waiting = ctx["clock"](), ctx["oauth_pending"]
         for old in [t for t, p in waiting.items() if p["until"] <= now] + list(waiting)[:-20]:
             waiting.pop(old, None)
-        waiting[ticket] = dict(pending, rid=rid, who=who, until=now + oauth.PENDING_FOR)
+        waiting[ticket] = dict(pending, rid=rid, who=who, until=now + oauth.PENDING_FOR,
+                               console_session=self.console_session)
         self.see_other(who, route, address, "sign-in started")
 
     def oauth_app_form(self, who):
@@ -1012,6 +1105,12 @@ class Handler(BrokerHandler):
         if not pending or pending["until"] <= ctx["clock"]() or pending["who"] != who:
             return self.deny(who, "oauth", 400, "this sign-in was not started from this device, or took longer "
                              "than ten minutes; start it again from the entry page")
+        # SameSite=Strict can omit the cookie on a cross-site return. Keep it server-side.
+        check = self.approval_call(who, op="console-check", session=pending.pop("console_session", ""))
+        if check is None:
+            return
+        if check.get("signed_in") is not True:
+            return self.deny(who, "oauth", 403, "Session expired. Sign in and restart the service connection.")
         rid = pending["rid"]
         route = f"request/{rid}"
         if not q.get("code"):
@@ -1126,7 +1225,7 @@ class Handler(BrokerHandler):
         r = self.server.ctx["store"].get(rid)
         if not r or r.status not in ("stored", "replaced"):
             return self.deny(who, f"request/{rid}", 404, "no stored key with this id")
-        text = render_access_page(self.server.ctx, r)
+        text = render_access_page(self.server.ctx, r, self.owner_template(who, self.console_session))
         self.send_bytes(200, text.encode(), "text/html; charset=utf-8")
         self.audit(who, f"request/{rid}", 200, "access")
 
@@ -1225,6 +1324,7 @@ class Handler(BrokerHandler):
 
     def page(self, who, query):
         ctx = self.server.ctx
+        current = self.console_session
         q = urllib.parse.parse_qs(query)
         result = q.get("result", [""])[0][:MAX_RESULT]
         rid = q.get("for", [""])[0]
@@ -1237,10 +1337,14 @@ class Handler(BrokerHandler):
         lists, placed = render_lists(ctx, result, rid)
         try:  # bellhop proposals wait here too: an update comes from a timer, so nobody sends its link
             # A short wait: the worker does one thing at a time, and this page must not hang on it.
-            status, waiting = ctx["approval_rpc"](dict(peer=peer_ip(self), op="pending"), timeout=3)
+            status, waiting = ctx["approval_rpc"](dict(peer=peer_ip(self), op="pending", session=current), timeout=3)
         except (ValueError, OSError):
             status, waiting = 503, None
-        if status == 200 and isinstance(waiting, list) and waiting:
+        approvals = ""
+        if status != 200 or not isinstance(waiting, list):
+            approvals = ('<p class="flag" role="alert">Could not load route and tool approvals. '
+                         f'<a href="{html.escape(ctx["prefix"])}/">Refresh requests</a> to try again.</p>')
+        elif waiting:
             def line(p):
                 # Like every card on these pages: the name as the heading, the facts as rows with
                 # a line between them, and the main button under them at the right.
@@ -1253,6 +1357,9 @@ class Handler(BrokerHandler):
                 elif "code" in s:
                     name = "broker" if s["code"] == "broker" else p["node"]
                     rows = [("Update", e(f'ValetKey {s["from"][:7] or "(not known)"} to {s["to"][:7]}'))]
+                elif "bellhop" not in s:
+                    name = "API route " + s.get("join",s.get("name",""))
+                    rows = [("Requested by",e(p["node"])),("Provider",e(s["upstream"]))]
                 elif s["bellhop"] == "update":
                     name, rows = p["node"], [("Update", e(f'{s["tool"]} {s["from"]} to {s["to"]}'))]
                 elif s["bellhop"] == "install":
@@ -1267,11 +1374,22 @@ class Handler(BrokerHandler):
                         + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in rows)
                         + f'</dl><div class="actions"><a class="button" aria-label="Review {e(name)}" '
                         f'href="{e(ctx["prefix"])}/approve/{p["id"]}">Review</a></div></li>')
-            lists = ("<h2>Waiting for your approval</h2><ul>" + "".join(map(line, waiting)) + "</ul>"
-                     + lists.replace(EMPTY_STATE, ""))  # something does wait: no "Nothing is waiting"
+            approvals = "<h2>Waiting for your approval</h2><ul>" + "".join(map(line, waiting)) + "</ul>"
+        data = self.approval_call(who,op="owner-jobs",session=current,body={"action":"inbox"})
+        if data is None:
+            return
+        empty = not (data.get("enrollment_error") or approvals or lists
+                     or any(row["state"] == "pending" for row in data["jobs"]))
+        lists = inbox.render(ctx, current, data, approvals=approvals, credentials=lists)
+        if empty:
+            lists = empty_state("Nothing is waiting", "You have no pending decisions.") + lists
+        if self.headers.get("X-Broker-Workloads") == "pass":
+            lists = f'<p><a href="{html.escape(ctx["prefix"])}/workloads">Agent access and history</a></p>' + lists
         parts = {"pending": lists, "result": (
             result_note(result) if result and not placed else "")}
-        text = re.sub(r"\{\{(pending|result)\}\}", lambda m: parts[m.group(1)], ctx["template"])
+        template = self.owner_template(who, current)
+        template = template.replace("Credential entry", "Requests")
+        text = re.sub(r"\{\{(pending|result)\}\}", lambda m: parts[m.group(1)], template)
         self.send_bytes(200, text.encode(), "text/html; charset=utf-8")
         self.audit(who, "entry", 200)
 
@@ -1334,9 +1452,9 @@ def confirmation_content(ctx, message, hint="", rejected=False):
             + (f'<p class="hint">{hint}</p>' if hint else ""))
 
 
-def render_access_page(ctx, r):
+def render_access_page(ctx, r, template):
     # Its heading lives inside the confirmation section, above the separate access details.
-    return (ctx["template"].replace("<h1>Credential entry</h1>", "")
+    return (template.replace("<h1>Credential entry</h1>", "")
             .replace("Credential entry", "Key stored").replace("{{result}}", "")
             .replace("{{pending}}", render_access(ctx, r)))
 
@@ -1425,13 +1543,13 @@ def age_text(seconds):
     return f"{s // 86400} d ago"
 
 
-# Nothing waits: two gusts of wind and a leaf, an empty place. Left out when approvals wait.
-EMPTY_STATE = ('<section class="empty-state" aria-labelledby="empty-title">'
+def empty_state(title, hint):
+    return ('<section class="empty-state" aria-labelledby="empty-title">'
                '<svg viewBox="0 0 24 24" aria-hidden="true">'
                '<path d="M3 9h8.5a2.5 2.5 0 1 0-2.5-2.5"/><path d="M3 13h12a2.5 2.5 0 1 1-2.5 2.5"/><path d="M5 17h3.5"/>'
                '<path d="M15.5 10c.3-2.7 2.1-4.3 5.5-4.5-.1 3.3-2.1 4.8-5.5 4.5Z"/><path d="M15.5 10l3-2.5"/></svg>'
-               '<h2 id="empty-title">Nothing is waiting</h2>'
-               '<p>When an agent asks for a key, it appears here.</p></section>')
+            f'<h2 id="empty-title">{html.escape(title)}</h2>'
+            f'<p>{html.escape(hint)}</p></section>')
 
 
 def render_lists(ctx, result="", rid=""):
@@ -1441,7 +1559,7 @@ def render_lists(ctx, result="", rid=""):
     hidden = f'<input type="hidden" name="token" value="{token}">'
     expiry = default_expiry(now)
     tomorrow = (datetime.date.fromtimestamp(now) + datetime.timedelta(days=1)).isoformat()
-    out = ['<h2>Waiting for a value</h2>']
+    out = []
     pending = ctx["store"].pending()
     note = result_note(result) if result else ""
     placed = False
@@ -1450,10 +1568,8 @@ def render_lists(ctx, result="", rid=""):
     done = ctx["store"].get(rid) if result and rid else None
     cards = sorted(pending + ([done] if done and done.status != "pending" else []),
                    key=lambda r: r.created)
-    if not cards:
-        out = [EMPTY_STATE]
-    else:
-        out.append("<ul>")
+    if cards:
+        out.append("<h2>Credential requests</h2><ul>")
     for r in cards:
         if r.status != "pending":
             ok = " active" if r.status in ("stored", "replaced") else ""
@@ -1682,9 +1798,18 @@ def build_server(args, **overrides):
     bw_env = {k: v for k, v in read_env_file(args.bw_env_file).items() if k != "BW_SESSION"}
     with open(PAGE) as f:
         template = f.read()
+    if __package__:
+        from .brokerlib.connections import STYLE
+    else:
+        from brokerlib.connections import STYLE
+    if __package__:
+        from .brokerlib.console import header, THEME, DIGITS
+    else:
+        from brokerlib.console import header, THEME, DIGITS
+    template = template.replace("{{navigation}}",header(html.escape(args.public_prefix.rstrip("/")),"")).replace("{{theme}}",THEME).replace("{{digits}}",DIGITS)
     def hashes(tag):
         return " ".join("'sha256-" + base64.b64encode(hashlib.sha256(s.encode()).digest()).decode() + "'"
-                        for s in re.findall(f"<{tag}>(.*?)</{tag}>", template, re.S))
+                        for s in re.findall(f"<{tag}>(.*?)</{tag}>", template + "<style>" + STYLE + "</style>", re.S))
     csp = ("default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; "
            f"script-src {hashes('script')}; style-src {hashes('style')}")
     clock = overrides.pop("clock", time.time)

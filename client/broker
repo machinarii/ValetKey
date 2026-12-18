@@ -36,7 +36,7 @@ def _broker_url():
 
 # Keep the version in the executable so copied clients and Homebrew symlinks identify themselves.
 # The install test checks it against the repository VERSION.
-CLIENT_VERSION = "0.7.5"
+CLIENT_VERSION = "0.8.1"
 TAGS_URL = "https://api.github.com/repos/machinarii/valetkey/tags"
 STABLE_TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 BASE = ""
@@ -288,7 +288,7 @@ def cmd_check(a):
         res = json.loads(text)
     except ValueError:
         sys.exit("valetkey-broker: check failed (bad response)")
-    if not isinstance(res, dict) or any(v not in ("ok", "missing", "not-allowed") for v in res.values()):
+    if not isinstance(res, dict) or any(v not in ("ok", "missing", "not-allowed", "external") for v in res.values()):
         sys.exit("valetkey-broker: check failed (bad response)")
     bad = False
     for n in a.names:
@@ -450,6 +450,8 @@ def cmd_model(a):
 
 # One line per command: the same text in `--help`, in each command's own help and in the docs.
 SUMMARY = {
+    "access": "request a scoped machine job",
+    "gh": "use a GitHub App route without a local token",
     "update": "update ValetKey here; shows what changes and asks first",
     "role": "print this machine's role",
     "version": "print the installed version (works offline)",
@@ -467,7 +469,7 @@ SUMMARY = {
 }
 GROUPS = [("this machine", ["update", "role", "version", "latest-version"]),
           ("keys, by name (a value never passes through this command)", ["check", "request", "status", "backups"]),
-          ("routes", ["request-route", "join-route", "model"]),
+          ("routes", ["access", "request-route", "join-route", "model", "gh"]),
           ("updates of ValetKey, Vaultwarden and bellhop tools", ["updates"]),
           ("setup and rules", ["set-url", "guide"])]
 UPDATER_WORDS = [("setup REPOSITORY", "say where updates come from (once)"),
@@ -477,7 +479,8 @@ SERVER_WORDS = {"bellhop": UPDATER_WORDS, "broker": UPDATER_WORDS + [
     ("routes check|install", "check the route files; apply them"),
     ("login ORG EMAIL", "sign a broker service in to the vault (hidden prompt)"),
     ("check [ORG]", "lock state, items, routes, services, recent audit lines"),
-    ("approval pair DEVICE", "pair an approver device's authenticator")]}
+    ("approval pair DEVICE", "pair an approver device's authenticator"),
+    ("approval password", "set or reset the owner password for all paired devices")]}
 EXAMPLES = {
     "update": "  {p} update                    on an agent or approver machine: says how it is updated\n"
               "  sudo {p} update               on the broker or the bellhop: shows the commits, asks y or n\n"
@@ -485,7 +488,7 @@ EXAMPLES = {
               "  sudo {p} update --role bellhop\n\n"
               "There is no --yes: nothing fetched runs before you answer y at this machine's own console.",
     "check": "  {p} check local github-token\n  {p} check infra deploy-key-app-prod sentry-token\n\n"
-             "Prints ok, missing or not-allowed per name. Exit status 1 unless every name is ok.\n"
+             "Prints ok, missing, external or not-allowed per name. Exit status 1 unless every name is ok.\n"
              "ok means a value is stored and this machine may use it, not that the service accepts it.",
     "request": '  {p} request github-token --org local --purpose "GitHub API, build agent"\n'
                '  {p} request notes-oauth --org local --purpose "Notes MCP" --oauth https://mcp.example.com/mcp\n\n'
@@ -531,7 +534,144 @@ def top_help(server):
     return "\n".join(out) + "\n"
 
 
+def add_access(sub):
+    access = command(sub, "access")
+    actions = access.add_subparsers(dest="action",required=True)
+    for name, choices in (("health",None),("service",None),("command",("disk-check","clock-sync")),
+                          ("automation",("health","disk-check","clock-sync")),("resource",("cpu","gpu")),
+                          ("transfer",None)):
+        parser = actions.add_parser(name)
+        parser.add_argument("target")
+        if name=="transfer":
+            parser.add_argument("artifact", help="public .bin file name in the outbox")
+        elif name!="health":
+            parser.add_argument("scope",choices=choices)
+        if name=="automation":
+            parser.add_argument("--minutes",type=int,choices=(5,15,30),default=15)
+    actions.add_parser("status").add_argument("id")
+    upload = actions.add_parser("upload")
+    upload.add_argument("id")
+    upload.add_argument("artifact")
+    worker = actions.add_parser("work",help="accept one approved job on this machine")
+    worker.add_argument("--accept",action="append",required=True,
+                        help="exact operation, e.g. health, service:ssh.service or command:disk-check")
+    worker.add_argument("--watch",action="store_true",help="repeat every 30 seconds until stopped")
+    access.set_defaults(fn=cmd_access)
+
+
+def job_call(**body):
+    status, text = call("POST","/entry/v1/jobs",body)
+    if status != 200:
+        sys.exit(f"Machine request failed ({status}). Check enrollment, approval and task scope.")
+    return json.loads(text)
+
+
+def artifact_file(name, receive=False):
+    # No remote paths, links or existing destination files. Only publish non-sensitive data.
+    import stat
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}\.bin",name):
+        sys.exit("Choose a simple .bin name in the ValetKey outbox")
+    folder = Path.home()/".local/share/valetkey"/("inbox" if receive else "outbox")
+    folder.mkdir(mode=0o700,parents=True,exist_ok=True)
+    directory = os.open(folder,os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        mode = os.O_CREAT|os.O_WRONLY|os.O_EXCL if receive else os.O_RDONLY|os.O_NONBLOCK
+        fd = os.open(name,mode|os.O_NOFOLLOW,0o600,dir_fd=directory)
+    finally:
+        os.close(directory)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_uid!=os.getuid():
+        os.close(fd)
+        raise ValueError("Expected a regular, user-owned artifact")
+    return os.fdopen(fd,"wb" if receive else "rb")
+
+
+def run_job(job, accept):
+    import base64
+    import hashlib
+    import shutil
+    import subprocess
+    kind, scope = job["kind"],job["scope"]
+    operation = kind if kind in ("transfer","health") else kind+":"+scope
+    if operation not in accept:
+        return "failed"
+    if kind=="transfer":
+        raw = base64.b64decode(job["data"],validate=True)
+        if not 0<len(raw)<=24576 or len(raw)!=job["size"] or hashlib.sha256(raw).hexdigest()!=scope:
+            return "failed"
+        with artifact_file(scope+".bin",receive=True) as f:
+            f.write(raw)
+        return "received"
+    if kind=="resource" and scope in ("cpu","gpu"):
+        return "reserved"  # cooperative slot only, never a hardware or shell grant
+    def probe(argv):
+        return subprocess.run(argv,env={"PATH":"/usr/bin:/bin","LC_ALL":"C"},stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=5,check=False)
+    if kind=="service" and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}\.service",scope):
+        result = probe(["/usr/bin/systemctl","is-active","--",scope])
+        return {0:"active",3:"inactive"}.get(result.returncode,"unknown")
+    if kind not in ("automation","command","health"):
+        return "failed"
+    if kind=="health" or scope=="health":
+        return "busy" if os.getloadavg()[0] > (os.cpu_count() or 1) else "online"
+    if scope=="disk-check":
+        usage = shutil.disk_usage("/")
+        return "low" if usage.free < usage.total/10 else "ok"
+    if scope=="clock-sync":
+        result = probe(["/usr/bin/timedatectl","show","-p","NTPSynchronized","--value"])
+        if result.returncode==0 and result.stdout.strip() in (b"yes",b"no"):
+            return "synced" if result.stdout.strip()==b"yes" else "unsynced"
+    return "failed"
+
+
+def cmd_access(a):
+    import base64
+    import hashlib
+    import subprocess
+    if role()!="agent":
+        sys.exit("Machine requests require an agent installation")
+    action = a.action
+    try:
+        if action=="work":
+            while True:
+                job = job_call(action="claim",accept=a.accept)["job"]
+                if job:
+                    try:
+                        result = run_job(job,a.accept)
+                    except (OSError,ValueError,subprocess.TimeoutExpired):
+                        result = "failed"
+                    job_call(action="finish",id=job["id"],claim=job["claim"],result=result)
+                    print(job["id"],result,flush=True)
+                if not a.watch:
+                    return
+                time.sleep(30)
+        if action=="status":
+            response = job_call(action=action,id=a.id)
+        elif action in ("transfer","upload"):
+            with artifact_file(a.artifact) as f:
+                raw = f.read(24577)
+            if not 0<len(raw)<=24576:
+                sys.exit("Choose a public artifact of 1–24576 bytes")
+            digest = hashlib.sha256(raw).hexdigest()
+            if action=="transfer":
+                response = job_call(action="request",kind=action,target=a.target,size=len(raw),scope=digest)
+            else:
+                current = job_call(action="status",id=a.id)
+                if current["kind"]!="transfer" or current["state"]!="approved" or current["scope"]!=digest:
+                    sys.exit("This exact artifact needs approval before upload")
+                response = job_call(action="upload",id=a.id,data=base64.b64encode(raw).decode())
+        else:
+            response = job_call(action="request",kind=action,target=a.target,scope=getattr(a,"scope",""),
+                                interval=getattr(a,"minutes",0)*60)
+    except (ValueError,OSError,KeyError):
+        sys.exit("Check the local artifact, request and broker version")
+    print(json.dumps(response,sort_keys=True))
+    if response.get("state")=="pending":
+        print("Owner review:",BASE+"/entry/")
+
+
 def add_client_commands(sub):
+    add_access(sub)
     model = command(sub, "model")
     model.add_argument("--org", choices=("local", "infra"), default="local")
     model.add_argument("client", choices=("claude", "codex"))
@@ -606,11 +746,273 @@ def add_client_commands(sub):
     s.set_defaults(fn=cmd_status)
 
 
+def native_report(binary, env):
+    """Claude owns its session. Only project recognized status fields."""
+    import datetime
+    import subprocess
+    unknown = {"method":"unknown", "expiry":0}
+    try:
+        result = subprocess.run([binary,"auth","status"],env=env,stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=15)
+        if result.returncode not in (0,1) or len(result.stdout)>65536:
+            return unknown
+        data = json.loads(result.stdout)
+        if data.get("loggedIn") is False:
+            return {"method":"none","expiry":0}
+        method = data.get("authMethod")
+        if result.returncode or data.get("loggedIn") is not True or method not in (
+                "claude.ai","oauth_token","api_key","api_key_helper","third_party"):
+            return unknown
+        expiry = 0
+        value = data.get("loginExpiresAt")
+        if method == "claude.ai" and value is not None:
+            if type(value) is int:
+                expiry = value // 1000 if value > 10**12 else value
+            else:
+                date = datetime.datetime.fromisoformat(value.replace("Z","+00:00"))
+                if not date.tzinfo:
+                    return unknown
+                expiry = int(date.timestamp())
+            if not 0 < expiry <= 4102444800:
+                return unknown
+        return {"method":method,"expiry":expiry}
+    except (OSError,subprocess.TimeoutExpired,ValueError,TypeError,AttributeError,OverflowError,RecursionError):
+        return unknown
+
+
+def remote(argv):
+    global BASE
+    parser = argparse.ArgumentParser(prog="claude-remote", allow_abbrev=False,
+        description="Use native Claude.ai sign-in for an owner-approved Remote Control launch.")
+    parser.add_argument("--binary",default=os.environ.get("CLAUDE_NATIVE_BIN"),
+                        help="absolute native Claude executable path (or set CLAUDE_NATIVE_BIN)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--status",action="store_true",help="report sign-in status without launching")
+    mode.add_argument("--watch",action="store_true",help="report every five minutes and notify on changes")
+    args = parser.parse_args(argv)
+    if role() != "agent":
+        sys.exit("claude-remote requires an agent installation")
+    BASE = _broker_url()
+    if not BASE.startswith("https://") or not good_addr(BASE):
+        sys.exit("Configure the HTTPS broker before running claude-remote")
+    if not args.binary or not os.path.isabs(args.binary):
+        parser.error("Select the native executable with --binary. Do not select a token launcher.")
+    binary = Path(args.binary).resolve()
+    # Do not accidentally invoke a shell shim which fetches a setup token.
+    try:
+        if not binary.is_file() or not os.access(binary,os.X_OK):
+            raise ValueError
+        with binary.open("rb") as source:
+            if source.read(4) not in (b"\x7fELF",b"\xcf\xfa\xed\xfe",b"\xca\xfe\xba\xbe",b"\xca\xfe\xba\xbf"):
+                raise ValueError
+    except (OSError, ValueError):
+        sys.exit("Select the native Linux or macOS Claude binary, not a script")
+    # Start clean. In particular no token, API key, alternate provider or endpoint overrides.
+    env = {k:os.environ[k] for k in ("HOME","USER","LOGNAME","PATH","SHELL","LANG","TERM","TMPDIR",
+           "LC_ALL","COLORTERM","XDG_RUNTIME_DIR","DBUS_SESSION_BUS_ADDRESS") if k in os.environ}
+    last = None
+    while True:
+        report = native_report(str(binary),env)
+        try:
+            status, body = call("POST","/entry/v1/native-session",report,timeout=10)
+            policy = json.loads(body) if status==200 else {}
+            now = policy["now"]
+            until = policy["until"]
+            if type(now) is not int or type(until) is not int:
+                raise ValueError
+            allowed = policy["allowed"] is True and now < until <= now+3600
+        except (SystemExit,KeyError,TypeError,ValueError,RecursionError):
+            if not args.watch:
+                sys.exit("No launch permission confirmed. Check broker connectivity and enrollment.")
+            note = "Broker unavailable. Session report could not be delivered."
+        else:
+            expiry = report["expiry"]
+            if report["method"] != "claude.ai":
+                note = "Native login unavailable ("+report["method"]+"). Check native Claude Code sign-in."
+                allowed = False
+            elif expiry and expiry<=now:
+                note = "Native login expired. Reauthenticate in native Claude Code."
+                allowed = False
+            elif expiry and expiry-now<=86400:
+                note = "Native login expires within 24 hours. Reauthenticate soon."
+            else:
+                note = "Native login available." if expiry else "Native login available. Expiry unknown."
+            note += " Launch allowed." if allowed else " Launch blocked."
+            if not args.watch:
+                print(note,flush=True)
+                if args.status:
+                    return
+                if not allowed:
+                    sys.exit("Ask the owner to review Claude sessions on the broker entry page.")
+                os.execve(str(binary),[str(binary),"remote-control"],env)
+        if note != last:
+            print(note,file=sys.stderr,flush=True)
+            last = note
+        time.sleep(300)
+
+
+def github_watch(path, data, interval, timeout, stop_on_failure):
+    """Only poll read operations. Every poll goes through current machine policy."""
+    if data["op"] not in ("pr checks", "run checks"):
+        raise ValueError("watch requires a read operation")
+    deadline = time.monotonic() + timeout
+    previous = None
+    notified = set()
+    errors = 0
+
+    def emit(event, **fields):
+        print(json.dumps(dict(event=event, repo=data["repo"], number=data["number"],
+                              kind=data["op"].split()[0], **fields)), flush=True)
+
+    def stop(message):
+        print(message, file=sys.stderr)
+        sys.exit(2)
+
+    while time.monotonic() < deadline:
+        try:
+            status, text = call("POST", path, data, timeout=min(60, max(1, deadline-time.monotonic())))
+        except SystemExit:
+            status = 503
+        if status == 429 or 500 <= status < 600:
+            errors += 1
+            previous = None
+            if errors == 1:
+                emit("unavailable", status=status)
+            if errors >= 3:
+                stop("CI monitor unavailable after three attempts")
+        elif status != 200:
+            stop(f"CI monitor stopped (HTTP {status}). Check route and permissions.")
+        else:
+            errors = 0
+            try:
+                snapshot = json.loads(text)
+                state = snapshot["state"]
+                if state not in ("passed", "failed", "changed", "closed", "pending", "skipped"):
+                    raise ValueError
+                runs = snapshot["runs"]
+                if not isinstance(runs, list) or (state in ("passed", "failed") and not runs):
+                    raise ValueError
+                for run in runs:
+                    if any(type(run[k]) is not int or run[k] <= 0 for k in ("id", "attempt")):
+                        raise ValueError
+                    if state == "failed" and run["conclusion"] not in (None, "success", "neutral", "skipped"):
+                        key = (run["id"], run["attempt"])
+                        if key not in notified:
+                            notified.add(key)
+                            print(f"CI failed on run {key[0]}, attempt {key[1]}. "
+                                  f"Use run checks {key[0]} on the same route and repository.",
+                                  file=sys.stderr, flush=True)
+            except (KeyError, ValueError, TypeError, RecursionError):
+                stop("CI monitor stopped. Invalid broker response.")
+            # A second identical green result gives newly scheduled workflows time to appear.
+            if state == "passed" and snapshot == previous:
+                emit("passed", snapshot=snapshot)
+                return
+            if snapshot != previous:
+                event = "confirming" if state == "passed" else state
+                emit(event, snapshot=snapshot)
+                if state == "failed" and stop_on_failure:
+                    sys.exit(1)
+                if state == "closed":
+                    sys.exit(3)
+                previous = snapshot
+        time.sleep(max(0, min(deadline - time.monotonic(), interval * 2**errors)))
+    emit("timeout")
+    sys.exit(124)
+
+
+def github_command(argv):
+    global BASE
+    name = "valetkey-gh" if Path(sys.argv[0]).name == "valetkey-gh" else PROG + " gh"
+    parser = argparse.ArgumentParser(prog=name, allow_abbrev=False,
+        description=SUMMARY["gh"][0].upper() + SUMMARY["gh"][1:] + ".",
+        epilog="Select an approved --route or set VALETKEY_GITHUB_ROUTE. Merge requires --match-head-commit. "
+               "Release requires --target. Both take a full SHA. --log-failed shows step numbers only. "
+               "Use pr checks N or run checks ID for a snapshot, pr watch N or run watch ID for changes. "
+               "run rerun ID --failed --attempt N --sha SHA requires one owner approval.")
+    parser.add_argument("--route", default=os.environ.get("VALETKEY_GITHUB_ROUTE"))
+    parser.add_argument("-R", "--repo", required=True, metavar="OWNER/REPO")
+    parser.add_argument("group", choices=["repo", "issue", "pr", "run", "branch", "release"])
+    parser.add_argument("action", choices=["list", "view", "create", "comment", "merge", "checks", "watch", "rerun"])
+    parser.add_argument("argument", nargs="?", help="issue, PR or run number, branch name or release tag")
+    for name in ("head", "base", "title", "body", "sha", "match-head-commit", "target"):
+        parser.add_argument("--" + name, default=argparse.SUPPRESS)
+    parser.add_argument("--log-failed", action="store_true", default=argparse.SUPPRESS)
+    parser.add_argument("--attempt", type=int, default=argparse.SUPPRESS, help="failed attempt number")
+    parser.add_argument("--failed", action="store_true", default=argparse.SUPPRESS,
+                        help="rerun failed jobs and their dependents only")
+    parser.add_argument("--interval", type=int, default=argparse.SUPPRESS,
+                        help="watch poll interval in seconds (30–600, default 120)")
+    parser.add_argument("--timeout", type=int, default=argparse.SUPPRESS,
+                        help="watch deadline in seconds (longer than interval, up to 86400, default 3600)")
+    parser.add_argument("--exit-on-failure", action="store_true", default=argparse.SUPPRESS,
+                        help="return status 1 on the first failure instead of waiting for a passing run")
+    args = vars(parser.parse_intermixed_args(argv))
+    route, repo = args.pop("route"), args.pop("repo")
+    if not route or not re.fullmatch("[a-z0-9][a-z0-9-]{0,62}", route):
+        parser.error("choose a GitHub App route with --route")
+    op = args.pop("group") + " " + args.pop("action")
+    arg = args.pop("argument")
+    watching = op in ("pr watch", "run watch")
+    if watching:
+        op = op.replace("watch", "checks")
+        interval = args.pop("interval", 120)
+        timeout = args.pop("timeout", 3600)
+        stop = args.pop("exit_on_failure", False)
+        if not (30 <= interval <= 600 and interval < timeout <= 86400):
+            parser.error("use a 30–600 second interval and a longer timeout up to 86400 seconds")
+    if op == "run rerun":
+        if not args.pop("failed", False) or not 0 < args.get("attempt", 0) < 10**18:
+            parser.error("rerun requires --failed and a positive --attempt")
+        if not re.fullmatch("[0-9a-f]{40}", args.get("sha", "")):
+            parser.error("rerun requires --sha with a full commit ID")
+    data = dict(op=op, repo=repo)
+    if op in ("pr view", "pr comment", "pr merge", "issue view", "issue comment", "run view",
+              "pr checks", "run checks", "run rerun"):
+        if not arg or not re.fullmatch("[1-9][0-9]{0,17}", arg):
+            parser.error("provide a positive number")
+        data["number"] = int(arg)
+    elif op in ("release create", "branch create") and arg:
+        data["tag" if op == "release create" else "branch"] = arg
+    elif arg or op not in ("pr create", "pr list", "repo view", "issue list", "run list"):
+        parser.error("unsupported command or missing argument")
+    if op == "run view" and args.pop("log_failed", False):
+        data["op"] = "run failed"
+    if op == "pr create":
+        args.setdefault("body", "")
+    required = {"pr create": "head base title body", "pr merge": "match_head_commit",
+                "pr comment": "body", "issue comment": "body", "branch create": "sha",
+                "release create": "target", "run rerun": "attempt sha"}.get(op, "").split()
+    if set(args) != set(required):
+        parser.error("expected options " + (" ".join("--" + k.replace("_", "-") for k in required) or "(none)"))
+    for key, value in args.items():
+        data[{"head": "branch", "target": "sha", "match_head_commit": "sha"}.get(key, key)] = value
+    BASE = _broker_url()
+    if not BASE.startswith("https://") or not good_addr(BASE):
+        sys.exit("Configure the HTTPS broker before running valetkey-gh")
+    path = f"/local/{route}/github"
+    if watching:
+        return github_watch(path, data, interval, timeout, stop)
+    status, text = call("POST", path, data, timeout=60)
+    if status == 202:
+        rid = json.loads(text)["id"]
+        sys.exit(f"Pending GitHub request {rid}. Owner review at {BASE}/entry/login?next=inbox. Retry after approval.")
+    if status != 200:
+        sys.exit(f"GitHub operation failed (HTTP {status}). Check route, approval and GitHub state before retrying.")
+    print(json.dumps(json.loads(text), indent=2))
+
+
 def main():
     global BASE
     argv = sys.argv[1:]
+    if Path(sys.argv[0]).name == "claude-remote":
+        return remote(argv)
     if argv[:1] == ["help"]:  # `valetkey help update` is `valetkey update --help`
         argv = argv[1:2] + ["--help"]
+    if Path(sys.argv[0]).name == "valetkey-gh":
+        return github_command(argv)
+    if argv[:1] == ["gh"] and Path(__file__).resolve().name != "valetkey-broker-version":
+        return github_command(argv[1:])
     broker_tool(argv)
     # Infrastructure installs point valetkey-broker at the valetkey-broker-version executable.
     server = Path(__file__).resolve().name == "valetkey-broker-version"

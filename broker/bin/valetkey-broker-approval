@@ -4,10 +4,12 @@
   valetkey-broker approval devices          your own devices on the tailnet that could be one
   valetkey-broker approval add NAME|ADDRESS  let that device enter keys (lists it in entry.toml)
   valetkey-broker approval pair NAME         an expiring link to pair its authenticator, for approving routes
+  valetkey-broker approval password          set or reset the owner password for all paired devices
   valetkey-broker approval commands          bellhop commands approved on the web
   valetkey-broker approval remove-command ID   withdraw one of them
 """
 import argparse
+import getpass
 import json
 import os
 from pathlib import Path
@@ -16,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import warnings
 
 sys.path.insert(0, "/usr/local/libexec/valetkey-broker")
 from brokerlib.approval_rpc import request
@@ -40,13 +43,14 @@ def add(text):
     # The entry service reads the list when it starts.
     if subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", "valetkey-broker-entry"]).returncode == 0:
         subprocess.run(["/usr/bin/systemctl", "restart", "valetkey-broker-entry"], check=True)
-    print(f"It can open https://{load_entry_config(ENTRY).tailnet_name}/entry to enter keys. To approve routes "
-          f"from it too, pair its authenticator once: sudo valetkey-broker approval pair {name}")
+    print(f"To sign in at https://{load_entry_config(ENTRY).tailnet_name}/entry, pair the authenticator first.\n"
+          f"  sudo valetkey-broker approval pair {name}\n"
+          "Use your existing owner password. For first-time setup only, run sudo valetkey-broker approval password.")
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["pair", "add", "devices", "commands", "remove-command",
+    parser.add_argument("action", choices=["pair", "password", "add", "devices", "commands", "remove-command",
                                            "update-propose", "update-approved"])
     parser.add_argument("owner", nargs="?", help="Tailscale name of the device (add also takes its address); "
                         "for remove-command, the ID that commands lists")
@@ -73,6 +77,23 @@ def main():
                   f"approved from {g['approver']}")
         print(f"{len(grants)} approved command(s)")
         return
+    if args.action == "password":
+        if args.owner is not None:
+            parser.error("approval password takes no arguments. The owner password applies to all paired devices.")
+        if not sys.stdin.isatty():
+            sys.exit("Use a private interactive terminal on the broker.")
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", getpass.GetPassWarning)
+                password = getpass.getpass("New ValetKey owner password for all paired devices (15–256 characters): ")
+                if password != getpass.getpass("Confirm password: "):
+                    sys.exit("Passwords did not match. No change made.")
+            status, value = request(dict(op="set-console-password", password=password))
+        except (EOFError, getpass.GetPassWarning, OSError, ValueError):
+            sys.exit("Password setup could not be confirmed. Check the terminal and approval worker.")
+        if status != 200:
+            sys.exit(value)
+        return print("Owner password set. All devices have been signed out.")
     if not args.owner:
         parser.error("name the device" if args.action != "remove-command" else "give the ID from: approval commands")
     if args.action == "remove-command":

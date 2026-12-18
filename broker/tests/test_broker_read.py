@@ -169,6 +169,32 @@ class BrokerReadTest(unittest.TestCase):
     def audit_has(self, text):
         return wait_for(lambda: text in self.audit.getvalue())
 
+    def test_workload_binding_and_external_view(self):
+        routes = ROUTES + """
+[api.daily]
+org="local"
+item="daily-reader"
+upstream="https://views.example.org"
+methods=["GET"]
+paths=["/daily"]
+auth="Bearer {{}}"
+nodes=["devbox"]
+infisical_report=true
+"""
+        with mock.patch.object(broker_read.provider, "configured") as setup:
+            self.start(org="local", routes=routes)
+            setup.return_value.resolve.side_effect = ValueError("private provider diagnostic")
+        r = self.srv.ctx["routes"].api["daily"]
+        self.assertTrue(r.direct)
+        self.assertEqual(self.get("/daily/daily", headers={"X-Broker-Workloads":"invalid"})[0],403)
+        self.assertEqual(self.get("/daily/daily?fields=all")[0],403)
+        setup.return_value.resolve.assert_not_called()
+        status, _, body = self.get("/daily/daily", headers={"X-Broker-Workloads":r.workload_binding("devbox")})
+        self.assertEqual(status,502)
+        self.assertNotIn(b"private",body)
+        setup.return_value.resolve.assert_called_once_with("daily")
+        self.assertIn(b"external",self.get("/check?names=daily-reader")[2])
+
     def test_listen_backlog_is_128(self):
         self.start()
         self.assertEqual(self.srv.request_queue_size, 128)
@@ -461,7 +487,7 @@ class BrokerReadTest(unittest.TestCase):
         self.get("/refresh", method="POST", data=b"", headers={"X-Broker-Loopback": SECRET})
         # sync fails: the last local copy is still served, and the request says so
         self.assertEqual(self.get(path)[:3:2], (200, VALUES["database-url-shop-qa"].encode()))
-        self.assertIn(f"devbox shop GET {path} 200 sync-failed", self.audit.getvalue())
+        self.assertTrue(self.audit_has(f"devbox shop GET {path} 200 sync-failed"))
         self.assertEqual(self.get("/shop/value/new-key-shop-qa")[0], 404)
         self.state(items=items)
         self.get("/refresh", method="POST", data=b"", headers={"X-Broker-Loopback": SECRET})

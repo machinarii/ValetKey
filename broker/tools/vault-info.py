@@ -125,6 +125,8 @@ def _also_matching(name, items):
 def check_routes(rep, routes, items):
     for kind, table in (("api", routes.api), ("value", routes.values)):
         for rname, r in sorted(table.items()):
+            if kind == "api" and r.infisical_report:
+                continue
             name, field = split_ref(r.item)
             it = items.get(name)
             if it is None:
@@ -161,6 +163,8 @@ def check_api_items(bw, name, routes_path, org_ids_path):
     items = bw.list_items(block["org_id"])
     collections = set(block["collections"].values())
     for route in routes_mod.load_routes(routes_path).for_org(name).api.values():
+        if route.infisical_report:
+            continue
         ref, field = split_ref(route.item)
         matches = [it for it in items if (it.get("name") == ref if route.direct  # read by exact name
                                           else ref.lower() in it.get("name", "").lower())]

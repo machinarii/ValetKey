@@ -106,6 +106,18 @@ class FrontTest(unittest.TestCase):
             out += d
         return out.decode("latin-1")
 
+    def test_workload_gate(self):
+        self.srv.ctx.update(workloads=True, approval_front=b"x"*64)
+        entry = self.backends["entry"]
+        self.assertEqual(self.get("/entry/v1/workload-check")[0], 404)
+        self.assertFalse(entry.seen)
+        self.assertEqual(self.get("/local/reports/data?skip=yes")[0], 403)
+        self.assertFalse(self.backends["local"].seen)
+        self.assertNotIn(b"skip", entry.seen[0]["body"])
+        entry.reply = (200, {}, b"a"*64)
+        self.assertEqual(self.get("/local/reports/data")[0], 200)
+        self.assertEqual(self.backends["local"].seen[0]["path"], "/reports/data")
+
     def test_approval_identity_proof(self):
         rpc = broker_front.approval_rpc
         path = "/entry/pair/" + "b" * 40

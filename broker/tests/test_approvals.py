@@ -1,6 +1,7 @@
 import base64
 import json
 import sqlite3
+import secrets
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,6 +15,13 @@ from broker.brokerlib.routes import load_routes
 
 SPEC = dict(name="reports", org="local", upstream="https://reports.example.com",
             item="reports-api-key", methods=["GET"], paths=["/v1/reports"])
+
+
+def console_login(store, call, code):
+    password = secrets.token_hex(16)
+    approval_worker.dispatch(store, None, dict(op="set-console-password", password=password), True)
+    challenge = call("console-password", password=password)["challenge"]
+    return call("console-login", challenge=challenge, code=code)["session"]
 
 
 class ApprovalTests(unittest.TestCase):
@@ -50,6 +58,147 @@ class ApprovalTests(unittest.TestCase):
             self.store.pair("laptop", rid)
         return seed
 
+    def test_console_session_binding_replay_expiry_and_logout(self):
+        seed = self.enroll()
+        identity = Mock()
+        identity.device.return_value = ("laptop",False,"nTestCNTRL")
+        def call(op,**fields):
+            msg = dict(op=op,peer="127.0.0.1",**fields)
+            return approval_worker.dispatch(self.store,identity,msg,False)
+        self.now += 30
+        code = totp(seed,self.now//30)
+        password = secrets.token_hex(16)
+        with self.assertRaisesRegex(Refused, "Set a password"):
+            call("console-password", password=password)
+        with self.assertRaisesRegex(Refused, "broker console"):
+            call("set-console-password", password=password)
+        def reset(value):
+            approval_worker.dispatch(self.store, None, dict(op="set-console-password", password=value), True)
+        with self.assertRaisesRegex(Refused, "15 to 256"):
+            reset("short")
+        reset(password)
+        with self.assertRaises(Refused):
+            call("console-login", code=code)
+        challenge = call("console-password", password=password)["challenge"]
+        self.assertFalse(call("console-check", session=challenge)["signed_in"])
+        identity.device.return_value = ("laptop", False, "nOtherCNTRL")
+        with self.assertRaises(Refused):
+            call("console-login", challenge=challenge, code=code)
+        identity.device.return_value = ("laptop", False, "nTestCNTRL")
+        with self.assertRaisesRegex(Refused, "wrong code"):
+            call("console-login", challenge=challenge, code="invalid")
+        token = call("console-login", challenge=challenge, code=code)["session"]
+        with self.assertRaisesRegex(Refused, "expired"):
+            call("console-login", challenge=challenge, code=code)
+        for op in ("approve", "reject", "review", "pending"):
+            with self.assertRaisesRegex(Refused, "Sign in"):
+                call(op, code=code, id="a" * 40)
+        for op in ("native-sessions",):
+            with self.assertRaises(Refused):
+                call(op)
+            self.assertIn("rows",call(op,session=token))
+        identity.device.return_value = ("laptop",False,"nOtherCNTRL")
+        self.assertFalse(call("console-check",session=token)["signed_in"])
+        identity.device.return_value = ("laptop",False,"nTestCNTRL")
+        rid = self.store.propose("devbox", SPEC)
+        with self.assertRaises(Refused):
+            call("approve",id=rid,session="invalid",session_verified=True)
+        self.now += 299
+        self.assertTrue(call("console-check",session=token)["signed_in"])
+        self.assertIn("Access approved",call("approve",id=rid,session=token))
+        self.now += 1
+        for op in ("approve", "native-sessions"):
+            with self.assertRaises(Refused):
+                call(op,session=token,id=rid)
+        self.assertFalse(call("console-check",session=token)["signed_in"])
+        challenge = call("console-password", password=password)["challenge"]
+        self.now += 120
+        with self.assertRaisesRegex(Refused, "expired"):
+            call("console-login", challenge=challenge, code=totp(seed, self.now//30))
+        challenge = call("console-password", password=password)["challenge"]
+        token = call("console-login", challenge=challenge, code=totp(seed, self.now//30))["session"]
+        challenge = call("console-password", password=password)["challenge"]
+        reset(secrets.token_hex(16))
+        self.assertFalse(call("console-check", session=token)["signed_in"])
+        with self.assertRaisesRegex(Refused, "expired"):
+            call("console-login", challenge=challenge, code=code)
+        self.now += 30
+        token = console_login(self.store, call, totp(seed, self.now//30))
+        call("console-logout",session=token)
+        self.assertFalse(call("console-check",session=token)["signed_in"])
+
+    def pair_tablet(self):
+        ticket = self.store.open_pairing("tablet")
+        seed = self.store.seed("tablet", ticket)
+        self.store.pair("tablet", ticket, totp(seed, self.now // 30))
+        return seed
+
+    def test_one_owner_password_independent_devices_and_global_reset(self):
+        laptop = self.enroll()
+        identity = Mock()
+        def call(device, op, **fields):
+            identity.device.return_value = (device, False, "stable-" + device)
+            return approval_worker.dispatch(self.store, identity, dict(op=op, peer="127.0.0.1", **fields), False)
+
+        password = secrets.token_hex(16)
+        approval_worker.dispatch(self.store, None, dict(op="set-console-password", password=password), True)
+        with self.assertRaisesRegex(Refused, "pair this"):
+            call("tablet", "console-password", password=password)
+        with self.assertRaisesRegex(Refused, "Registered approver"):
+            call("devbox", "console-password", password=password)
+        tablet = self.pair_tablet()
+        self.now += 30
+        devices = {"laptop": laptop, "tablet": tablet}
+        challenges = {d: call(d, "console-password", password=password)["challenge"] for d in devices}
+        with self.assertRaisesRegex(Refused, "expired"):
+            call("tablet", "console-login", challenge=challenges["laptop"], code=totp(tablet, self.now // 30))
+        sessions = {d: call(d, "console-login", challenge=challenges[d], code=totp(seed, self.now // 30))["session"]
+                    for d, seed in devices.items()}
+        for device, token in sessions.items():
+            self.assertTrue(call(device, "console-check", session=token)["signed_in"])
+        self.assertFalse(call("tablet", "console-check", session=sessions["laptop"])["signed_in"])
+
+        challenges = {d: call(d, "console-password", password=password)["challenge"] for d in devices}
+        new = secrets.token_hex(16)
+        approval_worker.dispatch(self.store, None, dict(op="set-console-password", password=new), True)
+        self.now += 30
+        for device, token in sessions.items():
+            self.assertFalse(call(device, "console-check", session=token)["signed_in"])
+            with self.assertRaisesRegex(Refused, "expired"):
+                call(device, "console-login", challenge=challenges[device], code=totp(devices[device], self.now // 30))
+            with self.assertRaisesRegex(Refused, "Incorrect password"):
+                call(device, "console-password", password=password)
+            self.assertIn("challenge", call(device, "console-password", password=new))
+
+    def test_password_limit_persists_across_devices_and_worker_restarts(self):
+        self.enroll()
+        self.pair_tablet()
+        password = secrets.token_hex(16)
+        approval_worker.dispatch(self.store, None, dict(op="set-console-password", password=password), True)
+        identity = Mock()
+        identity.device.return_value = ("laptop", False, "nTestCNTRL")
+        def attempt(store, value):
+            return approval_worker.dispatch(store, identity, dict(op="console-password", password=value,
+                                                                   peer="127.0.0.1"), False)
+        for _ in range(5):
+            with self.assertRaisesRegex(Refused, "Incorrect password"):
+                attempt(self.store, "incorrect")
+        reopened = self.open_store()
+        identity.device.return_value = ("tablet", False, "nTabletCNTRL")
+        with self.assertRaises(Refused) as error:
+            attempt(reopened, password)
+        self.assertEqual(error.exception.status, 429)
+        self.now += 300
+        self.assertIn("challenge", attempt(reopened, password))
+
+    def signed_owner(self, seed):
+        identity = Mock()
+        identity.device.return_value = ("laptop", False, "nTestCNTRL")
+        def call(op, **fields):
+            return approval_worker.dispatch(self.store, identity, dict(op=op, peer="127.0.0.1", **fields), False)
+        self.now += 30
+        return identity, console_login(self.store, call, totp(seed, self.now//30))
+
     def test_a_pairing_link_says_when_it_runs_out(self):
         ticket = self.store.open_pairing("laptop")
         self.assertEqual(self.store.pairing_expires("laptop", ticket), self.now + 600)
@@ -58,6 +207,12 @@ class ApprovalTests(unittest.TestCase):
         owner.identity.return_value = ("laptop", False)
         view = approval_worker.dispatch(self.store, owner, dict(op="pair-view", peer="127.0.0.1", id=ticket), False)
         self.assertEqual((view["uri"][:15], view["expires"]), ("otpauth://totp/", self.now + 600))
+
+    def test_api_review_summary_is_owner_only(self):
+        rid = self.store.propose("devbox", SPEC)
+        self.assertEqual(self.store.pending("laptop"), [dict(id=rid,node="devbox",
+            spec={"name": SPEC["name"], "upstream": SPEC["upstream"]})])
+        self.assertEqual(self.store.updates_waiting("devbox"), [])
 
     def test_totp_reference_and_activation(self):
         self.assertEqual(totp(b"12345678901234567890", 1), "287082")
@@ -85,34 +240,34 @@ class ApprovalTests(unittest.TestCase):
         self.assertNotIn("reports", load_routes(self.routes).api)
 
     def test_join_adds_only_the_machine_and_follows_the_route_only_while_it_is_unchanged(self):
-        route = ('[security]\nagent_nodes=["devbox","kls5"]\n[api.motion]\norg="local"\nitem="motion-api-key"\n'
+        route = ('[security]\nagent_nodes=["devbox","worker"]\n[api.motion]\norg="local"\nitem="motion-api-key"\n'
                  'upstream="https://motion.example.com"\nauth="Basic {}"\nmethods=["POST"]\npaths=["/graphql"]\n'
                  'nodes=["devbox"]\n')
         self.routes.write_text(route)
         seed = self.enroll()
-        for node, spec, status in (("kls5", {"join": "nope"}, 404), ("devbox", {"join": "motion"}, 409),
+        for node, spec, status in (("worker", {"join": "nope"}, 404), ("devbox", {"join": "motion"}, 409),
                                    ("laptop", {"join": "motion"}, 403),
-                                   ("kls5", {"join": "motion", "nodes": ["kls5", "x"]}, 400)):
+                                   ("worker", {"join": "motion", "nodes": ["worker", "x"]}, 400)):
             with self.subTest(node=node, spec=spec), self.assertRaises(Refused) as exc:
                 self.store.propose(node, spec)
             self.assertEqual(exc.exception.status, status)
-        rid = self.store.propose("kls5", {"join": "motion"})
-        self.assertEqual(rid, self.store.propose("kls5", {"join": "motion"}))
+        rid = self.store.propose("worker", {"join": "motion"})
+        self.assertEqual(rid, self.store.propose("worker", {"join": "motion"}))
         shown = self.store.review("laptop", rid)["spec"]
         self.assertEqual((shown["join"], shown["nodes"], shown["auth"], shown["upstream"]),
                          ("motion", ["devbox"], "Basic {}", "https://motion.example.com"))
         self.now += 30
         self.assertEqual(self.store.approve("laptop", rid, totp(seed, self.now // 30)).split("\n")[0], "Access approved")
-        self.assertTrue((self.root / "approved-routes.d" / "motion+kls5.json").exists())
+        self.assertTrue((self.root / "approved-routes.d" / "motion+worker.json").exists())
         self.assertEqual(self.install.call_args[0][0], "local")
         joined = load_routes(self.routes).api["motion"]
-        self.assertEqual((joined.nodes, joined.upstream, joined.paths), (["devbox", "kls5"], "https://motion.example.com",
+        self.assertEqual((joined.nodes, joined.upstream, joined.paths), (["devbox", "worker"], "https://motion.example.com",
                                                                          ["/graphql"]))
         with self.assertRaises(Refused):
-            self.store.propose("kls5", {"join": "motion"})  # already a member
+            self.store.propose("worker", {"join": "motion"})  # already a member
         # Wider paths still apply to the joined machine; a new address or key does not.
         self.routes.write_text(route.replace('paths=["/graphql"]', 'paths=["/graphql","/files"]'))
-        self.assertEqual(load_routes(self.routes).api["motion"].nodes, ["devbox", "kls5"])
+        self.assertEqual(load_routes(self.routes).api["motion"].nodes, ["devbox", "worker"])
         self.routes.write_text(route.replace("motion.example.com", "elsewhere.example.com"))
         self.assertEqual(load_routes(self.routes).api["motion"].nodes, ["devbox"])
 
@@ -143,17 +298,17 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual(load_routes(self.routes, self.now + 10 ** 9).api["reports"].until, {})
 
     def test_a_join_limited_in_time_ends_for_that_machine_only(self):
-        self.routes.write_text('[security]\nagent_nodes=["devbox","kls5"]\n[api.motion]\norg="local"\n'
+        self.routes.write_text('[security]\nagent_nodes=["devbox","worker"]\n[api.motion]\norg="local"\n'
                                'item="motion-api-key"\nupstream="https://motion.example.com"\nauth="Bearer {}"\n'
                                'methods=["POST"]\npaths=["/graphql"]\nnodes=["devbox"]\n')
         seed = self.enroll()
-        rid = self.store.propose("kls5", {"join": "motion"})
+        rid = self.store.propose("worker", {"join": "motion"})
         self.now += 30
         self.store.approve("laptop", rid, totp(seed, self.now // 30), 28800)
         route = load_routes(self.routes, self.now).api["motion"]
-        self.assertEqual(route.until, {"kls5": self.now + 28800})
+        self.assertEqual(route.until, {"worker": self.now + 28800})
         later = self.now + 28800
-        self.assertEqual((route.allows("kls5", later - 1), route.allows("kls5", later), route.allows("devbox", later)),
+        self.assertEqual((route.allows("worker", later - 1), route.allows("worker", later), route.allows("devbox", later)),
                          (True, False, True))
         self.assertEqual(load_routes(self.routes, later).api["motion"].nodes, ["devbox"])
 
@@ -168,7 +323,7 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual(self.store.review("laptop", rid)["state"], "failed")
 
     def test_a_route_limited_to_some_tools_keeps_the_limit_and_shows_it_to_a_joiner(self):
-        self.routes.write_text('[security]\nagent_nodes=["devbox","kls5"]\n')
+        self.routes.write_text('[security]\nagent_nodes=["devbox","worker"]\n')
         seed = self.enroll()
         rid = self.store.propose("devbox", dict(SPEC, methods=["POST"], tools=["search", "fetch", "search"]))
         self.assertEqual(self.store.review("laptop", rid)["spec"]["tools"], ["fetch", "search"])
@@ -177,7 +332,7 @@ class ApprovalTests(unittest.TestCase):
         # not *.json: a version that knows no tool limit must not load the route without it
         self.assertEqual([f.name for f in (self.root / "approved-routes.d").iterdir()], ["reports.grant"])
         self.assertEqual(load_routes(self.routes, self.now + 10 ** 9).api["reports"].tools, ["fetch", "search"])
-        join = self.store.propose("kls5", {"join": "reports"})
+        join = self.store.propose("worker", {"join": "reports"})
         self.assertEqual(self.store.review("laptop", join)["spec"]["tools"], ["fetch", "search"])
         rid = self.store.propose("devbox", dict(SPEC, name="notes", auth="oauth"))  # a sign-in route: also 0.6 only
         self.now += 30
@@ -209,18 +364,18 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual(sorted(f.name for f in (self.root / "approved-routes.d").glob("monitor.*")), ["monitor.grant3"])
         route = load_routes(self.routes, self.now).api["monitor"]
         self.assertEqual((route.auth_header, route.auth, route.also), ("DD-API-KEY", "{}", {"DD-APPLICATION-KEY": "dd-app-key"}))
-        join = self.store.propose("kls5", {"join": "monitor"})  # a join is tied to both keys and their headers
+        join = self.store.propose("worker", {"join": "monitor"})  # a join is tied to both keys and their headers
         self.assertEqual(self.store.review("laptop", join)["spec"]["also"], {"DD-APPLICATION-KEY": "dd-app-key"})
         self.now += 30
         self.store.approve("laptop", join, totp(seed, self.now // 30))
-        self.assertEqual(load_routes(self.routes, self.now).api["monitor"].nodes, ["devbox", "kls5"])
+        self.assertEqual(load_routes(self.routes, self.now).api["monitor"].nodes, ["devbox", "worker"])
         rid = self.store.propose("devbox", dict(SPEC, name="repos", upstream="https://api.github.com",
                                                 auth="github-app:12345/678"))  # a token the broker fetches
         self.now += 30
         self.store.approve("laptop", rid, totp(seed, self.now // 30))
         self.assertEqual(sorted(f.name for f in (self.root / "approved-routes.d").glob("repos.*")), ["repos.grant3"])
         self.assertEqual(load_routes(self.routes, self.now).api["repos"].item, SPEC["item"] + "/notes")
-        grant = self.root / "approved-routes.d" / "monitor+kls5.json"
+        grant = self.root / "approved-routes.d" / "monitor+worker.json"
         self.assertEqual(json.loads(grant.read_text())["bind"]["also"], {"DD-APPLICATION-KEY": "dd-app-key"})
 
     def test_commands_approved_before_the_project_column_are_kept(self):
@@ -355,13 +510,15 @@ class ApprovalTests(unittest.TestCase):
         with self.assertRaises(Refused):
             self.store.bellhop_updates("devbox")
 
-        bellhop, owner = Mock(), Mock()
-        bellhop.identity.return_value, owner.identity.return_value = ("bellhop", True), ("laptop", False)
+        bellhop = Mock()
+        bellhop.identity.return_value = ("bellhop", True)
+        bellhop.device.return_value = ("bellhop", True, "nBellhop")
+        owner, token = self.signed_owner(seed)
         self.assertEqual(approval_worker.dispatch(self.store, bellhop, dict(op="bellhop-grants", peer="127.0.0.1"), False),
                          {"grants": [], "updates": [update], "installs": []})
         command = dict(bellhop="command", tool="vercel", words=["logs"], asker="devbox", why="read the logs")
         rid = self.store.propose("bellhop", command)
-        self.assertEqual(approval_worker.dispatch(self.store, owner, dict(op="pending", peer="127.0.0.1"), False),
+        self.assertEqual(approval_worker.dispatch(self.store, owner, dict(op="pending", peer="127.0.0.1", session=token), False),
                          [dict(id=rid, node="bellhop", spec=command)])
         with self.assertRaises(Refused):  # not for the bellhop or an agent machine
             approval_worker.dispatch(self.store, bellhop, dict(op="pending", peer="127.0.0.1"), False)
@@ -576,8 +733,9 @@ class ApprovalTests(unittest.TestCase):
         with self.assertRaises(Refused) as refused:  # only an approver device decides
             self.store.reject("devbox", rid)
         self.assertEqual(refused.exception.status, 403)
-        owner = Mock(identity=Mock(return_value=("laptop", False)))
-        self.assertEqual(approval_worker.dispatch(self.store, owner, dict(op="reject", peer="127.0.0.1", id=rid), False),
+        owner, token = self.signed_owner(seed)
+        self.assertEqual(approval_worker.dispatch(self.store, owner, dict(op="reject", peer="127.0.0.1",
+                                                                          id=rid, session=token), False),
                          "Request rejected\nNothing was opened. The same request is refused until this link would have expired.")  # no code: a no opens nothing
         self.assertEqual((self.store.review("laptop", rid)["state"], self.store.pending("laptop")), ("rejected", []))
         self.install.assert_not_called()
@@ -594,12 +752,12 @@ class ApprovalTests(unittest.TestCase):
         self.assertNotEqual(self.store.propose("devbox", SPEC), rid)
 
     def test_join_refused_when_the_route_changed_before_approval(self):
-        route = ('[security]\nagent_nodes=["devbox","kls5"]\n[api.motion]\norg="local"\nitem="motion-api-key"\n'
+        route = ('[security]\nagent_nodes=["devbox","worker"]\n[api.motion]\norg="local"\nitem="motion-api-key"\n'
                  'upstream="https://motion.example.com"\nauth="Bearer {}"\nmethods=["POST"]\npaths=["/graphql"]\n'
                  'nodes=["devbox"]\n')
         self.routes.write_text(route)
         seed = self.enroll()
-        rid = self.store.propose("kls5", {"join": "motion"})
+        rid = self.store.propose("worker", {"join": "motion"})
         self.routes.write_text(route.replace('item="motion-api-key"', 'item="other-api-key"'))
         self.now += 30
         with self.assertRaises(Refused) as exc:

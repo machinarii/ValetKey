@@ -9,6 +9,8 @@ callers only (refresh, names, the entry suspect marks) are answered 404 here wit
 """
 import argparse
 import http.client
+import json
+import re
 import os
 import ssl
 import subprocess
@@ -26,12 +28,12 @@ else:  # installed as a script next to brokerlib/
 MAX_BODY = 50 * 1024 * 1024
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
        "transfer-encoding", "upgrade", "host", "content-length"}
-DROP_IN = HOP | {"x-broker-peer", "x-broker-loopback", approval_rpc.HEADER.lower()}
+DROP_IN = HOP | {"x-broker-workloads", "x-broker-peer", "x-broker-loopback", approval_rpc.HEADER.lower()}
 # Added by this server (or by send_response) on every reply, so the backend's copy is dropped.
 DROP_OUT = HOP | {"server", "date", "strict-transport-security", "x-frame-options",
                   "x-content-type-options"}
 LOOPBACK_SEGMENTS = {"refresh", "names"}
-LOOPBACK_PATHS = {"/v1/suspect", "/v1/unsuspect", "/v1/oauth-refresh"}
+LOOPBACK_PATHS = {"/v1/github-authorize", "/v1/workload-check", "/v1/suspect", "/v1/unsuspect", "/v1/oauth-refresh"}
 
 
 def loopback_only(prefix, rest):
@@ -61,6 +63,30 @@ class Handler(BrokerHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         super().end_headers()
 
+    def admitted(self, who, prefix, rest):
+        ctx = self.server.ctx
+        key = ctx["approval_front"]
+        if not key:
+            return False
+        path = "/v1/workload-check"
+        headers = {"X-Broker-Peer": who, "Content-Type": "application/json",
+                   approval_rpc.HEADER: approval_rpc.proof(key, "POST", path, who)}
+        conn = http.client.HTTPConnection(*ctx["backends"]["entry"], timeout=15)
+        try:
+            route = prefix + "/" + rest.split("/", 2)[1]
+            conn.request("POST", path, json.dumps(dict(method=self.command, route=route)), headers)
+            response = conn.getresponse()
+            if response.status != 200:
+                return False
+            verdict = response.read(66).strip()
+            if re.fullmatch(b"pass|[a-f0-9]{64}", verdict):
+                return verdict.decode()
+            return False
+        except (OSError, http.client.HTTPException):
+            return False
+        finally:
+            conn.close()
+
     def handle_any(self):
         who = self.client_address[0]
         if "#" in self.path:  # no legitimate client sends a fragment
@@ -85,8 +111,17 @@ class Handler(BrokerHandler):
             if body is None:
                 self.close_connection = True
                 return self.deny(prefix, 413, "body too large or invalid")
+        verdict = None
+        if self.server.ctx.get("workloads"):
+            verdict = self.admitted(who, prefix, rest)
+            if not verdict:
+                return self.deny(prefix, 403, "workload access refused")
+        elif prefix == "entry" and rest == "/workloads":
+            return self.deny(prefix, 404, "workload enforcement disabled")
         host, port = backends[prefix]
         headers = {k: v for k, v in self.headers.items() if k.lower() not in DROP_IN}
+        if verdict:
+            headers["X-Broker-Workloads"] = verdict
         headers["Host"] = f"{host}:{port}"
         headers["X-Broker-Peer"] = who
         if prefix == "entry" and approval_rpc.sensitive(rest):
@@ -142,6 +177,7 @@ def parse_backend(text):
 
 def parse_args(argv):
     ap = argparse.ArgumentParser(prog="broker_front.py")
+
     ap.add_argument("--backend", action="append", type=parse_backend, required=True,
                     help="NAME=HOST:PORT, repeatable")
     mode = ap.add_mutually_exclusive_group(required=True)
@@ -158,7 +194,7 @@ def build_server(args, **overrides):
     """Configured, not yet serving. Overrides (tests): audit_out."""
     if not isinstance(args, argparse.Namespace):
         args = parse_args(args)
-    ctx = {"backends": dict(args.backend), "approval_front": approval_rpc.front_key()}
+    ctx = {"workloads": bool(os.environ.get("VALETKEY_WORKLOADS")), "backends": dict(args.backend), "approval_front": approval_rpc.front_key()}
     ctx.update(overrides)
     if args.plain:
         host, _, port = args.bind.rpartition(":")

@@ -1,10 +1,16 @@
 # Pair an authenticator and approve an API route
 
-ValetKey 0.1.2 adds two separate links. A broker administrator issues a **pairing link** for one approver device. An agent requests an **approval link** for one proposed route. The ordinary credential entry page still handles key storage.
+ValetKey uses two separate links. A broker administrator issues a **pairing link** for one approver device. An agent requests an **approval link** for one proposed route. The ordinary credential entry page still handles key storage.
+
+## Choose the request type
+
+The **Requests** page at `/entry/` combines credential entry, API and MCP reviews, bellhop requests and updates. The same sign-in covers [machine requests](machine-requests.md) and recent job activity. Open **Connections** to see pending and active jobs grouped by source machine. Select a job to review its scope in **Requests**.
+
+The five-minute owner session, the deadline to review a request and the lifetime of an approved grant are separate. Signing out ends the browser session. Use the matching revoke control to stop future use of a machine grant.
 
 ## Pair once
 
-1. On the trusted broker, install the 0.1.2 broker services from a reviewed checkout with `sudo ./install.sh broker`. The QR page uses the distribution's `qrencode` package. On Debian or Ubuntu, install it with `sudo apt-get install qrencode`. The broker installer also includes it with `--with-deps`. The `./install.sh update` command refreshes the version CLI.
+1. On the trusted broker, install the matching broker services from a reviewed checkout with `sudo ./install.sh broker`. The QR page uses the distribution's `qrencode` package. On Debian or Ubuntu, install it with `sudo apt-get install qrencode`. The broker installer also includes it with `--with-deps`. The `./install.sh update` command refreshes the version CLI.
 2. Choose the Tailscale machine name of an untagged approver device already listed in `/etc/valetkey-broker/entry.toml` under `owner_nodes`. To list one, for example your phone, run `sudo valetkey-broker approval add <its Tailscale name or address>` at the broker console; `sudo valetkey-broker approval devices` shows your own devices on the tailnet. Keep agents on separate machines in `routes.toml` under `security.agent_nodes`.
 3. At the broker console run the following, substituting that device's name for `laptop`.
 
@@ -14,7 +20,23 @@ ValetKey 0.1.2 adds two separate links. A broker administrator issues a **pairin
 
 4. Open the printed HTTPS link on that approver device over Tailscale within ten minutes. In your authenticator choose **Add account → Scan QR code**. Scan the QR shown on the approver device and enter the six-digit code on that same page. **Authenticator paired** confirms enrollment. The QR contains the shared TOTP secret. Keep it out of chat, screenshots, synced notes and agent sessions.
 
-The broker renders the QR locally. Opening another pairing link for the same device cancels its pending link. To replace a lost generator, repeat the console command and confirm the new generator. The previous generator remains active until confirmation. Pair each additional approver device separately. Keep the broker clock and authenticator clock synchronized.
+5. **First device only.** Set one ValetKey owner password for all current and future paired devices. Run this command in a private, unrecorded terminal on the trusted broker. Enter and confirm a unique password of 15 to 256 characters at the hidden prompts. Keep the password out of commands and chat.
+
+   ```sh
+   sudo valetkey-broker approval password
+   ```
+
+The broker renders the QR locally. Opening another pairing link for the same device cancels its pending link. To replace a lost generator, repeat the console command and confirm the new generator. The previous generator remains active until confirmation. For each additional device, repeat steps 2–4 and use the existing owner password. Each device has its own authenticator entry. Keep the broker clock and authenticator clock synchronized.
+
+## Owner sign-in
+
+Open `/entry/` or a direct review link over HTTPS on the paired device. Enter your ValetKey owner password, select **Continue**, then enter a fresh six-digit code for the displayed device within two minutes and select **Verify and sign in**. After pairing, wait for the authenticator to show a new code. You return to the requested page.
+
+The five minutes start when the code succeeds. Credential entry, approvals, rejections, connections, sessions and agent access share that sign-in in the same browser. Activity never extends it. **Sign out** ends the current session. Other devices stay signed in until their own sessions expire. If a form expires, sign in again, review the request and submit it again. Restart any unfinished service sign-in. The broker never replays a submitted form after login.
+
+**Updating an existing broker.** Update the entry service and approval worker together. Existing pairings carry over. Run step 5 once if the broker has no owner password. The web UI stays locked until the owner password is set. Initial QR pairing and the separate `valetkey-entry <id>` terminal workflow remain available on authorized devices.
+
+**Recovery.** Repeat step 5 to reset a forgotten password. This ends all active web sessions and unfinished sign-ins across all devices. Five incorrect password attempts across paired devices pause password sign-in for five minutes. Failed authenticator attempts count separately for each device. Replace a lost authenticator with steps 3 and 4.
 
 ## Approve a route
 
@@ -25,7 +47,7 @@ valetkey-broker request-route reports --org local --item reports-api-key \
   --upstream https://api.example.com --method GET --path /v1/reports
 ```
 
-Open the printed approval link on a paired approver device within fifteen minutes. Verify the requesting machine, vault item, provider domain, methods and path prefixes, including their descendants. The provider receives the credential when the agent uses this route. Enter a fresh authenticator code and choose **Approve this route**. Wait for **Access approved**. A code used for pairing or another approval cannot be reused.
+Open the printed approval link on a paired approver device within fifteen minutes. Verify the requesting machine, vault item, provider domain, methods and path prefixes, including their descendants. The provider receives the credential when the agent uses this route. Choose **Approve this route** and wait for **Access approved**. A signed-out link takes you through [owner sign-in](#owner-sign-in) before showing the request. Open subsequent links in that same browser.
 
 For a missing key, first file `valetkey-broker request` and use the broker's separate entry page or `valetkey-entry <id>` in the owner's private terminal. When the route is active, check storage and access with `valetkey-broker check local reports-api-key`. Verify upstream authentication with a harmless allowed call. For a service you sign in to instead of pasting a key, see [Services you sign in to](oauth-sign-in.md).
 
@@ -52,8 +74,8 @@ role. The approval page says "AWS signature made by the broker as the role …".
 
 ### Rejecting a request
 
-Every approval page has a **Reject** button under the approve button. It needs no authenticator
-code, since a no opens nothing. The request leaves the waiting list, and its page says "Rejected".
+Every approval page has a **Reject** button under the approve button. It requires the same active
+session as approval. The request leaves the waiting list, and its page says "Rejected".
 The same request from the same machine is refused with "the owner rejected this request" until
 the rejected one would have run out: 15 minutes for a route, a join or a bellhop command, a week
 for a tool update or an MCP tool list. A request that differs in any detail is a new request.
@@ -121,7 +143,7 @@ lets the machine call it. You can make the broker hold new tools back until you 
    button. No agent hands you this link.
 3. The approval page shows the tools with the server's own labels: read only, or can change or
    delete. For a later change it shows what was added, what was removed and which labels changed.
-   You approve with an authenticator code.
+   Approve during your five-minute owner session.
 4. From then on the broker refuses a call to any tool that is not on the approved list. The MCP
    error says the tool is new and waits for you, and the audit line says `tool refused: <name>`.
 

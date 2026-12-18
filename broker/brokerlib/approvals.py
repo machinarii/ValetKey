@@ -69,7 +69,13 @@ class Approvals:
     def __init__(self, database, key, routes, owners, install, clock=time.time):
         self.db = sqlite3.connect(database, isolation_level=None)
         self.db.row_factory = sqlite3.Row
+        self.console_sessions = {}
+        self.console_challenges = {}
         self.db.executescript("""
+          CREATE TABLE IF NOT EXISTS owner_password (
+            id INTEGER PRIMARY KEY CHECK(id = 1), salt BLOB NOT NULL, verifier BLOB NOT NULL,
+            failures INTEGER NOT NULL DEFAULT 0, until_time INTEGER NOT NULL DEFAULT 0
+          );
           CREATE TABLE IF NOT EXISTS owner (
             name TEXT PRIMARY KEY, active TEXT, ticket TEXT, expires INTEGER,
             last_step INTEGER DEFAULT -1, failures INTEGER DEFAULT 0, until_time INTEGER DEFAULT 0
@@ -146,7 +152,7 @@ class Approvals:
             return f"otpauth://totp/{label}?secret={secret}&issuer=ValetKey&algorithm=SHA1&digits=6&period=30"
         self.authenticate(who, seed, code)
         self.db.execute("UPDATE owner SET active=ticket, ticket=NULL WHERE name=?", (who,))
-        return "Authenticator paired\nThis device can now approve requests with its six-digit code."
+        return "Authenticator paired\nSign in with your ValetKey owner password and a fresh code for this device."
 
     def granted(self, stem):
         return any((self.grants / (stem + suffix)).exists() for suffix in GRANT_SUFFIXES)
@@ -224,7 +230,7 @@ class Approvals:
         approved one (or a first list) becomes a proposal for the owner; the same list does not."""
         routes, _ = self.policy()
         route = routes.api.get(name) if isinstance(name, str) else None
-        if (not route or route.org != org or route.model or not isinstance(tools, dict) or len(tools) > MAX_PINNED
+        if (not route or route.org != org or route.model or route.github_repo or not isinstance(tools, dict) or len(tools) > MAX_PINNED
                 or not all(isinstance(k, str) and PINNED_TOOL.fullmatch(k) and v in ("read", "change", "delete")
                            for k, v in tools.items())):
             raise Refused(400, "expected an API route and the tools its server lists")
@@ -355,7 +361,7 @@ class Approvals:
         return found[:20]
 
     def pending(self, who):
-        """Bellhop proposals an approver device can open: nobody hands the owner a link for an update."""
+        """Summaries for the owner inbox. Full specifications stay on individual review pages."""
         _, conf = self.policy()
         if who not in conf.owner_nodes:
             raise Refused(403, "approver device required")
@@ -368,7 +374,9 @@ class Approvals:
                 p["spec"] = {"mcp": p["spec"]["mcp"], "first": diff["first"], "total": diff["total"],
                              "added": len(diff["added"]), "removed": len(diff["removed"]),
                              "can_change": sum(v != "read" for v in {**diff["added"], **diff["changed"]}.values())}
-        return [p for p in found if {"bellhop", "mcp", "code"} & set(p["spec"])][:20]
+            elif "bellhop" not in p["spec"] and "code" not in p["spec"]:
+                p["spec"] = {k:p["spec"][k] for k in ("name","join","upstream") if k in p["spec"]}
+        return found[:20]
 
     def bellhop_grants(self, who=None):
         """The approved commands of one bellhop, as that bellhop fetches them; all of them for the console."""
@@ -395,7 +403,7 @@ class Approvals:
     def join_spec(self, routes, who, name):
         """What the owner approves when a machine joins an existing route: the route as it is now."""
         route = routes.api.get(name) if isinstance(name, str) and ROUTE_NAME_RE.fullmatch(name) else None
-        if not route or route.model:
+        if not route or route.model or route.github_repo:
             raise Refused(404, "no API route with that name")
         if who in route.nodes or self.granted(f"{name}+{who}"):
             raise Refused(409, "this machine already uses that route")
@@ -475,7 +483,11 @@ class Approvals:
 
     # What the page shows after a yes or a no: the result, a sentence under it, and for a route a
     # last line. Names between backticks are set as names on the page.
-    def approve(self, who, rid, code, lasts=0):
+    def approve(self, who, rid, code, lasts=0, *, session_verified=False):
+        def authorize():
+            if not session_verified:
+                self.authenticate(who, self.seed(who, self.paired(who)), code)
+
         if type(lasts) is not int or lasts not in LASTS:
             raise Refused(400, "choose how long the access lasts from the list")
         self.sweep()
@@ -492,7 +504,7 @@ class Approvals:
             route = routes.api.get(spec["mcp"])
             if node != BROKER or not route or (route.org, route.upstream) != (spec["org"], spec["upstream"]):
                 raise Refused(409, "route changed; proposal cannot be applied")
-            self.authenticate(who, self.seed(who, self.paired(who)), code)
+            authorize()
             path = self.grants / (spec["mcp"] + ".tools")
             with tempfile.NamedTemporaryFile(dir=self.grants, delete=False) as f:
                 f.write(json.dumps({"request": rid, "tools": spec["tools"]}, sort_keys=True).encode())
@@ -509,7 +521,7 @@ class Approvals:
             role = spec["code"]
             if not (node == BROKER if role == "broker" else node in getattr(routes, role + "_nodes")):
                 raise Refused(409, "machine policy changed; proposal cannot be applied")
-            self.authenticate(who, self.seed(who, self.paired(who)), code)
+            authorize()
             self.db.execute("INSERT INTO bellhop_update VALUES(?,?,?,?,?,?,?)", (
                 rid, node, "valetkey", "git:" + spec["repo"], spec["to"], int(self.clock()) + UPDATE_WAITS, who))
             self.db.execute("UPDATE proposal SET state='active', approver=? WHERE id=?", (who, rid))
@@ -524,7 +536,7 @@ class Approvals:
                     and len(self.bellhop_grants(node)) >= MAX_BELLHOP_GRANTS):
                 raise Refused(409, "bellhop or agent policy changed, or too many commands are approved; "
                               "proposal cannot be applied")
-            self.authenticate(who, self.seed(who, self.paired(who)), code)
+            authorize()
             if spec["bellhop"] == "install":  # the newest release of that package, fetched by the bellhop
                 self.db.execute("INSERT INTO bellhop_update VALUES(?,?,?,?,?,?,?)", (
                     rid, node, spec["tool"], spec["source"], "", int(self.clock()) + UPDATE_WAITS, who))
@@ -550,15 +562,14 @@ class Approvals:
         taken = self.granted(self.stem(node, spec))
         if "join" in spec:
             route = routes.api.get(spec["join"])
-            if (node not in routes.agent_nodes or not route or route.model or node in route.nodes
+            if (node not in routes.agent_nodes or not route or route.model or route.github_repo or node in route.nodes
                     or join_binding(route) != spec_binding(spec) or taken):
                 raise Refused(409, "agent or route policy changed; proposal cannot be applied")
         else:
             route = proposed_api(spec, node)
             if node not in routes.agent_nodes or route.name in routes.api or taken:
                 raise Refused(409, "agent or route policy changed; proposal cannot be applied")
-        ticket = self.paired(who)
-        self.authenticate(who, self.seed(who, ticket), code)
+        authorize()
         if self.db.execute("SELECT 1 FROM proposal WHERE state IN ('installing','recovery')").fetchone():
             try:  # an earlier approval stopped halfway: put the previous routes back before anything new
                 self.recover()

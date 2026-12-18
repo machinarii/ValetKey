@@ -189,7 +189,7 @@ def _reason(status, doc):
     return re.sub(r"[^A-Za-z0-9_. -]", "", str(code or status))[:60]
 
 
-def mint(auth, value, connect, now=None):
+def mint(auth, value, connect, now=None, *, github=None):
     """(token, when it ends) for a route. `value` is the stored item and `connect(host)` opens
     the HTTPS connection to the token service. Raises ValueError for a stored value that is not
     what the kind needs, Refused, or OSError."""
@@ -220,7 +220,8 @@ def mint(auth, value, connect, now=None):
     else:
         assertion = jwt(rsa_key(value), {"iss": kind[1], "iat": now - 60, "exp": now + 540})
         status, doc = _post(connect, f"https://api.github.com/app/installations/{kind[2]}/access_tokens",
-                            {"Authorization": "Bearer " + assertion, "X-GitHub-Api-Version": "2022-11-28"}, b"")
+                            {"Authorization": "Bearer " + assertion, "X-GitHub-Api-Version": "2022-11-28",
+                             "Content-Type": "application/json"}, json.dumps(github).encode() if github else b"")
         bad = status == 401
         doc = dict(doc, access_token=doc.get("token"))
         try:
@@ -243,13 +244,15 @@ class Tokens:
     def __init__(self, connect, now=time.time):
         self.connect, self.now, self.known, self.lock = connect, now, {}, threading.Lock()
 
-    def token(self, name, auth, value):
+    def token(self, name, auth, value, *, github=None):
+        if github:
+            name = (name, json.dumps(github, sort_keys=True))
         with self.lock:  # one request asks; the others wait and find the answer
             key, got = self.known.get(name, (None, None))
             # compared by digest: the stored key file is not kept a second time in memory
             mark = (auth, hashlib.sha256((value or "").encode()).digest())
             if key != mark or got[1] - self.now() < min(300, (got[1] - got[2]) / 2):
                 now = self.now()
-                got = (*mint(auth, value, self.connect, now), now)
+                got = (*mint(auth, value, self.connect, now, github=github), now)
                 self.known[name] = (mark, got)
             return got[0]

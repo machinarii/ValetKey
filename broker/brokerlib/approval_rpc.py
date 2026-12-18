@@ -18,10 +18,14 @@ VAULT_SOURCE = "docker:vaultwarden/server"
 WRONG_CODE = "wrong code; enter the code the authenticator shows now"
 USED_CODE = "code already used; wait for the authenticator's next code"
 TOO_MANY = "too many attempts; try again after five minutes"
+WRONG_PASSWORD = "Incorrect password. Try again."
+CHALLENGE_EXPIRED = "Verification expired. Enter your password again."
 CODE_ERRORS = {
+    WRONG_PASSWORD: WRONG_PASSWORD,
+    CHALLENGE_EXPIRED: CHALLENGE_EXPIRED,
     WRONG_CODE: "That code is not right. Enter the code your authenticator shows now.",
     USED_CODE: "That code was already used. Wait for your authenticator to show a new code, then enter it.",
-    TOO_MANY: "Too many wrong codes. Try again in five minutes.",
+    TOO_MANY: "Too many attempts. Try again in five minutes.",
 }
 LASTS = {0: "until I remove it", 3600: "1 hour", 28800: "8 hours", 86400: "1 day",
          604800: "7 days", 2592000: "30 days"}
@@ -40,7 +44,7 @@ def front_key():
 
 
 def sensitive(path):
-    return path in ("/v1/route-requests", "/v1/bellhop-grants", "/v1/updates") or path.startswith(("/pair/", "/approve/"))
+    return path in ("/workloads", "/v1/workload-check", "/jobs", "/v1/jobs", "/login", "/logout", "/sessions", "/v1/native-session", "/connections", "/v1/route-requests", "/v1/bellhop-grants", "/v1/updates") or path.startswith(("/pair/", "/approve/"))
 
 
 def proof(key, method, path, peer):

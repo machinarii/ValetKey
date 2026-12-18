@@ -43,7 +43,7 @@ def components(deb):
             part("tailscale", f"every role: vendor install script; {latest}"),
             part("mise", "broker role: the vendor's signed apt repository"),
             *(part(n, "broker role: from the distribution") for n in
-              ("curl", "unzip", "jq", "gpg", "qrencode", "git", "openssh-client")),
+              ("curl", "openssl", "unzip", "jq", "gpg", "qrencode", "git", "openssh-client")),
         ]}
 
 

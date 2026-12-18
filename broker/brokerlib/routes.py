@@ -1,4 +1,5 @@
 """Load and validate /etc/valetkey-broker/routes.toml and entry.toml."""
+import hashlib
 import json
 import os
 import re
@@ -8,7 +9,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import minted, sigv4
+from . import github, minted, sigv4
 
 ORGS = ("local", "infra")
 NAME_RE = re.compile(r"\A[a-z0-9]+(-[a-z0-9]+)*\Z")
@@ -81,13 +82,16 @@ class ApiRoute:
     prefix: str = ""
     also: dict = field(default_factory=dict)  # more headers, each with the item whose value it carries
     ca: str = ""  # a CA file for a service on your own network, in place of the system's authorities
+    infisical_report: bool = False
     own_port: bool = False  # the service is not on port 443 (routes.toml only)
+    github_repo: str = ""
+    github_bundles: list = field(default_factory=list)
 
     @property
     def direct(self):
         """The read service adds the credential itself and connects straight to the service.
         fnox does the rest: it swaps one fixed value into one header, on port 443."""
-        return bool(self.oauth or sigv4.scope(self.auth) or minted.scope(self.auth) or self.query
+        return bool(self.infisical_report or self.oauth or sigv4.scope(self.auth) or minted.scope(self.auth) or self.query
                     or self.prefix or self.also or self.ca or self.own_port)
 
     @property
@@ -110,6 +114,14 @@ class ApiRoute:
             form = "Bearer {}" if minted.scope(self.auth) else self.auth
             headers = {**headers, self.auth_header: form.format(value)}
         return base + rest + ("?" + query if query else ""), headers
+
+    def policy_fields(self):
+        # Preserve existing workload bindings when upgrading unrelated routes.
+        return {k: v for k, v in vars(self).items() if v or k not in ("github_repo", "github_bundles")}
+
+    def workload_binding(self, node):
+        payload = json.dumps([node, self.policy_fields()], sort_keys=True).encode()
+        return hashlib.sha256(payload).hexdigest()
 
     def allows(self, node, now):
         forever = float("inf")
@@ -324,7 +336,7 @@ def proposed_api(spec, node):
 BINDING = ("org", "item", "upstream", "auth", "auth_header")
 # The same, for what only some routes have. Left out of a binding when empty, so the approvals
 # of ordinary routes stay as they were written.
-MORE_BINDING = ("query", "prefix", "also", "ca")
+MORE_BINDING = ("query", "prefix", "also", "ca", "infisical_report", "github_repo", "github_bundles")
 
 
 def join_binding(route):
@@ -464,10 +476,29 @@ def load_routes(path, now=None):
             _fail("api", name, str(exc))
         if not isinstance(e.get("oauth", False), bool):
             _fail("api", name, "oauth must be true or false")
+        repo, bundles = "", []
+        if "github_repo" in e or "github_bundles" in e:
+            repo = e.get("github_repo")
+            bundles = _str_list("api", name, e, "github_bundles")
+            if "github-rerun" in bundles and "github-ci" not in bundles:
+                _fail("api", name, "github-rerun requires github-ci")
+            if (not isinstance(repo, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}", repo)
+                    or not set(bundles) <= github.BUNDLES or org != "local"
+                    or not set(nodes) <= set(routes.agent_nodes) or not minted.GITHUB_RE.fullmatch(auth)
+                    or upstream != "https://api.github.com" or ca or tools is not None
+                    or methods != ["POST"] or paths != ["/github"]):
+                _fail("api", name, "invalid GitHub App repository, permissions or endpoint")
+        report = e.get("infisical_report", False)
+        if not isinstance(report, bool) or (report and (
+                methods != ["GET"] or len(paths) != 1 or header != "Authorization"
+                or query or prefix or also or tools is not None or e.get("oauth")
+                or not (auth == "Bearer {}" or (minted.scope(auth) and auth.startswith("client-credentials:"))))):
+            _fail("api", name, "infisical_report requires one GET path and bearer or client credentials")
         routes.api[name] = ApiRoute(name, org, minted.item_ref(auth, _item("api", name, e)), upstream, auth,
                                     methods, paths, nodes, tools=tools, oauth=e.get("oauth", False),
                                     auth_header=header, query=query, prefix=prefix, also=also, ca=ca,
-                                    own_port=up.port not in (None, 443))
+                                    own_port=up.port not in (None, 443), infisical_report=report,
+                                    github_repo=repo, github_bundles=bundles)
     models = conf.get("model", {})
     if not isinstance(models, dict):
         raise RoutesError("model: expected named route tables")
@@ -518,7 +549,7 @@ def load_routes(path, now=None):
             raise RoutesError("invalid web-approved join")
         route = routes.api.get(grant["join"])
         # A join follows the route only while its key, address and auth stay as approved.
-        if (route and not route.model and grant["node"] in routes.agent_nodes
+        if (route and not route.model and not route.github_repo and grant["node"] in routes.agent_nodes
                 and grant["node"] not in route.nodes and join_binding(route) == grant["bind"]):
             route.nodes = [*route.nodes, grant["node"]]
             if "until" in grant:

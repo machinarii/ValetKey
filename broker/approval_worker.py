@@ -33,6 +33,16 @@ def install(org, route):
 
 def dispatch(store, identity, msg, admin):
     op = msg["op"]
+    if op == "set-console-password":
+        if not admin:
+            raise Refused(403, "broker console required")
+        if "owner" in msg:
+            raise Refused(400, "The owner password applies to all devices. Update the broker CLI first.")
+        if __package__:
+            from .brokerlib.console import set_password
+        else:
+            from brokerlib.console import set_password
+        return set_password(store, msg["password"])
     if op in ("open-pair", "bellhop-list", "bellhop-remove", "code-propose", "code-approved"):
         if not admin:
             raise Refused(403, "broker console required")
@@ -46,7 +56,50 @@ def dispatch(store, identity, msg, admin):
     if op == "tools-seen":  # from the entry service, which checked that the read service sent it
         return store.tools_seen(msg["org"], msg["route"], msg["tools"])
     peer = str(ipaddress.ip_address(msg["peer"]))
-    who, tagged = identity.identity(peer)
+    session_verified = False
+    if op in ("approve", "reject", "review", "pending", "console-password", "console-login", "console-logout",
+              "console-check", "workload-admin", "owner-jobs", "native-sessions"):
+        if __package__:
+            from .brokerlib.console import session
+        else:
+            from brokerlib.console import session
+        who, tagged, stable = identity.device(peer)
+        if not who or tagged:
+            raise Refused(403,"Untagged approver device required")
+        result = session(store,who,stable,msg)
+        if op.startswith("console-"):
+            return result
+        if not result["signed_in"]:
+            raise Refused(403,"Sign in again")
+        session_verified = True
+    if op in ("workload-check", "workload-admin"):
+        if __package__:
+            from .brokerlib.workloads import handle
+        else:
+            from brokerlib.workloads import handle
+        if not session_verified:
+            who, tagged, stable = identity.device(peer)
+        return handle(store, who, stable, msg["body"], owner=session_verified)
+    if op in ("agent-jobs", "owner-jobs", "github-authorize"):
+        if __package__:
+            from .brokerlib.jobs import handle
+        else:
+            from brokerlib.jobs import handle
+        if op != "owner-jobs":
+            who, tagged, stable = identity.device(peer)
+        return handle(store, who, stable, msg["body"], owner=session_verified, github=op=="github-authorize")
+    if op in ("native-report", "native-sessions"):
+        if __package__:
+            from .brokerlib.native_sessions import handle
+        else:
+            from brokerlib.native_sessions import handle
+        if op == "native-report":
+            who, tagged, stable = identity.device(peer)
+        if not who:
+            raise Refused(403, "Unknown device or tagged approver")
+        return handle(store, who, msg, stable, session_verified=session_verified)
+    if not session_verified:
+        who, tagged = identity.identity(peer)
     if not who:
         raise Refused(403, "unknown device")
     if op == "propose":
@@ -69,12 +122,12 @@ def dispatch(store, identity, msg, admin):
         return store.review(who, rid)
     if op == "reject":
         return store.reject(who, rid)
+    if op == "approve" and session_verified:
+        return store.approve(who, rid, "", msg.get("lasts", 0), session_verified=True)
     if not isinstance(msg.get("code"), str):
         raise Refused(400, "code required")
     if op == "pair-confirm":
         return store.pair(who, rid, msg["code"])
-    if op == "approve":
-        return store.approve(who, rid, msg["code"], msg.get("lasts", 0))
     raise Refused(400, "unknown operation")
 
 

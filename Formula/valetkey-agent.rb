@@ -5,7 +5,7 @@
 class ValetkeyAgent < Formula
   desc "ValetKey client for an agent machine: broker only, never a key"
   homepage "https://github.com/machinarii/valetkey"
-  url "https://github.com/machinarii/valetkey.git", tag: "v0.7.5"
+  url "https://github.com/machinarii/valetkey.git", tag: "v0.8.1"
   license "MIT"
   head "https://github.com/machinarii/valetkey.git", branch: "main"
 
@@ -15,6 +15,10 @@ class ValetkeyAgent < Formula
   def install
     bin.install "client/broker" => "valetkey-broker"
     bin.install_symlink bin/"valetkey-broker" => "valetkey"  # the same command; `valetkey update` says how to update
+    bin.install_symlink bin/"valetkey-broker" => "claude-remote"
+    bin.install_symlink bin/"valetkey-broker" => "valetkey-gh"
+    bin.install "bellhop/bellhop" => "valetkey-bellhop"
+    (bin/"valetkey-bellhop").chmod 0755
     # Claude Code and Codex rules and settings; the same step as `./install.sh claude`.
     (libexec/"agents").install "agents/claude-setup.py", "agents/credential-rules.md"
     (share/"valetkey").install_symlink libexec/"agents/credential-rules.md"  # `valetkey-broker guide` reads it here
@@ -42,6 +46,9 @@ class ValetkeyAgent < Formula
 
   test do
     assert_equal version.to_s, shell_output("#{bin}/valetkey-broker version").strip unless build.head?
+    assert_match "--binary", shell_output("#{bin}/claude-remote --help")
+    assert_match "--route", shell_output("#{bin}/valetkey-gh --help")
+    assert_match "--list", shell_output("#{bin}/valetkey-bellhop --help")
     assert_match "Machine boundaries", shell_output("#{bin}/valetkey-broker guide")
     assert_match "install.sh claude", shell_output("#{bin}/valetkey-agent-setup --help")
   end

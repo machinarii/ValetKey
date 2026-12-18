@@ -67,6 +67,9 @@ local login or change a remote to restore native controls.
 
 ### What still works
 
+Use [valetkey-gh](github-app.md) from the terminal for supported PR and CI operations.
+The broker holds the GitHub App credential. Native GitHub controls stay disconnected.
+
 | Task | Where it happens |
 | --- | --- |
 | Inspect changes, commit, branch or merge locally | Git on the agent machine, including T3's local Git tools |

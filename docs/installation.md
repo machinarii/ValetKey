@@ -8,7 +8,11 @@ Install ValetKey with the package manager of each machine's system:
 | **Linux** (Debian, Ubuntu) | [apt](#linux-apt) | every role, including the three servers: vault, broker and bellhop |
 
 A phone or tablet where you type keys needs nothing installed: open the broker's entry page in its
-browser. For a Proxmox VE host or another Linux distribution, see
+browser. [Pair each approver and set one owner password](route-approval.md#pair-once) on the
+trusted broker before using the web UI. Sign in with the password and the device’s authenticator
+code. The session expires after five minutes, even if you keep working.
+
+For a Proxmox VE host or another Linux distribution, see
 [Other ways to install](#other-ways-to-install).
 
 Put each role on its own machine; [Containment](system-design.md#containment-where-everything-runs)

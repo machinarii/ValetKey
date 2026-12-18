@@ -57,7 +57,8 @@ bundled JS/CSS and escaped server-rendered request descriptions.
   `[api.*]` route that names that item, and an MCP handshake only to routes that look like MCP
   servers; no tool is run. Server text reaches the owner's page escaped, never an agent; agents get
   route names and counts only, and an echoed key is replaced (`brokerlib/access_check.py`).
-- Owner → approval worker: authenticator pairing at the console; route approvals with a code
+- Owner → approval worker: a shared password and device-specific authenticator start a fixed
+  five-minute session. Each action requires that session and a form token
   through the entry service's bounded operations (`approval_worker.py`).
 - Agent → bellhop: listed commands only, run with the bellhop's own logins; the agent gets output, never
   the login (`bellhop/server.py`).
@@ -256,8 +257,8 @@ so the name alone is not trusted). The approval carries the commit's name and no
 address, no command. Config validation, the kept copy and the automatic roll-back are those of
 the console update. A rewritten branch and an update with manual steps are never proposed.
 
-What changes: the owner's yes is no longer typed at the machine's console. It is an
-authenticator code on the entry page, kept by the approval worker.
+The approval worker checks the paired device and five-minute session for each decision.
+Control of that browser during the session permits further approvals.
 
 - **Someone who can push to the repository** still cannot install anything alone. They can make
   a commit appear on the approval page, with a title of their choosing. An owner who approves

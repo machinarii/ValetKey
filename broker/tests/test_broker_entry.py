@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import datetime
 import io
 import json
@@ -121,6 +122,18 @@ class BrokerEntryTest(unittest.TestCase):
         self.today = time.strftime("%Y%m%d-%H%M%S", time.localtime(self.now))  # a backup's date and time
         self.bw_state([])
 
+        # Existing form tests start with an authenticated owner. Other cookies and
+        # the end-to-end login test use the full worker protocol.
+        original = broker_entry.Handler.approval_call
+        def fixture(handler, who, **msg):
+            if msg.get("session") == "fixture-web" and who == "laptop":
+                if msg["op"] == "console-check":
+                    return {"signed_in": True}
+                if msg["op"] == "owner-jobs" and msg["body"] == {"action": "inbox"}:
+                    return {"jobs": [], "history": []}
+            return original(handler, who, **msg)
+        self.enterContext(mock.patch.object(broker_entry.Handler, "approval_call", fixture))
+
     def path(self, name):
         return os.path.join(self.tmp.name, name)
 
@@ -182,7 +195,7 @@ class BrokerEntryTest(unittest.TestCase):
         self.addCleanup(stop)
         self.base = f"http://127.0.0.1:{srv.server_address[1]}"
 
-    def req(self, path, method="GET", body=None, peer=AGENT_IP, headers=None, form=None):
+    def req(self, path, method="GET", body=None, peer=AGENT_IP, headers=None, form=None, signed_in=True):
         h = {"X-Broker-Peer": peer} if peer else {}
         data = None
         if body is not None:
@@ -191,8 +204,77 @@ class BrokerEntryTest(unittest.TestCase):
         if form is not None:
             data = urllib.parse.urlencode(form).encode()
             h["Content-Type"] = "application/x-www-form-urlencoded"
+        if signed_in and peer == OWNER_IP and not path.startswith(("/v1/", "/login", "/logout", "/pair/")):
+            h["Cookie"] = "__Secure-vk-console=fixture-web"
         h.update(headers or {})
         return call(self.base + path, method, h, data)
+
+    def test_github_authorization_requires_internal_proof(self):
+        self.start()
+        rpc = self.srv.ctx["approval_rpc"] = mock.Mock(return_value=(200, {"state":"authorized"}))
+        path = "/v1/github-authorize"
+        data = dict(peer=AGENT_IP, route="demo", bundle="contribute")
+        self.assertEqual(self.req(path, "POST", data)[0], 403)
+        rpc.assert_not_called()
+        status, _, raw = self.req(path, "POST", data, headers={"X-Broker-Loopback": SECRET})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(raw), {"state":"authorized"})
+        rpc.assert_called_once_with(dict(op="github-authorize", peer=AGENT_IP,
+                                         body=dict(route="demo", bundle="contribute")))
+
+    def test_web_entry_and_approval_links_require_login(self):
+        self.start()
+        ctx = self.srv.ctx
+        key = ctx["approval_front"] = b"test-front"
+        ctx["approval_rpc"] = mock.Mock()
+        for path in ("/", "/approve/" + "a"*40, "/access/r_abcdefghij", "/oauth/start/r_abcdefghij"):
+            proof = broker_entry.approval_rpc.proof(key, "GET", path, OWNER_IP)
+            status, headers, _ = self.req(path, peer=OWNER_IP, signed_in=False,
+                                          headers={broker_entry.approval_rpc.HEADER: proof})
+            self.assertEqual(status, 303)
+            target = path[1:] if path.startswith(("/approve/", "/access/")) else "inbox"
+            self.assertEqual(headers["Location"], "/entry/login?next=" + target)
+        for path in ("/submit", "/replace", "/ignore", "/remove", "/remove-key", "/ignore-similar",
+                     "/ignore-expired", "/oauth-app", "/approve/" + "a"*40):
+            proof = broker_entry.approval_rpc.proof(key, "POST", path, OWNER_IP)
+            status, _, body = self.req(path, "POST", peer=OWNER_IP, signed_in=False,
+                headers={broker_entry.approval_rpc.HEADER: proof}, form={"token":ctx["page_token"]})
+            self.assertEqual(status, 403)
+            self.assertIn(b"Your changes were not submitted", body)
+        ctx["approval_rpc"].assert_not_called()
+
+    def test_external_link_resumes_existing_session_without_another_code(self):
+        self.start()
+        ctx = self.srv.ctx
+        key = ctx["approval_front"] = b"test-front"
+        rpc = ctx["approval_rpc"] = mock.Mock(return_value=(200, {"signed_in":True}))
+        path = "approve/" + "b"*40
+        headers = {broker_entry.approval_rpc.HEADER: broker_entry.approval_rpc.proof(key,"GET","/login",OWNER_IP),
+                   "Sec-Fetch-Site":"cross-site"}
+        status, _, page = self.req("/login?next=" + path, peer=OWNER_IP, headers=headers)
+        self.assertEqual(status, 200)
+        self.assertIn(("/entry/login?next=" + path + "&amp;resume=1").encode(), page)
+        self.assertNotIn(b'name="password"', page)
+        resumed = "/login?next=" + path + "&resume=1"
+        self.assertIn(b'name="password"', self.req(resumed, peer=OWNER_IP, headers=headers)[2])
+        rpc.assert_not_called()
+        headers.update({"Sec-Fetch-Site":"same-origin", "Cookie":"__Secure-vk-console=demo"})
+        status, result, _ = self.req(resumed, peer=OWNER_IP, headers=headers)
+        self.assertEqual((status, result["Location"]), (303, "/entry/" + path))
+        self.assertNotIn("Set-Cookie", result)
+        rpc.assert_called_once_with(dict(op="console-check", peer=OWNER_IP, session="demo"))
+
+    def test_oauth_callback_refuses_expired_initiating_session(self):
+        self.start()
+        ctx = self.srv.ctx
+        ctx["oauth_pending"]["fixture"] = dict(who="laptop", until=self.now + 100, console_session="old")
+        rpc = ctx["approval_rpc"] = mock.Mock(return_value=(200, {"signed_in":False}))
+        with mock.patch.object(ctx["entry"].oauth, "finish") as finish:
+            result = self.req("/oauth/callback?state=fixture&code=unused", peer=OWNER_IP, signed_in=False)
+            self.assertEqual(result[0], 403)
+            self.assertIn(b"Session expired", result[2])
+            rpc.assert_called_once_with(dict(op="console-check", peer=OWNER_IP, session="old"))
+            finish.assert_not_called()
 
     def test_nothing_waiting_shows_the_empty_state_once(self):
         self.start()
@@ -200,7 +282,171 @@ class BrokerEntryTest(unittest.TestCase):
         page = self.req("/", peer=OWNER_IP)[2].decode()
         self.assertEqual(page.count('<h2 id="empty-title">Nothing is waiting</h2>'), 1)
         self.assertIn('<svg viewBox="0 0 24 24" aria-hidden="true">', page)  # the icon is decoration
-        self.assertNotIn("Waiting for a value", page)
+        self.assertNotIn("<h2>Credential requests</h2>", page)
+        self.assertIn("Sign out", page)
+
+    def test_approval_outage_never_reports_empty_queue(self):
+        self.start()
+        self.srv.ctx["approval_rpc"] = mock.Mock(side_effect=OSError)
+        status, _, page = self.req("/", peer=OWNER_IP)
+        self.assertEqual(status, 200)
+        self.assertIn(b"Could not load route and tool approvals", page)
+        self.assertIn(b"Refresh requests", page)
+        self.assertNotIn(b"Nothing is waiting", page)
+
+    def test_workload_policy_rpc_and_console(self):
+        self.start()
+        ctx = self.srv.ctx
+        rpc = broker_entry.approval_rpc
+        key = ctx["approval_front"] = b"test-front"
+        path = "/v1/workload-check"
+        body = dict(method="GET",route="local/reports")
+        ctx["approval_rpc"] = mock.Mock(return_value=(200,"a"*64))
+        self.assertEqual(self.req(path,"POST",peer=AGENT_IP,body=body)[0],403)
+        ctx["approval_rpc"].assert_not_called()
+        headers = {rpc.HEADER:rpc.proof(key,"POST",path,AGENT_IP)}
+        self.assertEqual(self.req(path,"POST",peer=AGENT_IP,headers=headers,body=body)[0],200)
+        ctx["approval_rpc"].assert_called_once_with(dict(op="workload-check",peer=AGENT_IP,body=body))
+        headers = {rpc.HEADER:rpc.proof(key,"GET","/workloads",OWNER_IP), "Cookie":"__Secure-vk-console=fixture"}
+        signed_in = (200,{"signed_in":True})
+        ctx["approval_rpc"].side_effect = [signed_in,(200,dict(agents={},routes=[],history=[])),signed_in]
+        status,_,page = self.req("/workloads",peer=OWNER_IP,headers=headers)
+        self.assertEqual(status,200)
+        self.assertIn(b"Agent access",page)
+        headers[rpc.HEADER] = rpc.proof(key,"POST","/workloads",OWNER_IP)
+        self.assertEqual(self.req("/workloads","POST",peer=OWNER_IP,headers=headers,form={"action":"start"})[0],403)
+
+    def test_unified_machine_inbox_and_decision(self):
+        self.start()
+        ctx = self.srv.ctx
+        ctx["agent_nodes"].add("devbox")
+        key = ctx["approval_front"] = b"test-front"
+        rpc = broker_entry.approval_rpc
+        rid = "a"*32
+        def signed(path, peer, **kw):
+            headers = {rpc.HEADER:rpc.proof(key,"POST",path,peer), "Cookie":"__Secure-vk-console=fixture"}
+            return self.req(path,"POST",peer=peer,headers=headers,**kw)
+        ctx["approval_rpc"] = mock.Mock(return_value=(200,{"id":rid}))
+        request = dict(action="request",target="other",kind="health")
+        self.assertEqual(self.req("/v1/jobs","POST",peer=AGENT_IP,body=request)[0],403)
+        self.assertEqual(signed("/v1/jobs",OWNER_IP,body=request)[0],403)
+        self.assertEqual(signed("/jobs",AGENT_IP,form={"action":"approve"})[0],403)
+        ctx["approval_rpc"].assert_not_called()
+        self.assertEqual(signed("/v1/jobs",AGENT_IP,body=request)[0],200)
+        ctx["approval_rpc"].assert_called_once_with(dict(op="agent-jobs",peer=AGENT_IP,body=request))
+        signed_in = (200,{"signed_in":True})
+        row = dict(id=rid,kind="health",scope="",state="pending",size=0,interval=0,result="",
+                   source="devbox",target="other",expires=self.now+1800)
+        route = dict(id="b"*40,node="devbox",spec=dict(name="reports",upstream="https://example.org"))
+        active = {**row, "id":"c"*32, "state":"approved"}
+        ctx["approval_rpc"].side_effect = [signed_in,(200,[route]),(200,dict(jobs=[active,row],history=[]))]
+        status,_,body = self.req("/",peer=OWNER_IP,headers={"Cookie":"__Secure-vk-console=fixture"})
+        self.assertEqual(status,200)
+        self.assertIn(b"Machine health",body)
+        self.assertIn(b"API route reports",body)
+        self.assertLess(body.index(b"Approve once"), body.index(b"API route reports"))
+        self.assertLess(body.index(b"API route reports"), body.index(b"Confirm revocation"))
+        self.assertIn(b'<details><summary>Revoke access</summary>', body)
+        self.assertNotIn(b"fixture",body)
+        token = re.search(rb'action="/entry/jobs"><input type="hidden" name="token" value="([a-f0-9]+)"',body)[1].decode()
+        self.assertIn(f'id="job-{rid}"'.encode(), body)
+        ctx["approval_rpc"].side_effect = [signed_in,(200,dict(jobs=[active,row],history=[]))]
+        path = "/connections"
+        headers = {rpc.HEADER:rpc.proof(key,"GET",path,OWNER_IP), "Cookie":"__Secure-vk-console=fixture"}
+        status,_,page = self.req(path,peer=OWNER_IP,headers=headers)
+        self.assertEqual(status,200)
+        self.assertEqual(page.count(b"From devbox"),1)
+        self.assertIn(f'href="/entry/#job-{rid}"'.encode(),page)
+        self.assertIn(b"Needs review",page)
+        ctx["approval_rpc"].side_effect = [signed_in,signed_in,(200,{"state":"approved"})]
+        self.assertEqual(signed("/jobs",OWNER_IP,form=dict(id=rid,action="reject",token=token))[0],403)
+        status, headers, _ = signed("/jobs",OWNER_IP,form=dict(id=rid,action="approve",token=token))
+        self.assertEqual(status,303)
+        self.assertIn("result=Request+approved", headers["Location"])
+        self.assertIn("&sig=", headers["Location"])
+        ctx["approval_rpc"].assert_called_with(dict(op="owner-jobs",peer=OWNER_IP,session="fixture",
+                                                    body=dict(id=rid,action="approve")))
+
+    def test_native_reports_and_session_owner_page(self):
+        self.start()
+        ctx = self.srv.ctx
+        ctx["agent_nodes"].add("devbox")
+        key = ctx["approval_front"] = b"test-front"
+        ctx["approval_rpc"] = mock.Mock(return_value=(200,dict(now=self.now,rows=[])))
+        rpc = broker_entry.approval_rpc
+        def signed(path,peer,method="GET",**kwargs):
+            headers = {rpc.HEADER:rpc.proof(key,method,path.split("?")[0],peer),**kwargs.pop("headers",{})}
+            return self.req(path,method,peer=peer,headers=headers,signed_in=False,**kwargs)
+        page = "/sessions"
+        api = "/v1/native-session"
+        self.assertEqual(self.req(page,peer=OWNER_IP)[0],403)
+        self.assertEqual(signed(page,AGENT_IP)[0],403)
+        self.assertEqual(signed(api,OWNER_IP,"POST",body={})[0],403)
+        self.assertEqual(signed(page,OWNER_IP,"POST",form={"action":"allow"})[0],403)
+        ctx["approval_rpc"].assert_not_called()
+        self.assertEqual(signed("/login",AGENT_IP)[0],403)
+        self.assertEqual(signed("/connections",OWNER_IP)[0],303)
+        status,headers,_ = signed(page,OWNER_IP)
+        self.assertEqual((status,headers["Location"]),(303,"/entry/login?next=sessions"))
+        status,headers,login = signed("/login",OWNER_IP)
+        self.assertEqual(status,200)
+        self.assertIn(b'name="password" type="password" autocomplete="current-password"', login)
+        self.assertNotIn(b'name="code"', login)
+        self.assertIn(b'viewBox="0 -74 336 104"', login)
+        script = re.search(rb"<script>(.*?)</script>", login, re.S)[1]
+        digest = base64.b64encode(hashlib.sha256(script).digest()).decode()
+        self.assertIn("'sha256-" + digest + "'", headers["Content-Security-Policy"])
+        token = re.search(rb'name="token" value="([0-9a-f]+)"',login)[1].decode()
+        self.assertEqual(signed("/login",OWNER_IP,"POST",form={"code":"123456"})[0],403)
+        ctx["approval_rpc"].assert_not_called()
+        self.assertEqual(signed("/login",OWNER_IP,"POST",form={"token":token,"code":"123456"})[0],403)
+        ctx["approval_rpc"].assert_not_called()
+        ctx["approval_rpc"].return_value = (403, rpc.WRONG_PASSWORD)
+        status, headers, retry = signed("/login",OWNER_IP,"POST",form={"token":token,"password":"invalid-fixture"})
+        self.assertEqual(status, 403)
+        self.assertNotIn("Set-Cookie", headers)
+        self.assertIn(b'aria-describedby="password-error"', retry)
+        self.assertNotIn(b"invalid-fixture", retry)
+        challenge = "f" * 64
+        ctx["approval_rpc"].return_value = (200, {"challenge":challenge})
+        status, headers, verify = signed("/login",OWNER_IP,"POST",form={"token":token,"password":"fixture-only"})
+        self.assertEqual(status, 200)
+        self.assertNotIn("Set-Cookie", headers)
+        self.assertNotIn(b"fixture-only", verify)
+        self.assertNotIn("fixture-only", self.audit.getvalue())
+        self.assertIn(b'class="code"', verify)
+        self.assertIn(b'name="challenge"', verify)
+        for code, reason in ((403, rpc.WRONG_CODE), (403, rpc.USED_CODE), (429, rpc.TOO_MANY)):
+            ctx["approval_rpc"].return_value = (code, reason)
+            status, headers, retry = signed("/login?next=sessions",OWNER_IP,"POST",
+                                           form={"token":token,"challenge":challenge,"code":"654321"})
+            self.assertEqual(status, code)
+            self.assertNotIn("Set-Cookie", headers)
+            self.assertIn(b'aria-describedby="password-error"' if code == 429 else b'aria-describedby="code-error"', retry)
+            self.assertIn(b'action="/entry/login?next=sessions"', retry)
+            self.assertNotIn(b'654321', retry)
+        ctx["approval_rpc"].return_value = (200,{"session":"abc123"})
+        status,headers,_ = signed("/login",OWNER_IP,"POST",form={"token":token,"challenge":challenge,"code":"123456"})
+        self.assertEqual(status,303)
+        for flag in ("Secure","HttpOnly","SameSite=Strict","Max-Age=300","Path=/entry"):
+            self.assertIn(flag,headers["Set-Cookie"])
+        cookie = {"Cookie":headers["Set-Cookie"].split(";")[0]}
+        ctx["approval_rpc"].side_effect = [(200,{"signed_in":True}),(200,dict(now=self.now,rows=[]))]
+        status,headers,body = signed(page,OWNER_IP,headers=cookie)
+        ctx["approval_rpc"].side_effect = None
+        self.assertNotIn(b"abc123",body)
+        self.assertNotIn("abc123",self.audit.getvalue())
+        self.assertNotIn("123456",self.audit.getvalue())
+        self.assertIn(b"Sign out",body)
+        cleared = signed("/logout",OWNER_IP,"POST",headers=cookie,form={"token":token})
+        self.assertIn("Max-Age=0",cleared[1]["Set-Cookie"])
+        self.assertEqual(status,200)
+        self.assertIn(b"Claude sessions",body)
+        self.assertEqual(headers["Cache-Control"],"no-store")
+        report = {"method":"claude.ai","expiry":0}
+        ctx["approval_rpc"].return_value = (200,{"allowed":False,"until":0,"now":self.now})
+        self.assertEqual(signed(api,AGENT_IP,"POST",body=report)[0],200)
+        ctx["approval_rpc"].assert_called_with(dict(peer=AGENT_IP,op="native-report",report=report))
 
     def test_owner_pairing_page_and_confirmation(self):
         self.start()
@@ -254,12 +500,26 @@ class BrokerEntryTest(unittest.TestCase):
         spec = {"join": "motion", "org": "local", "item": "motion-api-key", "upstream": "https://motion.example.com",
                 "auth": "Basic {}", "auth_header": "Authorization", "methods": ["POST"], "paths": ["/graphql"],
                 "nodes": ["devbox"]}
-        ctx["approval_rpc"] = mock.Mock(return_value=(200, {"node": "kls5", "spec": spec, "state": "pending"}))
+        ctx["approval_rpc"] = mock.Mock(return_value=(200, {"node": "worker", "spec": spec, "state": "pending"}))
         path = "/approve/" + "b" * 40
         page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
         for text in ("asks to join route", "local/motion-api-key", "Already used by", "Basic (stored value)",
-                     "Nothing else about the route changes", 'name="code"'):
+                     "Nothing else about the route changes", "Sign out"):
             self.assertIn(text, page)
+        review = ctx["approval_rpc"].return_value
+        signed_in = (200, {"signed_in": True})
+        ctx["approval_rpc"].side_effect = [signed_in, review]
+        headers = {rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP), "Cookie": "__Secure-vk-console=demo"}
+        body = self.req(path, peer=OWNER_IP, headers=headers)[2]
+        self.assertNotIn(b'name="code"', body)
+        self.assertIn(b"Sign out", body)
+        token = re.findall(rb'name="token" value="([0-9a-f]+)"', body)[-1].decode()
+        headers[rpc.HEADER] = rpc.proof(key, "POST", path, OWNER_IP)
+        ctx["approval_rpc"].side_effect = [(200, {"signed_in": False})]
+        self.assertEqual(self.req(path, "POST", peer=OWNER_IP, headers=headers, form={"token":token})[0], 403)
+        ctx["approval_rpc"].side_effect = [signed_in, (200, "Access approved")]
+        self.assertEqual(self.req(path, "POST", peer=OWNER_IP, headers=headers, form={"token":token})[0], 200)
+        ctx["approval_rpc"].assert_called_with(dict(op="approve", peer=OWNER_IP, session="demo", id="b"*40, lasts=0))
         self.assertEqual(broker_entry.auth_label("X-Api-Key", "{}"), "X-Api-Key header")
         self.assertEqual(broker_entry.auth_label("Authorization", "Bearer {}"), "Bearer token")
         self.assertEqual(broker_entry.auth_label("Authorization", "{}", "key"), "the query parameter key of the address")
@@ -274,7 +534,7 @@ class BrokerEntryTest(unittest.TestCase):
         shown = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
         for text in ("DD-API-KEY header", "Also sent", "<code>dd-app-key</code> in the DD-APPLICATION-KEY header"):
             self.assertIn(text, shown)
-        ctx["approval_rpc"] = mock.Mock(return_value=(200, {"node": "kls5", "spec": spec, "state": "pending"}))
+        ctx["approval_rpc"] = mock.Mock(return_value=(200, {"node": "worker", "spec": spec, "state": "pending"}))
         self.assertEqual(
             broker_entry.auth_label("Authorization", "sigv4:us-east-1/aws-mcp@arn:aws:iam::123456789012:role/agent-mcp"),
             "AWS signature made by the broker as the role arn:aws:iam::123456789012:role/agent-mcp (aws-mcp in "
@@ -284,12 +544,12 @@ class BrokerEntryTest(unittest.TestCase):
                          "storage takes it; the stored secret itself is never sent")
         spec = dict(spec, auth="basic", name="motion")
         del spec["join"], spec["auth_header"], spec["nodes"]
-        ctx["approval_rpc"].return_value = (200, {"node": "kls5", "spec": spec, "state": "pending"})
+        ctx["approval_rpc"].return_value = (200, {"node": "worker", "spec": spec, "state": "pending"})
         page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
         self.assertIn("Basic (stored value)", page)
         # Approved but not installed: what happened and what to run, no form.
         for state, text in (("recovery", "the next route you approve does that first"), ("failed", "Nothing else changed")):
-            ctx["approval_rpc"].return_value = (200, {"node": "kls5", "spec": spec, "state": state})
+            ctx["approval_rpc"].return_value = (200, {"node": "worker", "spec": spec, "state": state})
             page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
             for shown in ("Not installed", "<code>sudo valetkey-broker check local</code>", text):
                 self.assertIn(shown, page)
@@ -308,7 +568,7 @@ class BrokerEntryTest(unittest.TestCase):
         page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
         for text in ("Approve a bellhop command", "<code>vercel firewall overview</code>", "no other machine",
                      "read &lt;the&gt; firewall state", "anything that touches the login", "Approve this command",
-                     'name="lasts"', 'name="code"', 'name="reject" value="1" formnovalidate>Reject</button>'):
+                     'name="lasts"', "Sign out", 'name="reject" value="1" formnovalidate>Reject</button>'):
             self.assertIn(text, page)
         self.assertNotIn("Broker adds the key", page)
         self.assertNotIn("project folder", page)
@@ -322,20 +582,8 @@ class BrokerEntryTest(unittest.TestCase):
             self.assertIn(text, page)
         ctx["approval_rpc"].return_value = (200, {"node": "bellhop", "spec": spec, "state": "pending"})
         # Reject is the same form with the button's own name: no code goes to the worker.
-        token = re.search(r'name="token" value="([0-9a-f]+)"', page)[1]
-        # A wrong or used code: the same form again, the message under the approve button, above Reject.
-        review = (200, {"node": "bellhop", "spec": spec, "state": "pending"})
-        for answer, text in (((403, rpc.USED_CODE), "That code was already used. Wait for your authenticator"),
-                             ((403, rpc.WRONG_CODE), "That code is not right."),
-                             ((429, rpc.TOO_MANY), "Too many wrong codes. Try again in five minutes.")):
-            ctx["approval_rpc"] = mock.Mock(side_effect=[answer, review])
-            status, _, body = self.req(path, "POST", peer=OWNER_IP, form={"token": token, "code": "123456", "lasts": "0"},
-                                       headers={rpc.HEADER: rpc.proof(key, "POST", path, OWNER_IP)})
-            page = body.decode()
-            self.assertEqual(status, 200)
-            self.assertIn('name="code" required aria-describedby="code-error">', page)
-            self.assertRegex(page, r'Approve this command</button><p class="code-error" id="code-error" role="alert">'
-                             + re.escape(text) + r'[^<]*</p><button class="wide quiet" type="submit" name="reject"')
+        token = re.findall(r'name="token" value="([0-9a-f]+)"', page)[-1]
+        self.assertNotIn('name="code"', page)
         ctx["approval_rpc"] = mock.Mock(side_effect=[(403, "the owner rejected this request")])
         status, _, body = self.req(path, "POST", peer=OWNER_IP, form={"token": token, "code": "123456", "lasts": "0"},
                                    headers={rpc.HEADER: rpc.proof(key, "POST", path, OWNER_IP)})
@@ -348,7 +596,7 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertIn(b"<h1>Request rejected</h1>", result[2])
         self.assertIn(b'<svg class="mark no" viewBox', result[2])  # a no gets no tick
         self.assertIn(b'<p>Nothing was opened by <b class="id">&lt;b&gt;</b>.</p>', result[2])  # names are escaped
-        ctx["approval_rpc"].assert_called_with(dict(peer=OWNER_IP, op="reject", id="c" * 40))
+        ctx["approval_rpc"].assert_called_with(dict(peer=OWNER_IP, op="reject", id="c" * 40, session="fixture-web"))
         ctx["approval_rpc"].return_value = (200, {"node": "bellhop", "spec": spec, "state": "rejected"})
         page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
         self.assertIn('<span class="pill bad">Rejected</span>', page)
@@ -360,7 +608,7 @@ class BrokerEntryTest(unittest.TestCase):
         ctx["approval_rpc"] = mock.Mock(return_value=(200, {"node": "bellhop", "spec": update, "state": "pending"}))
         page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
         for text in ("Approve a tool update", "<code>npm:vercel</code>", "66.5.0", "66.6.0", "2026-11-20",
-                     'href="https://www.npmjs.com/package/vercel/v/66.6.0"', "Approve this update", 'name="code"'):
+                     'href="https://www.npmjs.com/package/vercel/v/66.6.0"', "Approve this update", "Sign out"):
             self.assertIn(text, page)
         self.assertNotIn('name="lasts"', page)  # an update is one act, not access that lasts
 
@@ -371,7 +619,7 @@ class BrokerEntryTest(unittest.TestCase):
             ctx["approval_rpc"] = mock.Mock(return_value=(200, {"node": "bellhop", "spec": shown, "state": "pending"}))
             page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
             for want in ("Approve installing a tool", "<code>npm:vercel</code>", "deploy &lt;the&gt; site",
-                         'href="https://www.npmjs.com/package/vercel"', "Approve this install", 'name="code"', text):
+                         'href="https://www.npmjs.com/package/vercel"', "Approve this install", "Sign out", text):
                 self.assertIn(want, page)
             self.assertNotIn('name="lasts"', page)
 
@@ -381,7 +629,7 @@ class BrokerEntryTest(unittest.TestCase):
         page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
         for text in ("Approve a vault update", "The vault valetkey-vault asks to update vaultwarden from 1.37.4 to 1.38.0",
                      'href="https://github.com/dani-garcia/vaultwarden/releases/tag/1.38.0"', "keeps a copy of its data",
-                     "Approve this update", 'name="code"'):
+                     "Approve this update", "Sign out"):
             self.assertIn(text, page)
         for text in ('name="lasts"', "npmjs", "bellhop"):
             self.assertNotIn(text, page)
@@ -392,7 +640,7 @@ class BrokerEntryTest(unittest.TestCase):
         page = self.req(path, peer=OWNER_IP, headers={rpc.HEADER: rpc.proof(key, "GET", path, OWNER_IP)})[2].decode()
         for text in ("Approve a ValetKey update", "The bellhop bellhop asks to update its ValetKey code from aaaaaaa to bbbbbbb",
                      f'href="https://github.com/example/valetkey/compare/{"a" * 40}...{"b" * 40}"', f'<code>{"b" * 40}</code>',
-                     "2 commits", "Fix &lt;one&gt;", "runs as root on the bellhop", "Approve this update", 'name="code"'):
+                     "2 commits", "Fix &lt;one&gt;", "runs as root on the bellhop", "Approve this update", "Sign out"):
             self.assertIn(text, page)
         self.assertNotIn('name="lasts"', page)
         ctx["approval_rpc"].return_value = (200, {"node": "-", "state": "pending",
@@ -452,9 +700,10 @@ class BrokerEntryTest(unittest.TestCase):
         # The card's main button; its label names the card, since every card says "Review".
         self.assertIn(f'<div class="actions"><a class="button" aria-label="Review bellhop" href="/entry/approve/{"e" * 40}">Review</a>', page)
         # Approvals wait and no key does: the list alone, no "Nothing is waiting" under it.
-        self.assertNotIn("Waiting for a value", page)
+        self.assertNotIn("<h2>Credential requests</h2>", page)
+        self.assertNotIn('id="empty-title"', page)
         self.assertNotIn("Nothing is waiting", page)
-        ctx["approval_rpc"].assert_called_with(dict(peer=OWNER_IP, op="pending"), timeout=3)
+        ctx["approval_rpc"].assert_called_with(dict(peer=OWNER_IP, op="pending", session="fixture-web"), timeout=3)
         for answer in ((200, []), (403, "approver device required"), (200, "not a list")):
             ctx["approval_rpc"] = mock.Mock(return_value=answer)
             self.assertNotIn("Waiting for your approval", self.req("/", peer=OWNER_IP)[2].decode())
@@ -490,8 +739,12 @@ class BrokerEntryTest(unittest.TestCase):
             return Approvals(self.path("approvals.sqlite"), bytes(range(32)), routes, self.path("entry.toml"),
                              install, clock=lambda: self.now)
 
+        # Each test RPC has its own SQLite connection on the HTTP handler thread.
+        # Share the same in-memory sessions as the long-running worker would.
+        sessions, challenges = {}, {}
         def rpc(message, timeout=None):
             state = store()
+            state.console_sessions, state.console_challenges = sessions, challenges
             try:
                 return 200, approval_worker.dispatch(state, ctx["whois"], message, False)
             except Refused as e:
@@ -501,10 +754,16 @@ class BrokerEntryTest(unittest.TestCase):
 
         ctx["approval_rpc"] = rpc
         ctx["approval_front"] = b"test-front"
+        cookie = {}
         def call(path, peer, method="GET", **kwargs):
-            proof = broker_entry.approval_rpc.proof(b"test-front", method, path, peer)
-            return self.req(path, method, peer=peer, headers={broker_entry.approval_rpc.HEADER: proof}, **kwargs)
+            proof = broker_entry.approval_rpc.proof(b"test-front", method, path.split("?")[0], peer)
+            return self.req(path, method, peer=peer, signed_in=False,
+                            headers={broker_entry.approval_rpc.HEADER: proof, **cookie}, **kwargs)
 
+        original = ctx["whois"].device
+        def device(ip):
+            return (*original(ip)[:2], "nTestCNTRL")
+        self.enterContext(mock.patch.object(ctx["whois"], "device", device))
         state = store()
         self.addCleanup(state.db.close)
         ticket = state.open_pairing("laptop")
@@ -515,6 +774,22 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertEqual(status, 201)
         path = "/approve/" + json.loads(data)["id"]
         self.assertEqual(call(path, AGENT_IP)[0], 403)
+        import secrets
+        password = secrets.token_hex(16)
+        approval_worker.dispatch(state, None, dict(op="set-console-password", password=password), True)
+        login = "/login?next=" + path[1:]
+        self.assertEqual(call(path, OWNER_IP)[1]["Location"], "/entry" + login)
+        csrf = re.search(rb'name="token" value="([0-9a-f]+)"', call(login, OWNER_IP)[2])[1].decode()
+        status, headers, second = call(login, OWNER_IP, "POST", form=dict(token=csrf,password=password))
+        self.assertEqual(status, 200)
+        self.assertNotIn("Set-Cookie", headers)
+        self.assertEqual(call("/", OWNER_IP)[0], 303)
+        challenge = re.search(rb'name="challenge" value="([0-9a-f]+)"', second)[1].decode()
+        status, headers, _ = call(login, OWNER_IP, "POST",
+            form=dict(token=csrf, challenge=challenge, code=totp(seed, int(self.now)//30)))
+        self.assertEqual((status, headers["Location"]), (303, "/entry" + path))
+        cookie["Cookie"] = headers["Set-Cookie"].split(";")[0]
+        self.assertEqual(call("/", OWNER_IP)[0], 200)
         status, _, page = call(path, OWNER_IP)
         self.assertEqual(status, 200)
         for value in (b"devbox", b"local/reports-api-key", b"https://reports.example.com", b"/v1/reports"):
@@ -525,10 +800,11 @@ class BrokerEntryTest(unittest.TestCase):
         self.now += 61
         self.assertIn(left(call(path, OWNER_IP)[2]), (838, 839))
         install.assert_not_called()
-        token = re.search(rb'name="token" value="([0-9a-f]+)"', page)[1].decode()
+        self.assertNotIn(b'name="code"', page)
+        token = re.findall(rb'name="token" value="([0-9a-f]+)"', page)[-1].decode()
         self.assertIn(b'<select id="lasts" name="lasts"><option value="0">Until I remove it</option>'
                       b'<option value="3600">1 hour</option>', page)
-        form = dict(token=token, code=totp(seed, int(self.now) // 30), upstream="https://ignored.example")
+        form = dict(token=token, upstream="https://ignored.example")
         for bad in ("60", "x", "-1"):  # only the listed durations; the code is not used up
             self.assertEqual(call(path, OWNER_IP, "POST", form=dict(form, lasts=bad))[0], 400, bad)
         response = call(path, OWNER_IP, "POST", form=dict(form, lasts="3600"))
@@ -539,6 +815,10 @@ class BrokerEntryTest(unittest.TestCase):
         route = load_routes(routes, self.now).api["reports"]
         self.assertEqual((route.upstream, route.until), (SPEC["upstream"], {"*": int(self.now) + 3600}))
         install.assert_called_once()
+        self.now += 239
+        self.assertEqual(call("/", OWNER_IP)[0], 303)
+        self.assertEqual(call(path, OWNER_IP, "POST", form=form)[0], 403)
+        self.assertEqual(call("/submit", OWNER_IP, "POST", form={"token":ctx["page_token"]})[0], 403)
 
     def test_owner_signs_in_to_a_service_and_the_token_is_stored_then_renewed(self):
         from broker.brokerlib import oauth
@@ -575,7 +855,7 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertEqual((back.scheme, back.netloc, back.path), ("https", "broker.test.ts.net", "/entry/oauth/callback"))
         callback = "/oauth/callback?" + back.query
         self.assertEqual(self.req(callback, peer=AGENT_IP)[0], 403)
-        status, headers, _ = self.req(callback, peer=OWNER_IP)
+        status, headers, _ = self.req(callback, peer=OWNER_IP, signed_in=False)
         self.assertEqual((status, headers["Location"]), (303, f"/entry/access/{rid}"))
         self.assertEqual(self.req(callback, peer=OWNER_IP)[0], 400)  # a callback works once
         stored = self.items_named("notes-oauth")[0]
@@ -698,7 +978,7 @@ class BrokerEntryTest(unittest.TestCase):
     def page_token(self):
         status, _, body = self.req("/", peer=OWNER_IP)
         self.assertEqual(status, 200)
-        return re.search(r'name="token" value="([^"]+)"', body.decode()).group(1)
+        return re.findall(r'name="token" value="([^"]+)"', body.decode())[-1]
 
     # --- agent side ---
 
@@ -1073,8 +1353,16 @@ class BrokerEntryTest(unittest.TestCase):
         page = self.req("/", peer=OWNER_IP)[2].decode()
         self.assertNotIn("May be expired", page)
         self.assertEqual(page.count('<span class="name">x-api-key-trader</span>'), 1)
-        # One script only, the submit-busy handler; nothing else may run on this page.
-        self.assertEqual(page.count("<script"), 1)
+        # Only the shared digit control and the entry form handlers may run.
+        self.assertEqual(page.count("<script"), 2)
+        scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
+        self.assertEqual(len(scripts), 2)
+        self.assertIn("group.className = 'code-boxes'", scripts[0])
+        allowed = headers["Content-Security-Policy"].split("script-src ")[1].split(";")[0]
+        self.assertCountEqual(allowed.split(), [
+            "'sha256-" + base64.b64encode(hashlib.sha256(script.encode()).digest()).decode() + "'"
+            for script in scripts
+        ])
         self.assertIn("form.classList.add('busy')", page)
         self.assertIn("Store secret", page)
         # After the press the button says so; its label is the last node, after the spinner.

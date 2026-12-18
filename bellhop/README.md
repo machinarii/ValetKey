@@ -71,7 +71,7 @@ at the console. It works the way a [route approval](../docs/route-approval.md) d
    The bellhop checks it against its own rules first, then hands it to the broker and prints the
    approval link. Nothing is allowed by asking.
 2. The owner opens the link on an approver device. The page shows the tool, the command, the
-   machine that asked and the reason. The owner enters an authenticator code and picks how long
+   machine that asked and the reason. The [signed-in owner](../docs/route-approval.md#owner-sign-in) picks how long
    it lasts, from one hour to "until I remove it".
 3. The bellhop fetches its approved commands from the broker when a call is not on its own list,
    and keeps them for a minute. The broker cannot reach the bellhop or run anything on it.
@@ -143,7 +143,7 @@ turned on, the bellhop can tell you when a newer release exists and install it o
    proposed to the broker. It shows on the entry page under "Waiting for your approval",
    since no agent is there to hand you a link. The proposal waits a week.
 3. The approval page shows the tool, the installed and the new version, the release date and a
-   link to the release. You approve with an authenticator code.
+   link to the release. Approve during the five-minute owner session.
 4. Within the hour the bellhop installs that release and reports it in its journal
    (`journalctl -u bellhop-update`).
 
@@ -233,8 +233,8 @@ first and puts the previous code back if the new one does not start. See
 [Updating ValetKey](../docs/updating-valetkey.md#updating-the-broker-in-one-command).
 
 With `sudo valetkey-bellhop web-update on` (off by default) that question moves to the broker's entry page: once
-an hour the bellhop proposes newer code there and installs the commit you approved with your
-authenticator code. It needs the same three things as a web-approved command: `broker` in
+an hour the bellhop proposes newer code there and installs the commit you approved during your
+owner session. It needs the same three things as a web-approved command: `broker` in
 `bellhop.toml`, the bellhop in the broker's `bellhop_nodes`, and the tailnet grant to the broker.
 [What it changes](../docs/valetkey-threat-model.md#valetkey-updates-approved-on-the-entry-page).
 

@@ -36,6 +36,8 @@ def check(routes, org, item, value, connect=https):
     """{"routes": [...]}: every [api.*] route of org that uses item, each with its probe result."""
     out = []
     for r in sorted(routes.api.values(), key=lambda r: r.name):
+        if r.infisical_report or r.github_repo:
+            continue
         if r.org != org or item not in (r.item, *r.also.values(),
                                         *([r.item[:-len("/notes")]] if minted.in_notes(r.auth) else [])):
             continue
