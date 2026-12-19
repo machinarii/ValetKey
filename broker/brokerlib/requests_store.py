@@ -154,3 +154,20 @@ class RequestsStore:
 
     def suspects(self) -> list:
         return [(name, org) for name, org, _ in self.suspects_since()]
+
+
+def expired_items(store, vault, today, asked):
+    """Only expiry metadata visible in Requests, excluding ignored and replacement items."""
+    import datetime
+    ignored = store.aside("expired")
+    for org in vault:
+        names, dates = vault[org] or ((), {})
+        for name in sorted(names):
+            try:
+                day = datetime.date.fromisoformat(dates.get(name, ""))
+            except ValueError:
+                continue  # no date, or one that was not written by this page
+            if (day > today or "backup" in name.split("-") or f"{org}/{name}@{day.isoformat()}" in ignored
+                    or (name, org) in asked):
+                continue
+            yield name, org, day

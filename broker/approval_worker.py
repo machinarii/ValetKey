@@ -112,7 +112,7 @@ def dispatch(store, identity, msg, admin):
     if tagged or who not in store.policy()[1].owner_nodes:
         raise Refused(403, "untagged approver device required")
     if op == "pending":
-        return store.pending(who)
+        return store.pending(who, overview=msg.get("overview") is True)
     rid = msg["id"]
     if not isinstance(rid, str) or not re.fullmatch("[0-9a-f]{40}", rid):
         raise Refused(404, "unknown link")

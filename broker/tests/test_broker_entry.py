@@ -316,6 +316,118 @@ class BrokerEntryTest(unittest.TestCase):
         headers[rpc.HEADER] = rpc.proof(key,"POST","/workloads",OWNER_IP)
         self.assertEqual(self.req("/workloads","POST",peer=OWNER_IP,headers=headers,form={"action":"start"})[0],403)
 
+    def test_home_owner_gate_and_summary(self):
+        self.start()
+        ctx = self.srv.ctx
+        key = ctx["approval_front"] = b"test-front"
+        rpc = broker_entry.approval_rpc
+        def visit(peer=OWNER_IP, signed=True, method="GET"):
+            headers = {rpc.HEADER:rpc.proof(key,method,"/home",peer)}
+            return self.req("/home",method,peer=peer,headers=headers,signed_in=signed)
+        ctx["approval_rpc"] = mock.Mock()
+        self.assertEqual(self.req("/home",peer=OWNER_IP)[0],403)
+        self.assertEqual(visit(AGENT_IP)[0],403)
+        status, headers, _ = visit(signed=False)
+        self.assertEqual(status,303)
+        self.assertEqual(headers["Location"],"/entry/login?next=home")
+        self.assertEqual(visit(method="POST")[0],405)
+        ctx["approval_rpc"].assert_not_called()
+        request = ctx["store"].create("example-key","local","","password","private-purpose",False)
+        ctx["store"].mark_suspect("example-key","local",True)
+        proposal = dict(id="a"*40,node="devbox",spec=dict(name="files",upstream="hidden-origin"),expires=self.now+1200)
+        job = dict(id="b"*32,kind="health",state="pending",source="builder",target="runner",expires=self.now+300)
+        sessions = dict(now=self.now,rows=[dict(node="builder",seen=self.now,method="claude.ai",
+                                              expiry=self.now-1,allowed_until=0),
+                                          dict(node="runner",seen=self.now-920,method="claude.ai",expiry=self.now-1)])
+        values = {"owner-jobs":dict(jobs=[job],history=[]), "native-sessions":sessions,
+                  "pending":dict(items=[proposal],total=1)}
+        def answer(msg, **kw):
+            self.assertEqual(msg["session"],"fixture-web")
+            self.assertEqual(msg["peer"],OWNER_IP)
+            if msg["op"] == "pending":
+                self.assertTrue(msg["overview"])
+            return (200,values[msg["op"]]) if msg["op"] in values else (503,"unavailable")
+        ctx["approval_rpc"].side_effect = answer
+        status,headers,body = visit()
+        self.assertEqual(status,200)
+        self.assertIn("no-store",headers["Cache-Control"])
+        page = body.decode()
+        self.assertIn('href="/entry/home" aria-current="page"',page)
+        self.assertLess(page.index("#job-"+job["id"]),page.index("/approve/"+proposal["id"]))
+        self.assertLess(page.index("/approve/"+proposal["id"]),page.index("Claude login expired"))
+        self.assertIn("#credential-"+request.id,page)
+        self.assertEqual(page.count("example-key"),1)
+        self.assertIn("/sessions#machine-builder",page)
+        self.assertNotIn("#machine-runner",page)
+        self.assertIn("1 of 2 reports current",page)
+        for hidden in ("fixture-web","private-purpose","hidden-origin",'name="value"','action="/entry/jobs"'):
+            self.assertNotIn(hidden,page)
+        values.pop("native-sessions")
+        self.assertIn(b"Session reports unavailable",visit()[2])
+        ctx["approval_rpc"].side_effect = None
+        ctx["approval_rpc"].return_value = (403,"expired")
+        status,_,body = visit()
+        self.assertEqual(status,403)
+        self.assertNotIn(b"example-key",body)
+
+    def test_home_connection_reviews_and_session_reports(self):
+        from broker.brokerlib import home
+        now = 5000
+        sessions = dict(now=now,rows=[dict(node="runner",seen=now,method="none"),
+                                      dict(node="old",seen=now-900,method="none"),
+                                      dict(node="worker",seen=now,method="claude.ai",expiry=now+3600)])
+        proposals = dict(items=[],total=0)
+        jobs = dict(history=[],jobs=[
+            dict(id="c"*32,source="runner",target="worker",kind="connection",scope="notice",
+                 state="pending",expires=now+60),dict(state="approved")])
+        data = home.overview(now,[],proposals,jobs,sessions,[])
+        self.assertEqual(data["summaries"][1],"1 pending · 1 active")
+        self.assertEqual([a.href for a in data["approvals"]],["/#job-"+"c"*32])
+        self.assertIn("notice",data["approvals"][0].detail)
+        self.assertEqual(data["summaries"][0],"1 approval · 0 credentials")
+        self.assertEqual([i.title for i in data["issues"] if i.href.startswith("/sessions")],
+                         ["runner","worker"])
+
+    def test_home_login_returns_to_home(self):
+        self.start()
+        ctx = self.srv.ctx
+        key = ctx["approval_front"] = b"test-front"
+        rpc = broker_entry.approval_rpc
+        headers = {rpc.HEADER:rpc.proof(key,"GET","/login",OWNER_IP)}
+        status,_,page = self.req("/login?next=home",peer=OWNER_IP,headers=headers,signed_in=False)
+        self.assertEqual(status,200)
+        self.assertIn(b'action="/entry/login?next=home"',page)
+        self.assertIn(b'name="password"',page)
+        ctx["approval_rpc"] = mock.Mock(return_value=(200, {"signed_in":True}))
+        headers["Cookie"] = "__Secure-vk-console=demo"
+        status,result,_ = self.req("/login?next=home",peer=OWNER_IP,headers=headers)
+        self.assertEqual((status,result["Location"]),(303,"/entry/home"))
+
+    def test_home_empty_partial_and_expired(self):
+        from broker.brokerlib import home
+        self.start()
+        ctx = self.srv.ctx
+        with mock.patch.object(ctx["entry"],"vault",return_value=([],{})):
+            self.assertFalse(list(home.credentials(ctx,self.now,[])))
+        args = dict(approvals=[],issues=[],extra=0,now=self.now,summaries=["a","b","c"],history=[])
+        self.assertIn("Nothing needs your attention",home.render("/entry","token",**args,errors=[]))
+        with mock.patch.object(ctx["entry"],"vault",return_value=None):
+            errors = []
+            self.assertFalse(list(home.credentials(ctx,self.now,errors)))
+            self.assertTrue(errors)
+            self.assertNotIn("Nothing needs your attention",home.render("/entry","token",**args,errors=errors))
+        ctx["store"].mark_suspect("old-key","local",True)
+        def vault(org):
+            return (["old-key"],{"old-key":"2001-01-01"}) if org=="local" else ([],{})
+        with mock.patch.object(ctx["entry"],"vault",side_effect=vault):
+            issues = list(home.credentials(ctx,self.now,[]))
+            self.assertEqual([i.href for i in issues],["/#expired"])
+        args["issues"] = [home.Task("<name>","detail","/connections",self.now+30)] * 6
+        html = home.render("/entry","token",**args,errors=[])
+        self.assertIn("Show 1 more",html)
+        self.assertIn("&lt;name&gt;",html)
+        self.assertNotIn("<name>",html)
+
     def test_unified_machine_inbox_and_decision(self):
         self.start()
         ctx = self.srv.ctx

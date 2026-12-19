@@ -41,7 +41,7 @@ if __package__:
     from .brokerlib.bwclient import Bw, BwError, value_of
     from .brokerlib.httpbase import BrokerHandler, BrokerServer
     from .brokerlib.identity import Whois, peer_ip
-    from .brokerlib.requests_store import RequestsStore, EXPIRE_AFTER
+    from .brokerlib.requests_store import RequestsStore, EXPIRE_AFTER, expired_items
     from .broker_read import read_env_file
 else:  # installed as a script next to brokerlib/
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -50,7 +50,7 @@ else:  # installed as a script next to brokerlib/
     from brokerlib.bwclient import Bw, BwError, value_of
     from brokerlib.httpbase import BrokerHandler, BrokerServer
     from brokerlib.identity import Whois, peer_ip
-    from brokerlib.requests_store import RequestsStore, EXPIRE_AFTER
+    from brokerlib.requests_store import RequestsStore, EXPIRE_AFTER, expired_items
     from broker_read import read_env_file
 
 MAX_JSON = 64 * 1024
@@ -539,12 +539,18 @@ class Handler(BrokerHandler):
         access = re.fullmatch(r"/access/(r_[a-z2-7]{10})", path)
         start = re.fullmatch(r"/oauth/start/(r_[a-z2-7]{10})", path)
         # Pairing bootstraps sign-in. OAuth returns verify the initiating session by state.
-        if (path in ("/", "/login", "/logout", "/sessions", "/connections", "/jobs", "/workloads")
+        if (path in ("/", "/home", "/login", "/logout", "/sessions", "/connections", "/jobs", "/workloads")
                 or path in forms or access or start or (match and match[1] == "approve")):
             if not owner:
                 return self.deny(who, "console", 403, "Approver device required")
             if console.gate(self, who, path, parts.query):
                 return
+        if path == "/home":
+            if __package__:
+                from .brokerlib import home
+            else:
+                from brokerlib import home
+            return self.only("GET", who, "home") or home.serve(self, who)
         if path == "/workloads":
             if __package__:
                 from .brokerlib.workload_page import serve
@@ -1573,7 +1579,7 @@ def render_lists(ctx, result="", rid=""):
     for r in cards:
         if r.status != "pending":
             ok = " active" if r.status in ("stored", "replaced") else ""
-            out.append(f'<li><div class="head"><span class="name">{e(r.name)}</span>'
+            out.append(f'<li id="credential-{e(r.id)}"><div class="head"><span class="name">{e(r.name)}</span>'
                        f'<span class="pill{ok}">{e(r.status.capitalize())}</span></div>'
                        f'<p class="meta">In the {e(r.org)} org.</p>{note}</li>')
             placed = True
@@ -1625,7 +1631,7 @@ def render_lists(ctx, result="", rid=""):
                 'app unless you enter another.</p>'
                 '<div class="actions"><button type="submit" class="quiet">Use this app</button></div></form></details>')
             out.append(
-                f'<li><div class="head"><span class="name">{e(r.name)}</span></div>'
+                f'<li id="credential-{e(r.id)}"><div class="head"><span class="name">{e(r.name)}</span></div>'
                 f'<p class="meta who">{where}</p>'  # who asks, then how long it has waited
                 f'<p class="meta age">{e(age_text(now - r.created))} · {timer(r.created + EXPIRE_AFTER - now)}</p>'
                 f'<p class="purpose">{e(r.purpose)}</p>{flags}'
@@ -1642,7 +1648,7 @@ def render_lists(ctx, result="", rid=""):
                  '</textarea>' if r.field == "notes" else
                  f'<input id="{fid}" type="password" name="value" required autocomplete="off">')
         out.append(
-            f'<li><div class="head"><span class="name">{e(r.name)}</span></div>'
+            f'<li id="credential-{e(r.id)}"><div class="head"><span class="name">{e(r.name)}</span></div>'
             f'<p class="meta who">{where}</p>'
             f'<p class="meta age">{e(age_text(now - r.created))} · {timer(r.created + EXPIRE_AFTER - now)}</p>'
             f'<p class="purpose">{e(r.purpose)}</p>{flags}'
@@ -1668,7 +1674,7 @@ def render_lists(ctx, result="", rid=""):
     out.extend(render_expired(ctx, prefix, hidden, vault, now, asked))
     suspects = [x for x in ctx["store"].suspects_since() if (x[0], x[1]) not in asked]
     if suspects:
-        out.append("<h2>May be expired</h2><ul>")
+        out.append("<h2>May be expired</h2><ul id='suspects'>")
         for name, org, since in suspects:
             when = time.strftime("%Y-%m-%d %H:%M", time.localtime(since))
             out.append(
@@ -1690,31 +1696,20 @@ def render_lists(ctx, result="", rid=""):
 
 
 def render_expired(ctx, prefix, hidden, vault, now, asked=()):
-    """Stored keys whose expiry date, set when the key was entered, has passed."""
     e, cards, today = html.escape, [], datetime.date.fromtimestamp(now)
-    ignored = ctx["store"].aside("expired")
-    for org in routes_mod.ORGS:
-        names, dates = vault[org] or ((), {})
-        for name in sorted(names):
-            try:
-                day = datetime.date.fromisoformat(dates.get(name, ""))
-            except ValueError:
-                continue  # no date, or one that was not written by this page
-            if (day > today or "backup" in name.split("-") or f"{org}/{name}@{day.isoformat()}" in ignored
-                    or (name, org) in asked):
-                continue
-            ago = (today - day).days
-            when = "today" if ago == 0 else "1 day ago" if ago == 1 else f"{ago} days ago"
-            which = (f'<input type="hidden" name="name" value="{e(name)}">'
-                     f'<input type="hidden" name="org" value="{e(org)}">{hidden}')
-            cards.append(f'<li><div class="head"><span class="name">{e(name)}</span></div>'
-                         f'<p class="meta">In the {e(org)} org. Its expiry date, {day.isoformat()}, passed {when}.</p>'
-                         f'<div class="actions main"><form method="post" action="{prefix}/ignore-expired">{which}'
-                         f'<input type="hidden" name="date" value="{day.isoformat()}">'
-                         '<button type="submit" class="quiet">Ignore</button></form>'
-                         f'<form method="post" action="{prefix}/replace">{which}'
-                         '<button type="submit" class="secondary">Replace</button></form></div></li>')
-    return ["<h2>Expired</h2><ul>"] + cards + ["</ul>"] if cards else []
+    for name, org, day in expired_items(ctx["store"], vault, today, asked):
+        ago = (today - day).days
+        when = "today" if ago == 0 else "1 day ago" if ago == 1 else f"{ago} days ago"
+        which = (f'<input type="hidden" name="name" value="{e(name)}">'
+                 f'<input type="hidden" name="org" value="{e(org)}">{hidden}')
+        cards.append(f'<li><div class="head"><span class="name">{e(name)}</span></div>'
+                     f'<p class="meta">In the {e(org)} org. Its expiry date, {day.isoformat()}, passed {when}.</p>'
+                     f'<div class="actions main"><form method="post" action="{prefix}/ignore-expired">{which}'
+                     f'<input type="hidden" name="date" value="{day.isoformat()}">'
+                     '<button type="submit" class="quiet">Ignore</button></form>'
+                     f'<form method="post" action="{prefix}/replace">{which}'
+                     '<button type="submit" class="secondary">Replace</button></form></div></li>')
+    return ["<h2>Expired</h2><ul id='expired'>"] + cards + ["</ul>"] if cards else []
 
 
 def render_similar(ctx, prefix, hidden, vault):

@@ -208,8 +208,24 @@ class ApprovalTests(unittest.TestCase):
         view = approval_worker.dispatch(self.store, owner, dict(op="pair-view", peer="127.0.0.1", id=ticket), False)
         self.assertEqual((view["uri"][:15], view["expires"]), ("otpauth://totp/", self.now + 600))
 
+    def test_home_includes_pending_proposals_across_machines_in_deadline_order(self):
+        for i in range(21):
+            self.store.db.execute("INSERT INTO proposal VALUES(?,?,?,?,?,NULL)",
+                (f"{i:040x}",f"agent-{i}",json.dumps(SPEC),self.now+i,"pending"))
+        self.store.propose("devbox", SPEC)
+        summary = self.store.pending("laptop",overview=True)
+        self.assertEqual(summary["total"],21)
+        self.assertEqual([p["expires"] for p in summary["items"]],
+                         [self.now+i for i in range(1,21)]+[self.now+900])
+        with self.assertRaises(Refused):
+            self.store.pending("devbox",overview=True)
+
     def test_api_review_summary_is_owner_only(self):
         rid = self.store.propose("devbox", SPEC)
+        summary = self.store.pending("laptop", overview=True)
+        self.assertEqual(summary["total"],1)
+        self.assertGreater(summary["items"][0]["expires"],self.now)
+        self.assertEqual(summary["items"][0]["spec"],{"name": SPEC["name"]})
         self.assertEqual(self.store.pending("laptop"), [dict(id=rid,node="devbox",
             spec={"name": SPEC["name"], "upstream": SPEC["upstream"]})])
         self.assertEqual(self.store.updates_waiting("devbox"), [])

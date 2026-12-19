@@ -135,7 +135,7 @@ def gate(handler, who, path, query):
     csrf = logout_csrf(ctx, who)
     params = parse_qs(query)
     next_page = params.get("next", ["inbox"])[0]
-    destination = {"workloads": "/workloads", "sessions": "/sessions", "connections": "/connections"}.get(next_page, "/")
+    destination = {"home": "/home", "workloads": "/workloads", "sessions": "/sessions", "connections": "/connections"}.get(next_page, "/")
     if re.fullmatch(r"approve/[0-9a-f]{40}|access/r_[a-z2-7]{10}", next_page):
         destination = "/" + next_page
     if path in ("/login","/logout"):
@@ -196,7 +196,7 @@ def gate(handler, who, path, query):
                 handler.audit(who, "console", 200)
                 return True
         from .connections import STYLE
-        page_name = {"/": "Requests", "/sessions": "Claude sessions", "/connections": "Connections",
+        page_name = {"/home": "Home", "/": "Requests", "/sessions": "Claude sessions", "/connections": "Connections",
                      "/workloads": "Agent access"}.get(destination, "your request")
         if challenge:
             heading = "Verify your sign-in"
@@ -237,7 +237,7 @@ def gate(handler, who, path, query):
         handler.console_csrf = csrf
         return False
     if handler.command=="GET":
-        target = path[1:] if path.startswith(("/approve/", "/access/")) or path in ("/workloads", "/sessions", "/connections") else "inbox"
+        target = path[1:] if path.startswith(("/approve/", "/access/")) or path in ("/home", "/workloads", "/sessions", "/connections") else "inbox"
         redirect(handler,who,"/login?next="+target)
     else:
         handler.deny(who,"console",403,"Sign in again. Your changes were not submitted.")
@@ -271,7 +271,7 @@ def code_field(name, error=None):
 
 def header(prefix, active, csrf=""):
     links = "".join(f'<a href="{prefix}/{slug}"'+(' aria-current="page"' if active==slug else '')+f'>{label}</a>'
-                    for slug,label in (("","Requests"),("connections","Connections"),("sessions","Sessions")))
+                    for slug,label in (("home","Home"),("","Requests"),("connections","Connections"),("sessions","Sessions")))
     exit_form = (f'<form method="post" action="{prefix}/logout"><input type="hidden" name="token" value="{csrf}">'
                  '<button>Sign out</button></form>' if csrf else f'<a class="login-link" href="{prefix}/login?next=inbox">Sign in</a>')
     return f'<header class="top"><div>{BRAND}<nav aria-label="Owner pages">{links}</nav>{exit_form}</div></header>'
@@ -320,8 +320,8 @@ html{scroll-padding-top:16px}
 @media(max-width:740px){
 header.top>div{display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:8px 16px 0}
 .top .brand svg{height:30px}
-.top nav{grid-column:1/-1;grid-row:2;display:grid;grid-template-columns:1fr 1.35fr 1fr;gap:0}
-.top nav a{font-size:clamp(.8rem,3.6vw,.94rem);justify-content:center;font-weight:600}
+.top nav{grid-column:1/-1;grid-row:2;display:grid;grid-template-columns:.8fr 1fr 1.35fr 1fr;gap:0}
+.top nav a{font-size:clamp(.78rem,3.5vw,.94rem);justify-content:center;font-weight:600}
 .top form,.top .login-link{grid-column:2;grid-row:1}
 
 }

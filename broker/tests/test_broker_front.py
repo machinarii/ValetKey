@@ -163,8 +163,29 @@ class FrontTest(unittest.TestCase):
         self.assertEqual(h2["x-broker-peer"], "127.0.0.1")
         self.assertNotIn("x-broker-loopback", h2)
 
+    def test_root_redirects_to_entry(self):
+        for method in ("GET", "HEAD"):
+            raw = self.raw(f"{method} / HTTP/1.1\r\nHost: example.invalid\r\nConnection: close\r\n\r\n")
+            headers, body = raw.split("\r\n\r\n", 1)
+            self.assertIn(" 302 ", headers.split("\r\n")[0])
+            self.assertIn("Location: /entry/home", headers.split("\r\n"))
+            self.assertIn("Cache-Control: no-store", headers.split("\r\n"))
+            self.assertEqual(body, "")
+        self.assertTrue(all(not b.seen for b in self.backends.values()))
+        self.assertEqual(self.get("/")[0], 503)  # home needs a signed front request
+        self.srv.ctx["approval_front"] = b"t"*64
+        self.assertEqual(self.get("/")[0], 200)
+        self.assertEqual([r["path"] for r in self.backends["entry"].seen], ["/home"])
+
+    def test_root_requires_entry_and_safe_method(self):
+        for method in ("POST", "PUT", "PATCH", "DELETE"):
+            self.assertEqual(self.get("/", method, data=b"fixture")[0], 404)
+        self.srv.ctx["backends"].pop("entry")
+        self.assertEqual(self.get("/")[0], 404)
+        self.assertTrue(all(not b.seen for b in self.backends.values()))
+
     def test_unknown_prefix_404(self):
-        for p in ("/nope/x", "/", "/localx/a"):
+        for p in ("/nope/x", "/?next=elsewhere", "/localx/a"):
             status, _, body = self.get(p)
             self.assertEqual((status, body), (404, b"not found\n"), p)
         self.assertTrue(all(not b.seen for b in self.backends.values()))

@@ -116,6 +116,14 @@ class Handler(BrokerHandler):
         seg = parts.path.lstrip("/").split("/", 1)
         prefix = seg[0]
         backends = self.server.ctx["backends"]
+        if self.path == "/" and self.command in ("GET", "HEAD") and "entry" in backends:
+            # Use the normal entry path so the browser sends its path-scoped session cookie.
+            self.send_response(302)
+            self.send_header("Location", "/entry/home")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return self.audit(who, "entry", 302)
         adapter = prefix == "mailbox" and self.server.ctx.get("adapter")
         if adapter:
             if self.command != "POST" or not re.fullmatch(r"/mailbox/v1/[a-z][a-z0-9-]{0,31}", self.path):

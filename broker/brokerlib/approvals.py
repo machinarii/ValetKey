@@ -16,7 +16,7 @@ import time
 import urllib.parse
 
 from . import sigv4
-from .approval_rpc import LASTS, TOO_MANY, USED_CODE, VAULT_SOURCE, WRONG_CODE
+from .approval_rpc import LASTS, LIMIT, TOO_MANY, USED_CODE, VAULT_SOURCE, WRONG_CODE
 from .routes import (GRANT_SUFFIXES, join_binding, load_entry_config, load_routes, new_kind, proposed_api,
                      spec_binding,
                      ROUTE_NAME_RE, RoutesError)
@@ -360,13 +360,26 @@ class Approvals:
                 found.append({"id": r["id"], "machine": r["node"], "what": s["tool"], "from": s["from"], "to": s["to"]})
         return found[:20]
 
-    def pending(self, who):
+    def pending(self, who, *, overview=False):
         """Summaries for the owner inbox. Full specifications stay on individual review pages."""
         _, conf = self.policy()
         if who not in conf.owner_nodes:
             raise Refused(403, "approver device required")
         rows = self.db.execute("SELECT * FROM proposal WHERE state='pending' AND expires>? ORDER BY rowid DESC",
                                (int(self.clock()),)).fetchall()
+        if overview:
+            # Reserve space for the RPC envelope. Never include tool manifests or URLs.
+            remaining = LIMIT - 128
+            items = []
+            for r in sorted(rows, key=lambda row: row["expires"]):
+                spec = json.loads(r["spec"])
+                summary = {k:spec[k] for k in ("name","join","mcp","bellhop","tool","code") if k in spec}
+                item = dict(id=r["id"], node=r["node"], expires=r["expires"], spec=summary)
+                remaining -= len(json.dumps(item)) + 2
+                if remaining < 0:
+                    break
+                items.append(item)
+            return dict(total=len(rows), items=items)
         found = [dict(id=r["id"], node=r["node"], spec=json.loads(r["spec"])) for r in rows]
         for p in found:  # a tool list can be long: the page gets the count of what changed, not the list
             if "mcp" in p["spec"]:

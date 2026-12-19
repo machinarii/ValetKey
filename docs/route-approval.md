@@ -4,6 +4,18 @@ ValetKey uses two separate links. A broker administrator issues a **pairing link
 
 ## Choose the request type
 
+Open the broker’s HTTPS address on an approved device to reach **Home** at
+`/entry/home`. Sign in with your owner password and authenticator. Home shares the
+five-minute session with Requests, Connections and Sessions. The `v0.8.1` tag
+predates Home. If the root address returns “not found”, open `/entry/` directly
+for Requests and [update the broker](updating-valetkey.md#updating-the-broker-in-one-command).
+
+Home lists pending approvals by the time left to review them, followed by credential
+and session issues. Refresh the snapshot for current deadlines and reports. Select
+an item to review the full request before acting. A missing report means the machine's
+login status is unknown. Launch permission alone cannot tell you whether Claude is
+running. If a section is unavailable, check its tab before treating the queue as clear.
+
 The **Requests** page at `/entry/` combines credential entry, API and MCP reviews, bellhop requests and updates. The same sign-in covers [machine requests](machine-requests.md) and recent job activity. Open **Connections** to see pending and active jobs grouped by source machine. Select a job to review its scope in **Requests**.
 
 The five-minute owner session, the deadline to review a request and the lifetime of an approved grant are separate. Signing out ends the browser session. Use the matching revoke control to stop future use of a machine grant.
