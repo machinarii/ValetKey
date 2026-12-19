@@ -231,7 +231,7 @@ def render(prefix, csrf, *, now, approvals, issues, extra, summaries, history, e
     updated = datetime.fromtimestamp(now, timezone.utc).strftime("%H:%M UTC")
     return f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Home · ValetKey</title><style>{console.THEME}{STYLE}</style>
+<title>Home · ValetKey</title><style>{STYLE}</style>
 <body>{console.header(base, "home", csrf)}
 <main><div class="heading"><h1>Home</h1><div><small>Updated {updated}</small>
 <a href="{base}/home">{icon("refresh")} Refresh</a></div></div>
@@ -241,7 +241,7 @@ def render(prefix, csrf, *, now, approvals, issues, extra, summaries, history, e
 </main></body></html>"""
 
 
-STYLE = """
+STYLE = console.THEME + """
 *{box-sizing:border-box}
 main{max-width:1180px;margin:auto;padding:clamp(1.25rem,4vw,3rem) 4vw 4rem}
 h1,h2,p,ul{margin:0}ul{list-style:none;padding:0}

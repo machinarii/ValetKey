@@ -37,6 +37,7 @@ DEFAULT_COLLECTIONS = {"local": "local-broker-collection", "infra": "infra-broke
 
 if __package__:
     from .brokerlib import access_check, approval_rpc, console, inbox, minted, oauth, sigv4
+    from .brokerlib import connections, home, workload_page
     from .brokerlib import routes as routes_mod
     from .brokerlib.bwclient import Bw, BwError, value_of
     from .brokerlib.httpbase import BrokerHandler, BrokerServer
@@ -46,6 +47,7 @@ if __package__:
 else:  # installed as a script next to brokerlib/
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from brokerlib import access_check, approval_rpc, console, inbox, minted, oauth, sigv4
+    from brokerlib import connections, home, workload_page
     from brokerlib import routes as routes_mod
     from brokerlib.bwclient import Bw, BwError, value_of
     from brokerlib.httpbase import BrokerHandler, BrokerServer
@@ -546,17 +548,9 @@ class Handler(BrokerHandler):
             if console.gate(self, who, path, parts.query):
                 return
         if path == "/home":
-            if __package__:
-                from .brokerlib import home
-            else:
-                from brokerlib import home
             return self.only("GET", who, "home") or home.serve(self, who)
         if path == "/workloads":
-            if __package__:
-                from .brokerlib.workload_page import serve
-            else:
-                from brokerlib.workload_page import serve
-            return serve(self, who)
+            return workload_page.serve(self, who)
         if path == "/jobs":
             if self.command != "POST":
                 return self.deny(who,"jobs",405,"POST required")
@@ -592,11 +586,7 @@ class Handler(BrokerHandler):
         if path == "/connections":
             if not owner:
                 return self.deny(who,"connections",403,"Approver device required")
-            if __package__:
-                from .brokerlib.connections import serve
-            else:
-                from brokerlib.connections import serve
-            return serve(self, who)
+            return connections.serve(self, who)
         if path == "/v1/route-requests":
             if self.command != "POST":
                 return self.deny(who, "proposal", 405, "POST required")
@@ -1793,20 +1783,18 @@ def build_server(args, **overrides):
     bw_env = {k: v for k, v in read_env_file(args.bw_env_file).items() if k != "BW_SESSION"}
     with open(PAGE) as f:
         template = f.read()
-    if __package__:
-        from .brokerlib.connections import STYLE
-    else:
-        from brokerlib.connections import STYLE
-    if __package__:
-        from .brokerlib.console import header, THEME, DIGITS
-    else:
-        from brokerlib.console import header, THEME, DIGITS
-    template = template.replace("{{navigation}}",header(html.escape(args.public_prefix.rstrip("/")),"")).replace("{{theme}}",THEME).replace("{{digits}}",DIGITS)
-    def hashes(tag):
+    template = (template.replace("{{navigation}}", console.header(html.escape(args.public_prefix.rstrip("/")), ""))
+                        .replace("{{theme}}", console.THEME).replace("{{digits}}", console.DIGITS))
+
+    def hashes(tag, *extra):
+        # Hash only bundled sources, never HTML populated with request data.
+        blocks = re.findall(f"<{tag}>(.*?)</{tag}>", template, re.S)
         return " ".join("'sha256-" + base64.b64encode(hashlib.sha256(s.encode()).digest()).decode() + "'"
-                        for s in re.findall(f"<{tag}>(.*?)</{tag}>", template + "<style>" + STYLE + "</style>", re.S))
+                        for s in (*blocks, *extra))
+
+    styles = hashes("style", connections.STYLE, home.STYLE, workload_page.STYLE)
     csp = ("default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; "
-           f"script-src {hashes('script')}; style-src {hashes('style')}")
+           f"script-src {hashes('script')}; style-src {styles}")
     clock = overrides.pop("clock", time.time)
     store = RequestsStore(Path(args.state), clock=clock)
     ctx = {

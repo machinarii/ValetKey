@@ -2,8 +2,14 @@
 import hmac
 from html import escape as e
 
-from .connections import STYLE, timestamp
+from .connections import STYLE as CONNECTION_STYLE, timestamp
 from .console import header, redirect
+
+STYLE = CONNECTION_STYLE + """
+main section{margin:16px 0 28px}.bar>*{min-width:0;overflow-wrap:anywhere}
+.bar form{display:flex;gap:12px;align-items:end;flex-wrap:wrap;border:0;margin:0;padding:0}.bar button,.bar select{width:auto;margin:0}
+.bar select{display:block}.bar:last-child{border-bottom:0}
+"""
 
 
 def render(data, prefix, csrf, token):
@@ -42,11 +48,7 @@ def render(data, prefix, csrf, token):
                      for row in data["history"])
     return f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Agent access · ValetKey</title>
-<style>{STYLE}
-main section{{margin:16px 0 28px}}.bar>*{{min-width:0;overflow-wrap:anywhere}}
-.bar form{{display:flex;gap:12px;align-items:end;flex-wrap:wrap;border:0;margin:0;padding:0}}.bar button,.bar select{{width:auto;margin:0}}
-.bar select{{display:block}}.bar:last-child{{border-bottom:0}}
-</style>{header(prefix, "workloads", csrf)}<main><a href="{prefix}/">Back to requests</a><h1>Agent access</h1>
+<style>{STYLE}</style>{header(prefix, "workloads", csrf)}<main><a href="{prefix}/">Back to requests</a><h1>Agent access</h1>
 <p>Start a temporary session to allow the listed API calls. Each machine can have one session at a time.
 Ending a session blocks new calls. Calls in progress may finish.</p>
 <section><div class="bar"><h2>API access sessions</h2></div>{''.join(rows) or '<div class="bar">No agents configured. Add agents and their allowed routes in workloads.toml on the broker.</div>'}</section>

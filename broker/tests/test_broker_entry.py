@@ -294,6 +294,16 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertIn(b"Refresh requests", page)
         self.assertNotIn(b"Nothing is waiting", page)
 
+    def assert_styles_allowed(self, headers, body):
+        policy = headers["Content-Security-Policy"]
+        allowed = policy.split("style-src ", 1)[1].split(";", 1)[0].split()
+        self.assertNotIn("'unsafe-inline'", allowed)
+        styles = re.findall(rb"<style>(.*?)</style>", body, re.S)
+        self.assertTrue(styles)
+        for css in styles:
+            digest = base64.b64encode(hashlib.sha256(css).digest()).decode()
+            self.assertIn(f"'sha256-{digest}'", allowed)
+
     def test_workload_policy_rpc_and_console(self):
         self.start()
         ctx = self.srv.ctx
@@ -310,9 +320,10 @@ class BrokerEntryTest(unittest.TestCase):
         headers = {rpc.HEADER:rpc.proof(key,"GET","/workloads",OWNER_IP), "Cookie":"__Secure-vk-console=fixture"}
         signed_in = (200,{"signed_in":True})
         ctx["approval_rpc"].side_effect = [signed_in,(200,dict(agents={},routes=[],history=[])),signed_in]
-        status,_,page = self.req("/workloads",peer=OWNER_IP,headers=headers)
+        status,response_headers,page = self.req("/workloads",peer=OWNER_IP,headers=headers)
         self.assertEqual(status,200)
         self.assertIn(b"Agent access",page)
+        self.assert_styles_allowed(response_headers, page)
         headers[rpc.HEADER] = rpc.proof(key,"POST","/workloads",OWNER_IP)
         self.assertEqual(self.req("/workloads","POST",peer=OWNER_IP,headers=headers,form={"action":"start"})[0],403)
 
@@ -351,6 +362,7 @@ class BrokerEntryTest(unittest.TestCase):
         status,headers,body = visit()
         self.assertEqual(status,200)
         self.assertIn("no-store",headers["Cache-Control"])
+        self.assert_styles_allowed(headers, body)
         page = body.decode()
         self.assertIn('href="/entry/home" aria-current="page"',page)
         self.assertLess(page.index("#job-"+job["id"]),page.index("/approve/"+proposal["id"]))
@@ -534,6 +546,7 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertIn(b'name="password" type="password" autocomplete="current-password"', login)
         self.assertNotIn(b'name="code"', login)
         self.assertIn(b'viewBox="0 -74 336 104"', login)
+        self.assert_styles_allowed(headers, login)
         script = re.search(rb"<script>(.*?)</script>", login, re.S)[1]
         digest = base64.b64encode(hashlib.sha256(script).digest()).decode()
         self.assertIn("'sha256-" + digest + "'", headers["Content-Security-Policy"])
@@ -1368,8 +1381,9 @@ class BrokerEntryTest(unittest.TestCase):
 
     def test_entry_page_csp_allows_only_bundled_script_and_style(self):
         self.start()
-        status, headers, _ = self.req("/", peer=OWNER_IP)
+        status, headers, page = self.req("/", peer=OWNER_IP)
         self.assertEqual(status, 200)
+        self.assert_styles_allowed(headers, page)
         policy = headers["Content-Security-Policy"]
         for directive in ("default-src 'none'", "form-action 'self'", "frame-ancestors 'none'",
                           "script-src 'sha256-", "style-src 'sha256-"):
