@@ -196,17 +196,15 @@ def gate(handler, who, path, query):
                 handler.audit(who, "console", 200)
                 return True
         from .connections import STYLE
-        page_name = {"/home": "Home", "/": "Requests", "/sessions": "Claude sessions", "/connections": "Connections",
-                     "/workloads": "Agent access"}.get(destination, "your request")
         if challenge:
             heading = "Verify your sign-in"
-            instructions = "Enter the six-digit code for this device from your authenticator within two minutes."
+            instructions = "<p>Enter the six-digit code for this device from your authenticator within two minutes.</p>"
             fields = f'<input type="hidden" name="challenge" value="{escape(challenge)}">' + code_field("login", error)
             button = "Verify and sign in"
         else:
-            heading = "Sign in to ValetKey"
-            instructions = f"Use the same password on all your paired devices. You’ll need your authenticator next to open {page_name}."
-            fields = ('<label for="password">ValetKey owner password</label>'
+            heading = "Sign in"
+            instructions = ""
+            fields = ('<label for="password">Password</label>'
                       '<input id="password" name="password" type="password" autocomplete="current-password" required'
                       + (' aria-describedby="password-error">' if error else '>'))
             if error:
@@ -217,13 +215,12 @@ def gate(handler, who, path, query):
 <title>Sign in · ValetKey</title><style>{STYLE}</style><body class="login">
 <main><div class="login-brand">{BRAND}</div><section class="signin">
 <h1>{heading}</h1>
-<p>{instructions}</p>
+{instructions}
 <p class="device">Approver device <strong>{escape(who)}</strong></p>
 <form method="post" action="{login_url}">
 <input type="hidden" name="token" value="{csrf}">
 {fields}
-<button type="submit">{button}</button></form>
-<small>Sign in once for 5 minutes. Approvals won’t extend your session.</small></section>
+<button type="submit">{button}</button></form></section>
 {restart}</main>{DIGITS}</body></html>"""
         status = error.status if error else 200
         handler.send_bytes(status,body.encode(),"text/html; charset=utf-8")

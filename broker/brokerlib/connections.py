@@ -45,7 +45,6 @@ main nav a:focus-visible,.row:focus-visible{outline-offset:-4px}
 .signin input,.signin button{min-height:50px}
 .signin .otp{margin-bottom:10px}
 .signin button{margin:8px 0 16px}
-.signin small{display:block}
 main.sessions{max-width:880px}
 .sessions section{margin:20px 0}
 .sessions aside{border:0}
