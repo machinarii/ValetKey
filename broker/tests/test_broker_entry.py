@@ -327,6 +327,43 @@ class BrokerEntryTest(unittest.TestCase):
         headers[rpc.HEADER] = rpc.proof(key,"POST","/workloads",OWNER_IP)
         self.assertEqual(self.req("/workloads","POST",peer=OWNER_IP,headers=headers,form={"action":"start"})[0],403)
 
+    def test_settings_owner_gate_csrf_and_static_assets(self):
+        self.start()
+        ctx = self.srv.ctx
+        key = ctx["approval_front"] = b"test-front"
+        rpc = broker_entry.approval_rpc
+
+        def visit(peer=OWNER_IP, signed=True, form=None):
+            method = "POST" if form else "GET"
+            proof = rpc.proof(key, method, "/settings", peer)
+            return self.req("/settings", method, peer=peer, signed_in=signed,
+                            form=form, headers={rpc.HEADER: proof})
+
+        data = dict(minutes=10, action="logout", zone="UTC", recovery=False, passkey=False,
+                    supported=True, devices=[
+                        dict(name="laptop", browser="Firefox", first=1700000000, current=True, active=True)])
+        worker = ctx["approval_rpc"] = mock.Mock(return_value=(200, data))
+        self.assertEqual(self.req("/settings", peer=OWNER_IP)[0], 403)
+        self.assertEqual(visit(AGENT_IP)[0], 403)
+        self.assertEqual(visit(signed=False)[1]["Location"], "/entry/login?next=settings")
+        self.assertEqual(visit(form={"action": "pair", "token": "wrong"})[0], 403)
+        worker.assert_not_called()
+        status, headers, page = visit()
+        self.assertEqual(status, 200)
+        self.assert_styles_allowed(headers, page)
+        for text in ("Session timeout", "Time zone", "Current session", "Two-step login",
+                     "Change password", "Passkey", "Recovery code", "Confirm new password"):
+            self.assertIn(text.encode(), page)
+        for script in re.findall(rb"<script>(.*?)</script>", page, re.S):
+            digest = base64.b64encode(hashlib.sha256(script).digest()).decode()
+            self.assertIn("'sha256-" + digest + "'", headers["Content-Security-Policy"])
+        token = re.search(rb'name="token" value="([0-9a-f]+)">\s*<input type="hidden" name="action"', page)[1].decode()
+        worker.return_value = (200, {"updated": True})
+        status, headers, _ = visit(form={"token": token, "action": "password"})
+        self.assertEqual(status, 303)
+        self.assertIn("Max-Age=0", headers["Set-Cookie"])
+        self.assertIn("/login", headers["Location"])
+
     def test_home_owner_gate_and_summary(self):
         self.start()
         ctx = self.srv.ctx
@@ -458,6 +495,14 @@ class BrokerEntryTest(unittest.TestCase):
         ctx["approval_rpc"].assert_not_called()
         self.assertEqual(signed("/v1/jobs",AGENT_IP,body=request)[0],200)
         ctx["approval_rpc"].assert_called_once_with(dict(op="agent-jobs",peer=AGENT_IP,body=request))
+        claim = dict(action="ssh-claim")
+        self.assertEqual(signed("/v1/jobs",AGENT_IP,body=claim)[0],403)
+        ctx["agent_nodes"].remove("devbox")
+        ctx["ssh_workers"].add("devbox")
+        self.assertEqual(signed("/v1/jobs",AGENT_IP,body=request)[0],403)
+        self.assertEqual(signed("/v1/jobs",AGENT_IP,body=claim)[0],200)
+        ctx["ssh_workers"].remove("devbox")
+        ctx["agent_nodes"].add("devbox")
         signed_in = (200,{"signed_in":True})
         row = dict(id=rid,kind="health",scope="",state="pending",size=0,interval=0,result="",
                    source="devbox",target="other",expires=self.now+1800)
@@ -582,7 +627,7 @@ class BrokerEntryTest(unittest.TestCase):
         ctx["approval_rpc"].return_value = (200,{"session":"abc123"})
         status,headers,_ = signed("/login",OWNER_IP,"POST",form={"token":token,"challenge":challenge,"code":"123456"})
         self.assertEqual(status,303)
-        for flag in ("Secure","HttpOnly","SameSite=Strict","Max-Age=300","Path=/entry"):
+        for flag in ("Secure","HttpOnly","SameSite=Strict","Max-Age=600","Path=/entry"):
             self.assertIn(flag,headers["Set-Cookie"])
         cookie = {"Cookie":headers["Set-Cookie"].split(";")[0]}
         ctx["approval_rpc"].side_effect = [(200,{"signed_in":True}),(200,dict(now=self.now,rows=[]))]
@@ -912,7 +957,7 @@ class BrokerEntryTest(unittest.TestCase):
         def call(path, peer, method="GET", **kwargs):
             proof = broker_entry.approval_rpc.proof(b"test-front", method, path.split("?")[0], peer)
             return self.req(path, method, peer=peer, signed_in=False,
-                            headers={broker_entry.approval_rpc.HEADER: proof, **cookie}, **kwargs)
+                            headers={broker_entry.approval_rpc.HEADER: proof, **cookie, **kwargs.pop("headers", {})}, **kwargs)
 
         original = ctx["whois"].device
         def device(ip):
@@ -944,6 +989,21 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertEqual((status, headers["Location"]), (303, "/entry" + path))
         cookie["Cookie"] = headers["Set-Cookie"].split(";")[0]
         self.assertEqual(call("/", OWNER_IP)[0], 200)
+        # A longer timeout applies on the next sign-in. Proposal deadlines are independent.
+        settings = call("/settings", OWNER_IP)[2]
+        settings_csrf = re.search(rb'name="token" value="([0-9a-f]+)">\s*<input type="hidden" name="action"',
+                                  settings)[1].decode()
+        status, _, _ = call("/settings", OWNER_IP, "POST", form=dict(
+            token=settings_csrf, action="preferences", minutes="15", mode="lock", zone="Asia/Tokyo"))
+        self.assertEqual(status, 303)
+        settings = call("/settings", OWNER_IP)[2]
+        self.assertIn(b"JST", settings)
+        self.assertIn(b'next=settings&amp;locked=1', settings)
+        status, _, recovery = call("/settings", OWNER_IP, "POST",
+                                   form=dict(token=settings_csrf, action="recover", current=password))
+        self.assertEqual(status, 200)
+        backup = re.search(rb'<code>([a-f0-9-]{39})</code>', recovery)[1].decode()
+        self.assertNotIn(backup.encode(), call("/settings", OWNER_IP)[2])
         status, _, page = call(path, OWNER_IP)
         self.assertEqual(status, 200)
         for value in (b"devbox", b"local/reports-api-key", b"https://reports.example.com", b"/v1/reports"):
@@ -969,10 +1029,33 @@ class BrokerEntryTest(unittest.TestCase):
         route = load_routes(routes, self.now).api["reports"]
         self.assertEqual((route.upstream, route.until), (SPEC["upstream"], {"*": int(self.now) + 3600}))
         install.assert_called_once()
-        self.now += 239
-        self.assertEqual(call("/", OWNER_IP)[0], 303)
+        self.assertIn("Max-Age=600", response[1]["Set-Cookie"])
+        self.now += 599
+        status, headers, page = call("/settings", OWNER_IP,
+            headers={"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Sec-Fetch-Site": "same-origin"})
+        self.assertEqual(status, 200)
+        self.assertIn(b'data-seconds="600"', page)
+        self.assertIn("Max-Age=600", headers["Set-Cookie"])
+        self.assertTrue(headers["Set-Cookie"].startswith(cookie["Cookie"]+";"))
+        self.now += 599
+        for passive in ({"Sec-Purpose":"prefetch"}, {"Purpose":"prefetch"}, {"Sec-Fetch-Mode":"cors"},
+                        {"Sec-Fetch-Dest":"iframe"}, {"Sec-Fetch-Site":"cross-site"}):
+            status, headers, page = call("/settings", OWNER_IP, headers=passive)
+            self.assertEqual(status, 200)
+            self.assertNotIn("Set-Cookie", headers)
+            self.assertIn(b'data-seconds="1"', page)
+        self.now += 1
+        status, headers, _ = call("/", OWNER_IP)
+        self.assertEqual(status, 303)
+        self.assertNotIn("Set-Cookie", headers)
         self.assertEqual(call(path, OWNER_IP, "POST", form=form)[0], 403)
         self.assertEqual(call("/submit", OWNER_IP, "POST", form={"token":ctx["page_token"]})[0], 403)
+        second = call(login, OWNER_IP, "POST", form=dict(token=csrf, password=password))[2]
+        self.assertIn(b"Use a recovery code", second)
+        proof = re.search(rb'name="challenge" value="([0-9a-f]+)"', second)[1].decode()
+        status, headers, _ = call(login, OWNER_IP, "POST", form=dict(token=csrf, challenge=proof, recovery=backup))
+        self.assertEqual(status, 303)
+        self.assertIn("Max-Age=900", headers["Set-Cookie"])
 
     def test_owner_signs_in_to_a_service_and_the_token_is_stored_then_renewed(self):
         from broker.brokerlib import oauth
@@ -1508,15 +1591,17 @@ class BrokerEntryTest(unittest.TestCase):
         page = self.req("/", peer=OWNER_IP)[2].decode()
         self.assertNotIn("May be expired", page)
         self.assertEqual(page.count('<span class="name">x-api-key-trader</span>'), 1)
-        # Only the shared digit control and the entry form handlers may run.
-        self.assertEqual(page.count("<script"), 2)
+        # The entry page adds the signed-in timer. The shared CSP also covers Settings.
+        from broker.brokerlib import console, settings_page
+        self.assertEqual(page.count("<script"), 3)
         scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
-        self.assertEqual(len(scripts), 2)
+        self.assertEqual(len(scripts), 3)
+        self.assertEqual(scripts[-1], console.TIMEOUT_SCRIPT)
         self.assertIn("group.className = 'code-boxes'", scripts[0])
         allowed = headers["Content-Security-Policy"].split("script-src ")[1].split(";")[0]
         self.assertCountEqual(allowed.split(), [
             "'sha256-" + base64.b64encode(hashlib.sha256(script.encode()).digest()).decode() + "'"
-            for script in scripts
+            for script in [*scripts, settings_page.SCRIPT]
         ])
         self.assertIn("form.classList.add('busy')", page)
         self.assertIn("Store secret", page)

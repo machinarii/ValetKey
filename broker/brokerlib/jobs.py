@@ -7,6 +7,7 @@ import secrets
 from pathlib import Path
 
 from .approvals import Refused
+from . import ssh_jobs
 
 PINS = Path("/etc/valetkey-broker/agent-pins.json")
 
@@ -60,9 +61,17 @@ def public(row):
     return {key:row[key] for key in ("id","source","target","kind","scope","size","interval","state","result","expires")}
 
 
-def create(store, who, pins, body, now, *, github=False):
+def create(store, who, pins, body, now, *, github=False, profiles=None):
     target, kind, scope = body["target"], body["kind"], body.get("scope","")
-    check(isinstance(target,str) and target in pins and (target != who or github), "Choose another enrolled agent")
+    check(isinstance(target,str))
+    if kind == "ssh":
+        profile = (profiles or {}).get(target)
+        check(profile and profile.allows(who, scope), "SSH destination or command unavailable", 403)
+        scope = profile.scope(scope)
+        destination_pin = profile.binding
+    else:
+        check(target in pins and (target != who or github), "Choose another enrolled agent")
+        destination_pin = pins[target]
     size, interval = body.get("size",0), body.get("interval",0)
     check(type(size) is int and type(interval) is int and isinstance(scope,str))
     check(set(body) <= {"action","kind","target","scope","size","interval"})
@@ -80,7 +89,7 @@ def create(store, who, pins, body, now, *, github=False):
         check(scope in CHECKS and interval in (300,900,1800))
     elif kind == "resource":
         check(scope in ("cpu","gpu"))
-    else:
+    elif kind != "ssh":
         check(kind == "health" and not scope)
     db = store.db
     recent = db.execute("SELECT count(*) FROM machine_event WHERE actor=? AND state='pending' AND at>?",
@@ -95,7 +104,7 @@ def create(store, who, pins, body, now, *, github=False):
                   for r in live), "Already requested",409)
     rid = secrets.token_hex(16)
     db.execute("INSERT INTO machine_job VALUES(?,?,?,?,?,?,?,?,?,'pending','',?,0,NULL)",
-               (rid, who, pins[who], target, pins[target], kind, scope, size, interval, now+1800))
+               (rid, who, pins[who], target, destination_pin, kind, scope, size, interval, now+1800))
     db.execute("INSERT INTO machine_event VALUES(?,?,?,?,?)",(rid,now,who,"pending",""))
     return dict(id=rid,state="pending",expires=now+1800)
 
@@ -154,8 +163,12 @@ def handle(store, who, stable, body, *, owner=False, github=False):
         if owner and action == "inbox" and who in config.owner_nodes:
             return dict(jobs=[], history=[], now=now, enrollment_error=True)
         raise
+    profiles = ssh_jobs.profiles(store, routes, config.owner_nodes, pins)
+    worker = None
     if owner:
         check(who in config.owner_nodes and action in ("inbox","approve","reject","revoke","connect"),"Owner required",403)
+    elif action in ("ssh-claim", "ssh-finish"):
+        worker = ssh_jobs.worker_profile(profiles, who, stable, body)
     else:
         check(stable and pins.get(who)==stable and who not in config.owner_nodes,"Enrolled agent required",403)
         check(github or action in ("request","status","upload","claim","finish","connect"),"Agent action required",403)
@@ -182,9 +195,13 @@ def handle(store, who, stable, body, *, owner=False, github=False):
     db.execute("SAVEPOINT jobs")
     try:
         for row in db.execute("SELECT * FROM machine_job WHERE state IN (?,?,?,?,?)", LIVE).fetchall():
+            destination_pin = pins.get(row["target"])
+            if row["kind"] == "ssh":
+                profile = profiles.get(row["target"])
+                destination_pin = profile.binding if profile else None
             if row["expires"] <= now:
                 change(store,row,"expired","broker")
-            elif pins.get(row["source"])!=row["src_pin"] or pins.get(row["target"])!=row["dst_pin"]:
+            elif pins.get(row["source"])!=row["src_pin"] or destination_pin!=row["dst_pin"]:
                 change(store,row,"revoked","broker")
             elif row["state"]=="ready" and row["id"] not in store.transfers:
                 change(store,row,"failed","broker")
@@ -196,7 +213,7 @@ def handle(store, who, stable, body, *, owner=False, github=False):
     db.execute("SAVEPOINT decision")
     try:
         answer = (github_decision(store, routes, who, pins, body, now) if github
-                  else decide(store, who, pins, body, now))
+                  else decide(store, who, pins, body, now, profiles, worker))
         if action == "inbox":
             try:
                 result = communication.handle(store, who, pins, body, owner)
@@ -214,17 +231,44 @@ def handle(store, who, stable, body, *, owner=False, github=False):
         raise
 
 
-def decide(store, who, pins, body, now):
+def claim(store, row, who):
+    task = public(row)
+    if row["kind"] == "transfer":
+        task["data"] = store.transfers[row["id"]]
+    task["claim"] = secrets.token_hex(16)
+    store.db.execute("UPDATE machine_job SET claim=? WHERE id=?", (task["claim"], row["id"]))
+    change(store, row, "running", who)
+    return {"job":task}
+
+
+def decide(store, who, pins, body, now, profiles, worker):
     db = store.db
     action = body["action"]
     if action == "inbox":
         return inbox(store,now)
     if action == "request":
-        return create(store,who,pins,body,now)
+        return create(store,who,pins,body,now,profiles=profiles)
+    if worker:
+        scope = worker.scope(body["scope"])
+        if action == "ssh-claim":
+            row = db.execute("""SELECT * FROM machine_job WHERE kind='ssh' AND state='approved'
+                AND target=? AND scope=? AND dst_pin=? ORDER BY rowid LIMIT 1""",
+                (body["target"], scope, worker.binding)).fetchone()
+            if not row:
+                return {"job":None}
+            return claim(store, row, who)
+        check(isinstance(body["id"], str))
+        row = db.execute("""SELECT * FROM machine_job WHERE id=? AND kind='ssh' AND state='running'
+            AND target=? AND scope=? AND dst_pin=?""", (body["id"], body["target"], scope, worker.binding)).fetchone()
+        check(row and row["claim"] and row["claim"] == body["claim"], "No active SSH claim", 409)
+        check(body["result"] in ("success","failed"))
+        state = "completed" if body["result"] == "success" else "failed"
+        change(store, row, state, who, result=body["result"])
+        return {"id":row["id"], "state":state}
     if action == "claim":
         accept = body["accept"]
         check(isinstance(accept,list) and len(accept)<=32 and all(isinstance(x,str) for x in accept))
-        rows = db.execute("""SELECT * FROM machine_job WHERE target=? AND due<=? AND
+        rows = db.execute("""SELECT * FROM machine_job WHERE target=? AND kind!='ssh' AND due<=? AND
             (state='ready' OR (state='approved' AND kind NOT IN ('transfer','github'))) ORDER BY due,rowid""",(who,now))
         for row in rows:
             kind, scope = row["kind"],row["scope"]
@@ -234,13 +278,7 @@ def decide(store, who, pins, body, now):
             if kind=="resource" and db.execute("""SELECT 1 FROM machine_job WHERE target=? AND kind='resource'
                     AND scope=? AND state IN ('running','reserved')""",(who,scope)).fetchone():
                 continue
-            task = public(row)
-            if kind=="transfer":
-                task["data"] = store.transfers[row["id"]]
-            task["claim"] = secrets.token_hex(16)
-            db.execute("UPDATE machine_job SET claim=? WHERE id=?",(task["claim"],row["id"]))
-            change(store,row,"running",who)
-            return {"job":task}
+            return claim(store, row, who)
         return {"job":None}
     rid = body["id"]
     check(isinstance(rid,str) and re.fullmatch("[a-f0-9]{32}",rid))
@@ -264,7 +302,7 @@ def decide(store, who, pins, body, now):
         store.transfers[rid] = data
         change(store,row,"ready",who)
     elif action=="finish":
-        check(row["state"]=="running" and row["claim"]==body.get("claim"),"No active claim",409)
+        check(row["kind"]!="ssh" and row["state"]=="running" and row["claim"]==body.get("claim"),"No active claim",409)
         kind, result = row["kind"],body["result"]
         check(result=="failed" or result in RESULTS[row["scope"] if kind in ("command","automation") else kind])
         if kind=="automation" and result!="failed":

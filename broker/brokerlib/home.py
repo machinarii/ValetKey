@@ -1,6 +1,6 @@
 """Read-only owner overview. Decisions stay on the authenticated detail pages."""
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date
 from html import escape
 from urllib.parse import quote
 
@@ -101,6 +101,8 @@ def overview(now, tasks, proposals, jobs, sessions, errors):
             pending += 1
             target = "GitHub" if job["kind"] == "github" else job["target"]
             label = inbox.LABELS[job["kind"]]
+            if job["kind"] == "ssh":
+                label += " · " + job["scope"]
             if job["kind"] == "connection":
                 label += " · " + job["scope"]
             approvals.append(Task(job["source"] + " → " + target, label,
@@ -223,12 +225,12 @@ def render(prefix, csrf, *, now, approvals, issues, extra, summaries, history, e
         rows = []
         for event in history:
             target = "GitHub" if event["kind"] == "github" else event["target"]
-            when = datetime.fromtimestamp(event["at"], timezone.utc).strftime("%d %b %H:%M")
+            when = console.timestamp(event["at"])
             rows.append(f'<li><span>{escape(event["source"])} → {escape(target)}'
                         f'<small>{escape(inbox.LABELS[event["kind"]])} · {escape(event["state"].capitalize())}</small>'
-                        f'</span><small>{when} UTC</small></li>')
+                        f'</span><small>{when}</small></li>')
         recent = f'<section class="recent"><h2>Recent machine activity</h2><ul>{"".join(rows)}</ul></section>'
-    updated = datetime.fromtimestamp(now, timezone.utc).strftime("%H:%M UTC")
+    updated = console.timestamp(now, "%H:%M %Z")
     return f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Home · ValetKey</title><style>{STYLE}</style>
@@ -243,7 +245,7 @@ def render(prefix, csrf, *, now, approvals, issues, extra, summaries, history, e
 
 STYLE = console.THEME + """
 *{box-sizing:border-box}
-main{max-width:1180px;margin:auto;padding:clamp(1.25rem,4vw,3rem) 4vw 4rem}
+main{max-width:var(--page-width);margin:auto;padding:clamp(1.25rem,4vw,3rem) var(--page-gutter) 4rem}
 h1,h2,p,ul{margin:0}ul{list-style:none;padding:0}
 .heading,.heading div,.heading a,h2,.area,.notice,.recent li{display:flex;align-items:center;gap:12px}
 .heading,.recent li{justify-content:space-between}
@@ -253,6 +255,8 @@ h1,h2,p,ul{margin:0}ul{list-style:none;padding:0}
 .heading svg,.task svg,.area svg:last-child{width:18px;height:18px}
 .layout{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(20rem,1fr);gap:24px}
 .layout>*{min-width:0}
+.layout>div{display:flex;flex-direction:column}
+.layout>div>section:last-child{flex:1 0 auto}
 section,.notice{background:var(--card);border:1px solid var(--line);border-radius:14px}
 section+section,.notice+section{margin-top:22px}
 h2{padding:21px 22px;justify-content:space-between;font-size:1.55rem}
@@ -277,12 +281,11 @@ summary{font-size:.925rem;font-weight:600;cursor:pointer}
 .recent li{font-size:.92rem;align-items:baseline}
 .recent li>small{font-size:.78rem}
 .notice{padding:18px 20px;align-items:flex-start;background:var(--warn-bg);color:var(--warn)}
-.clear{text-align:center;padding:3rem 1.25rem}
+.clear{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:3rem 1.25rem}
 .clear svg{width:46px;height:46px;border-radius:50%;background:var(--ok-bg);color:var(--ok);padding:10px}
 .clear h2{justify-content:center;padding:12px 0}
 @media(max-width:820px){.layout{grid-template-columns:1fr;gap:20px}}
 @media(max-width:560px){
-main{padding-inline:14px}
 .heading{margin-bottom:16px;gap:6px}
 .heading div{flex-direction:column-reverse;gap:0;align-items:end}
 .heading a{min-height:44px}

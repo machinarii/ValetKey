@@ -354,9 +354,11 @@ class AptPackageTests(unittest.TestCase):
             deb = f"{out}/apt/valetkey_{version}_all.deb"
             listing = subprocess.check_output(["dpkg-deb", "-c", deb], text=True)
             for wanted in ("./usr/bin/valetkey-setup", "./usr/share/valetkey/install.sh",
-                           "./usr/share/valetkey/client/broker", "./usr/share/valetkey/broker/setup.sh",
+                           "./usr/share/valetkey/client/broker", "./usr/share/valetkey/client/ssh",
+                           "./usr/share/valetkey/broker/setup.sh",
                            *(f"./usr/share/valetkey/broker/brokerlib/{module}.py" for module in
-                             ("console", "connections", "inbox", "jobs", "native_sessions",
+                             ("console", "connections", "inbox", "jobs", "native_sessions", "home",
+                              "owner_settings", "settings_page", "passkeys", "ssh_jobs",
                               "github", "github_ci", "workloads", "workload_page", "provider"))):
                 self.assertIn(wanted, listing)
             for unwanted in ("broker/tests", "testvm", "docs/", ".git"):

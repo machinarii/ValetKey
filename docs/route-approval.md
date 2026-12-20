@@ -6,7 +6,7 @@ ValetKey uses two separate links. A broker administrator issues a **pairing link
 
 Open the broker’s HTTPS address on an approved device to reach **Home** at
 `/entry/home`. Sign in with your owner password and authenticator. Home shares the
-five-minute session with Requests, Connections and Sessions. The `v0.8.1` tag
+same session with Requests, Connections, Sessions and Settings. The `v0.8.1` tag
 predates Home. If the root address returns “not found”, open `/entry/` directly
 for Requests and [update the broker](updating-valetkey.md#updating-the-broker-in-one-command).
 
@@ -18,7 +18,7 @@ running. If a section is unavailable, check its tab before treating the queue as
 
 The **Requests** page at `/entry/` combines credential entry, API and MCP reviews, bellhop requests and updates. The same sign-in covers [machine requests](machine-requests.md) and recent job activity. Open **Connections** to see pending and active jobs grouped by source machine. Select a job to review its scope in **Requests**.
 
-The five-minute owner session, the deadline to review a request and the lifetime of an approved grant are separate. Signing out ends the browser session. Use the matching revoke control to stop future use of a machine grant.
+The owner session, the deadline to review a request and the lifetime of an approved grant are separate. Signing out ends the browser session. Use the matching revoke control to stop future use of a machine grant.
 
 ## Pair once
 
@@ -44,7 +44,9 @@ The broker renders the QR locally. Opening another pairing link for the same dev
 
 Open `/entry/` or a direct review link over HTTPS on the paired device. Enter your ValetKey owner password, select **Continue**, then enter a fresh six-digit code for the displayed device within two minutes and select **Verify and sign in**. After pairing, wait for the authenticator to show a new code. You return to the requested page.
 
-The five minutes start when the code succeeds. Credential entry, approvals, rejections, connections, sessions and agent access share that sign-in in the same browser. Activity never extends it. **Sign out** ends the current session. Other devices stay signed in until their own sessions expire. If a form expires, sign in again, review the request and submit it again. Restart any unfinished service sign-in. The broker never replays a submitted form after login.
+In [Settings](owner-settings.md), change the shared password, manage each device’s second factors, review signed-in devices and choose a time zone and session timeout. After the password, a registered passkey or a single-use recovery code can replace the authenticator code on that paired device.
+
+The session starts after successful verification and expires after 10 minutes of inactivity by default. Credential entry, approvals, rejections, connections, sessions and agent access share that sign-in in the same browser. Opening or refreshing a console page or submitting a form restarts the idle timer. **Sign out** ends the current session. Other devices stay signed in until their own sessions expire. If a form expires, sign in again, review the request and submit it again. Restart any unfinished service sign-in. The broker never replays a submitted form after login.
 
 **Updating an existing broker.** Update the entry service and approval worker together. Existing pairings carry over. Run step 5 once if the broker has no owner password. The web UI stays locked until the owner password is set. Initial QR pairing and the separate `valetkey-entry <id>` terminal workflow remain available on authorized devices.
 
@@ -155,7 +157,7 @@ lets the machine call it. You can make the broker hold new tools back until you 
    button. No agent hands you this link.
 3. The approval page shows the tools with the server's own labels: read only, or can change or
    delete. For a later change it shows what was added, what was removed and which labels changed.
-   Approve during your five-minute owner session.
+   Approve during your owner session.
 4. From then on the broker refuses a call to any tool that is not on the approved list. The MCP
    error says the tool is new and waits for you, and the audit line says `tool refused: <name>`.
 

@@ -58,7 +58,7 @@ def dispatch(store, identity, msg, admin):
     peer = str(ipaddress.ip_address(msg["peer"]))
     session_verified = False
     if op in ("approve", "reject", "review", "pending", "console-password", "console-login", "console-logout",
-              "console-check", "workload-admin", "owner-jobs", "native-sessions"):
+              "console-check", "console-settings", "workload-admin", "owner-jobs", "native-sessions"):
         if __package__:
             from .brokerlib.console import session
         else:

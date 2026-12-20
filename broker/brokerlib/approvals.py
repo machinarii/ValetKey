@@ -64,6 +64,9 @@ def totp(seed, counter):
     return f"{number % 1_000_000:06d}"
 
 
+DEFAULT_IDLE_MINUTES = 10
+
+
 class Approvals:
     """Single serialized worker. SQLite holds identifiers and policy metadata, never TOTP seeds."""
     def __init__(self, database, key, routes, owners, install, clock=time.time):
@@ -71,7 +74,14 @@ class Approvals:
         self.db.row_factory = sqlite3.Row
         self.console_sessions = {}
         self.console_challenges = {}
+        self.ceremonies = {}
         self.db.executescript("""
+          CREATE TABLE IF NOT EXISTS console_device (
+            name TEXT, stable TEXT, pairing TEXT NOT NULL, browser TEXT NOT NULL,
+            first_login INTEGER NOT NULL, minutes INTEGER NOT NULL,
+            action TEXT NOT NULL DEFAULT 'logout', zone TEXT NOT NULL DEFAULT 'UTC',
+            credential BLOB, recovery BLOB, PRIMARY KEY(name,stable)
+          );
           CREATE TABLE IF NOT EXISTS owner_password (
             id INTEGER PRIMARY KEY CHECK(id = 1), salt BLOB NOT NULL, verifier BLOB NOT NULL,
             failures INTEGER NOT NULL DEFAULT 0, until_time INTEGER NOT NULL DEFAULT 0
@@ -152,6 +162,7 @@ class Approvals:
             return f"otpauth://totp/{label}?secret={secret}&issuer=ValetKey&algorithm=SHA1&digits=6&period=30"
         self.authenticate(who, seed, code)
         self.db.execute("UPDATE owner SET active=ticket, ticket=NULL WHERE name=?", (who,))
+        self.db.execute("DELETE FROM console_device WHERE name=?", (who,))
         return "Authenticator paired\nSign in with your ValetKey owner password and a fresh code for this device."
 
     def granted(self, stem):

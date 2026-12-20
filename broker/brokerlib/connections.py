@@ -1,5 +1,5 @@
 """Signed-in machine activity, grouped by requesting agent."""
-from datetime import datetime, timezone
+from .console import timestamp as display_time
 import hmac
 from html import escape
 
@@ -7,7 +7,7 @@ from .console import THEME, header
 
 STYLE = """
 *{box-sizing:border-box}
-main{max-width:1180px;margin:auto;padding:24px 4vw 54px}
+main{max-width:var(--page-width);margin:auto;padding:24px var(--page-gutter) 54px}
 .bar,summary{display:flex;align-items:center;justify-content:space-between;gap:12px}
 h1,h2,h3,p{margin:0 0 12px}h3{font-size:1rem}
 .grid{display:grid;align-items:stretch;grid-template-columns:minmax(0,1fr) 360px;gap:18px;margin:20px 0}
@@ -42,10 +42,10 @@ main nav a:focus-visible,.row:focus-visible{outline-offset:-4px}
 .signin .eyebrow{font:700 .76rem var(--face);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
 .signin .device{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--soft);border-radius:7px;padding:12px 14px;margin:22px 0;font-size:.92rem}
 .signin form{border:0;margin:0;padding:0}
+.signin details form{padding:0 16px 8px}
 .signin input,.signin button{min-height:50px}
 .signin .otp{margin-bottom:10px}
 .signin button{margin:8px 0 16px}
-main.sessions{max-width:880px}
 .sessions section{margin:20px 0}
 .sessions aside{border:0}
 .sessions form{display:flex;align-items:end;gap:16px;flex-wrap:wrap}
@@ -64,7 +64,7 @@ main nav a{justify-content:center;padding:6px 3px;text-align:center}
 
 
 def timestamp(value):
-    return datetime.fromtimestamp(value,timezone.utc).strftime("%d %b %H:%M UTC") if value else "No expiry"
+    return display_time(value) if value else "No expiry"
 
 
 ENROLLMENT_ERROR = ('<p role="alert">Machine requests are unavailable. '

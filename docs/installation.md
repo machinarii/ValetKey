@@ -10,7 +10,7 @@ Install ValetKey with the package manager of each machine's system:
 A phone or tablet where you type keys needs nothing installed: open the broker's entry page in its
 browser. [Pair each approver and set one owner password](route-approval.md#pair-once) on the
 trusted broker before using the web UI. Sign in with the password and the device’s authenticator
-code. The session expires after five minutes, even if you keep working.
+code. The default idle timeout is 10 minutes. Navigating between pages or submitting a form resets it.
 
 For a Proxmox VE host or another Linux distribution, see
 [Other ways to install](#other-ways-to-install).

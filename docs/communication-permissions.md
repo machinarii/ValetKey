@@ -36,7 +36,7 @@ On the enrolled builder, request a profile by name.
 valetkey-broker access connect delegate --hours 8
 ```
 
-Expect a pending ID and an owner review link. Only the owner opens the link on an approver device. For an owner-initiated request, including one from a service, open **Connections → Request communication access**, choose the direction and duration, then **Request review**. Both paths require a separate approval in **Requests**. Check the two machines, queue names, permissions and duration. The five-minute owner session is independent of the grant.
+Expect a pending ID and an owner review link. Only the owner opens the link on an approver device. For an owner-initiated request, including one from a service, open **Connections → Request communication access**, choose the direction and duration, then **Request review**. Both paths require a separate approval in **Requests**. Check the two machines, queue names, permissions and duration. The owner session is independent of the grant.
 
 Use `valetkey-broker access status REQUEST_ID` from the sending machine. Pending requests expire in 30 minutes. Choose 1, 8 or 24 hours up to the profile limit, which defaults to one hour. The duration starts at approval. An approval replaces the active grant for that queue pair and direction. Combine rights in one profile when both are needed.
 

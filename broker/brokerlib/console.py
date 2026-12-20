@@ -4,13 +4,18 @@ import hmac
 import re
 import secrets
 import unicodedata
+from contextvars import ContextVar
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from html import escape
 from http.cookies import SimpleCookie, CookieError
 from urllib.parse import parse_qs
-from .approvals import Refused
+
+from . import owner_settings, passkeys
+from .approvals import DEFAULT_IDLE_MINUTES, Refused
 from .approval_rpc import CHALLENGE_EXPIRED, WRONG_PASSWORD, TOO_MANY
 
-TTL = 300
+TTL = DEFAULT_IDLE_MINUTES * 60
 CHALLENGE_TTL = 120
 COOKIE = "__Secure-vk-console"
 
@@ -38,6 +43,7 @@ def set_password(store, password):
                      (salt, _verifier(password, salt)))
     store.console_sessions.clear()
     store.console_challenges.clear()
+    store.ceremonies.clear()
     return {"updated": True}
 
 
@@ -57,8 +63,20 @@ def _check_password(store, password, now):
     store.db.execute("UPDATE owner_password SET failures=0,until_time=0 WHERE id=1")
 
 
+display_zone = ContextVar("display_zone", default="UTC")
+
+
+def timestamp(value, fmt="%d %b %H:%M %Z"):
+    try:
+        zone = ZoneInfo(display_zone.get())
+    except (ZoneInfoNotFoundError, ValueError):
+        zone = timezone.utc
+    return datetime.fromtimestamp(value, zone).strftime(fmt)
+
+
 def session(store, who, stable, msg):
-    if not stable or who not in store.policy()[1].owner_nodes:
+    conf = store.policy()[1]
+    if not stable or who not in conf.owner_nodes:
         raise Refused(403, "Registered approver device required")
     ticket = store.paired(who)
     sessions = store.console_sessions
@@ -68,27 +86,105 @@ def session(store, who, stable, msg):
     if msg["op"] == "console-password":
         _check_password(store, msg.get("password", ""), now)
         challenge = secrets.token_hex(32)
-        challenges[key] = (hashlib.sha256(challenge.encode()).digest(), now, ticket)
-        return {"challenge": challenge}
+        binding = hashlib.sha256(challenge.encode()).digest()
+        challenges[key] = (binding, now, ticket)
+        result = {"challenge": challenge}
+        device = owner_settings.device(store, key, ticket)
+        if device:
+            result["recovery"] = bool(device["recovery"])
+            if device["credential"] and passkeys.Fido2Server:
+                result["options"] = passkeys.begin(store, key, binding, conf.tailnet_name, device["credential"])
+        return result
     if msg["op"] == "console-login":
         digest, start, pairing = challenges.get(key, (b"", 0, None))
         if (ticket != pairing or not 0 <= now-start < CHALLENGE_TTL or not hmac.compare_digest(
                 digest, hashlib.sha256(msg.get("challenge", "").encode()).digest())):
             raise Refused(403, CHALLENGE_EXPIRED)
-        store.authenticate(who, store.seed(who, ticket), msg["code"])
-        del challenges[key]
+        if "recovery" in msg or "response" in msg:
+            # One attempt per password proof for either alternate factor.
+            del challenges[key]
+            if "recovery" in msg:
+                owner_settings.consume_recovery(store, key, ticket, msg["recovery"])
+            else:
+                device = owner_settings.device(store, key, ticket)
+                if not device or not device["credential"]:
+                    raise Refused(403, "No passkey registered.")
+                passkeys.finish(store, key, digest, conf.tailnet_name, msg["response"], device["credential"])
+        else:
+            store.authenticate(who, store.seed(who, ticket), msg.get("code", ""))
+            del challenges[key]
+        device = owner_settings.record_login(store, key, ticket, msg.get("browser"), now)
         token = secrets.token_hex(32)
-        sessions[key] = (hashlib.sha256(token.encode()).digest(), now, ticket)
-        return {"session":token}
-    digest, start, pairing = sessions.get(key, (b"",0,None))
-    valid = (ticket == pairing and 0 <= now-start < TTL and
+        ttl = device["minutes"] * 60
+        sessions[key] = (hashlib.sha256(token.encode()).digest(), now, ticket, ttl)
+        return {"session": token, "ttl": ttl}
+    digest, last_activity, pairing, *limit = sessions.get(key, (b"", 0, None))
+    ttl = limit[0] if limit else TTL
+    if key in sessions and (ticket != pairing or not 0 <= now-last_activity < ttl):
+        del sessions[key]
+    valid = (key in sessions and
              hmac.compare_digest(digest, hashlib.sha256(msg.get("session","").encode()).digest()))
     if msg["op"] == "console-logout":
         challenges.pop(key, None)
         if valid:
             del sessions[key]
-        return {"signed_in":False}
-    return {"signed_in":valid}
+        return {"signed_in": False}
+    if msg["op"] == "console-settings":
+        if not valid:
+            raise Refused(403, "Sign in again.")
+        return owner_settings.handle(store, key, ticket, msg, now, conf)
+    if valid and msg["op"] == "console-check":
+        device = owner_settings.device(store, key, ticket)
+        # Only the entry service's interactive navigation path renews the session.
+        # An OAuth callback, status check or expired cookie cannot restart it.
+        if msg.get("navigate") is True:
+            last_activity = now
+            sessions[key] = (digest, last_activity, pairing, ttl)
+        return dict(signed_in=True, remaining=last_activity+ttl-now, action=device["action"],
+                    zone=device["zone"], last_activity=last_activity)
+    return {"signed_in": valid}
+
+
+TIMEOUT_SCRIPT = """
+(() => {
+  const timer = document.currentScript.previousElementSibling.dataset;
+  let last = Number(timer.activity), end = Date.now() + Number(timer.seconds)*1000;
+  let timeout;
+  function check() {
+    clearTimeout(timeout);
+    const left = end - Date.now();
+    if (left > 0) {
+      timeout = setTimeout(check, left + 20);
+      return;
+    }
+    document.documentElement.replaceChildren();
+    location.replace(timer.next);
+  }
+  // Tabs share display deadlines only. The worker remains authoritative.
+  if ('BroadcastChannel' in window) {
+    const channel = new BroadcastChannel('vk-idle-' + timer.channel);
+    channel.onmessage = ({data}) => {
+      if (data.last < last || (data.last === last && data.end >= end)) return;
+      last = data.last;
+      end = data.end;
+      check();
+    };
+    if (timer.renewed) channel.postMessage({last, end});
+  }
+  check();
+  window.addEventListener('pageshow', check);
+  document.addEventListener('visibilitychange', check);
+})();
+"""
+
+
+def browser(agent):
+    for signature, name in (("Edg/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"),
+                            ("FxiOS/", "Firefox"), ("Chrome/", "Chrome"), ("CriOS/", "Chrome"),
+                            ("Safari/", "Safari")):
+        if signature in agent:
+            return name
+    return "Browser"
 
 
 def cookie(handler):
@@ -100,28 +196,51 @@ def cookie(handler):
     return jar[COOKIE].value if COOKIE in jar else ""
 
 
-def redirect(handler, who, destination, token=None):
+def set_cookie(handler, token, ttl):
+    # One header per response. Explicit sign-out or a password reset takes
+    # precedence over the refresh scheduled when the form was opened.
+    path = handler.server.ctx["prefix"] or "/"
+    handler.console_cookie = (f"{COOKIE}={token}; Path={path}; Max-Age={ttl if token else 0}; "
+                              "Secure; HttpOnly; SameSite=Strict")
+
+
+def redirect(handler, who, destination, token=None, ttl=TTL):
     prefix = handler.server.ctx["prefix"]
     handler.send_response(303)
     handler.send_header("Location",prefix+destination)
     if token is not None:
-        handler.send_header("Set-Cookie", f"{COOKIE}={token}; Path={prefix or '/'}; "
-                            f"Max-Age={TTL if token else 0}; Secure; HttpOnly; SameSite=Strict")
+        set_cookie(handler, token, ttl)
     handler.send_header("Cache-Control","no-store")
     handler.send_header("Content-Length","0")
     handler.end_headers()
     handler.audit(who,"console",303)
 
 
-def checked_cookie(handler, who):
+def navigation(handler):
+    headers = handler.headers
+    return (handler.command in ("GET", "POST")
+            and headers.get("Sec-Fetch-Mode", "navigate") == "navigate"
+            and headers.get("Sec-Fetch-Dest", "document") == "document"
+            and headers.get("Sec-Fetch-Site", "none") in ("same-origin", "none")
+            and not headers.get("Sec-Purpose") and not headers.get("Purpose"))
+
+
+def checked_cookie(handler, who, *, navigate=False):
     """Empty for a signed-out browser, None if an error was already sent."""
     token = cookie(handler)
     if not token:
         return ""
-    result = handler.approval_call(who, op="console-check", session=token)
+    result = handler.approval_call(who, op="console-check", session=token,
+                                   **({"navigate": True} if navigate else {}))
     if result is None:
         return None
-    return token if result.get("signed_in") is True else ""
+    if result.get("signed_in") is not True:
+        return ""
+    display_zone.set(result.get("zone", "UTC"))
+    if navigate:
+        set_cookie(handler, token, result.get("remaining", TTL))
+    handler.timer = result
+    return token
 
 
 def logout_csrf(ctx, who):
@@ -135,7 +254,7 @@ def gate(handler, who, path, query):
     csrf = logout_csrf(ctx, who)
     params = parse_qs(query)
     next_page = params.get("next", ["inbox"])[0]
-    destination = {"home": "/home", "workloads": "/workloads", "sessions": "/sessions", "connections": "/connections"}.get(next_page, "/")
+    destination = {"home": "/home", "settings": "/settings", "workloads": "/workloads", "sessions": "/sessions", "connections": "/connections"}.get(next_page, "/")
     if re.fullmatch(r"approve/[0-9a-f]{40}|access/r_[a-z2-7]{10}", next_page):
         destination = "/" + next_page
     if path in ("/login","/logout"):
@@ -143,7 +262,7 @@ def gate(handler, who, path, query):
         error = None
         challenge = ""
         if handler.command=="POST":
-            form = handler.body(who,"console","application/x-www-form-urlencoded",4096)
+            form = handler.body(who,"console","application/x-www-form-urlencoded",24576)
             if form is None:
                 return True
             if not hmac.compare_digest(form.get("token","").encode(),csrf.encode()):
@@ -157,7 +276,9 @@ def gate(handler, who, path, query):
             if "challenge" in form:
                 challenge = form["challenge"]
                 result = handler.approval_call(who, inline=True, op="console-login",
-                                               challenge=challenge, code=form.get("code", ""))
+                                               challenge=challenge, code=form.get("code", ""),
+                                               browser=browser(handler.headers.get("User-Agent", "")),
+                                               **{k: form[k] for k in ("recovery", "response") if k in form})
             elif "password" in form:
                 result = handler.approval_call(who, inline=True, op="console-password",
                                                password=form["password"])
@@ -171,7 +292,7 @@ def gate(handler, who, path, query):
                 if error == CHALLENGE_EXPIRED or error.status == 429:
                     challenge = ""
             elif "challenge" in form:
-                redirect(handler,who,destination,result["session"])
+                redirect(handler,who,destination,result["session"],result.get("ttl", TTL))
                 return True
             else:
                 challenge = result["challenge"]
@@ -182,7 +303,9 @@ def gate(handler, who, path, query):
             current = checked_cookie(handler, who)
             if current is None:
                 return True
-            if current:
+            # A stale tab's automatic timeout must never start a navigation
+            # that renews a still-active or newly signed-in session.
+            if current and "timeout" not in params:
                 redirect(handler, who, destination)
                 return True
             # An external approval link or OAuth redirect can omit Strict cookies for the
@@ -196,20 +319,25 @@ def gate(handler, who, path, query):
                 handler.audit(who, "console", 200)
                 return True
         from .connections import STYLE
+        from .settings_page import alternatives
         if challenge:
             heading = "Verify your sign-in"
             instructions = "<p>Enter the six-digit code for this device from your authenticator within two minutes.</p>"
+            if not error and (result.get("options") or result.get("recovery")):
+                instructions = "<p>Enter your six-digit code or choose another method below within two minutes.</p>"
             fields = f'<input type="hidden" name="challenge" value="{escape(challenge)}">' + code_field("login", error)
             button = "Verify and sign in"
         else:
-            heading = "Sign in"
-            instructions = ""
+            heading = "Session locked" if "locked" in params else "Sign in"
+            instructions = ('<p role="status">Password changed. Sign in with your new password.</p>'
+                            if "changed" in params else "")
             fields = ('<label for="password">Password</label>'
                       '<input id="password" name="password" type="password" autocomplete="current-password" required'
                       + (' aria-describedby="password-error">' if error else '>'))
             if error:
                 fields += f'<p class="caution" id="password-error" role="alert">{escape(error)}</p>'
             button = "Continue"
+        other = alternatives(login_url, csrf, challenge, result) if challenge and not error else ""
         restart = f'<a href="{login_url}">Start over</a>' if challenge else ""
         body = f"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sign in · ValetKey</title><style>{STYLE}</style><body class="login">
@@ -220,21 +348,31 @@ def gate(handler, who, path, query):
 <form method="post" action="{login_url}">
 <input type="hidden" name="token" value="{csrf}">
 {fields}
-<button type="submit">{button}</button></form></section>
+<button type="submit">{button}</button></form>{other}</section>
 {restart}</main>{DIGITS}</body></html>"""
         status = error.status if error else 200
         handler.send_bytes(status,body.encode(),"text/html; charset=utf-8")
         handler.audit(who,"console",status)
         return True
-    token = checked_cookie(handler, who)
+    navigate = navigation(handler)
+    token = checked_cookie(handler, who, navigate=navigate)
     if token is None:
         return True
     if token:
         handler.console_session = token
         handler.console_csrf = csrf
+        timer = handler.timer
+        locked = timer.get("action") == "lock"
+        target = (path[1:] or "inbox") if locked else "home"
+        url = f"{prefix}/login?next={escape(target)}" + ("&amp;locked=1" if locked else "")
+        channel = hmac.digest(ctx["page_token"].encode(), ("idle/"+token).encode(), "sha256").hex()
+        handler.session_timer = (f'<span hidden data-seconds="{timer.get("remaining", TTL)}" '
+                                 f'data-activity="{timer.get("last_activity", 0)}" data-channel="{channel}" '
+                                 f'data-renewed="{1 if navigate else ""}" data-next="{url}&amp;timeout=1"></span>'
+                                 f'<script>{TIMEOUT_SCRIPT}</script>')
         return False
     if handler.command=="GET":
-        target = path[1:] if path.startswith(("/approve/", "/access/")) or path in ("/home", "/workloads", "/sessions", "/connections") else "inbox"
+        target = path[1:] if path.startswith(("/approve/", "/access/")) or path in ("/home", "/settings", "/workloads", "/sessions", "/connections") else "inbox"
         redirect(handler,who,"/login?next="+target)
     else:
         handler.deny(who,"console",403,"Sign in again. Your changes were not submitted.")
@@ -271,7 +409,9 @@ def header(prefix, active, csrf=""):
                     for slug,label in (("home","Home"),("","Requests"),("connections","Connections"),("sessions","Sessions")))
     exit_form = (f'<form method="post" action="{prefix}/logout"><input type="hidden" name="token" value="{csrf}">'
                  '<button>Sign out</button></form>' if csrf else f'<a class="login-link" href="{prefix}/login?next=inbox">Sign in</a>')
-    return f'<header class="top"><div>{BRAND}<nav aria-label="Owner pages">{links}</nav>{exit_form}</div></header>'
+    selected = ' aria-current="page"' if active == "settings" else ''
+    settings = f'<a class="settings-link" href="{prefix}/settings"{selected}>Settings</a>' if csrf else ""
+    return f'<header class="top"><div>{BRAND}<nav aria-label="Owner pages">{links}</nav>{settings}{exit_form}</div></header>'
 
 THEME = """
   :root { color-scheme: light dark; --gap: 16px; --field: #fff; --fg: #1d1d1f; --bg: #f5f5f7; --card: #fff; --muted: #6e6e73;
@@ -283,7 +423,7 @@ THEME = """
             --warn: #f0b04a; --ok: #4ac26b; --warn-bg: #3a2e1a; --ok-bg: #1d3324; --bad: #ff8a80; --logo-key: #fbc94a; --key-bg: #3b3212; --focus: #fbc94a; --field: #ebebf0;
             --accent-line: #48484a; --field-focus: #fbc94a; --field-off: #ebebf0; }
   }
-:root{--soft:var(--key-bg);--on-accent:#1d1d1f;--night:#1d1d1f;
+:root{--page-width:1180px;--page-gutter:4vw;--soft:var(--key-bg);--on-accent:#1d1d1f;--night:#1d1d1f;
 --face:"Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif;--display:Charter,"Bitstream Charter",Cambria,Georgia,serif}
 body{margin:0;background:var(--bg);color:var(--fg);font:1rem/1.55 var(--face);overflow-wrap:anywhere;accent-color:var(--fg)}
 ::selection{color:var(--on-accent);background:var(--accent)}
@@ -300,7 +440,7 @@ button.danger{background:transparent;border:1px solid currentColor;color:var(--b
 button:disabled{opacity:.65;cursor:default}
 input:not([type=checkbox]):not([type=hidden]),select,textarea{background-color:var(--field);color:#1d1d1f;color-scheme:light;border-color:#85858b}
 header.top{background:var(--card);color:var(--fg);position:static;border-bottom:1px solid var(--line);padding:0}
-header.top>div{box-sizing:border-box;max-width:1180px;margin:auto;display:flex;align-items:center;gap:2.5rem;padding:12px 4vw}
+header.top>div{box-sizing:border-box;max-width:var(--page-width);margin:auto;display:flex;align-items:center;gap:2.5rem;padding:12px var(--page-gutter)}
 .brand{display:block;width:max-content;color:var(--fg);flex:none}
 .brand svg{display:block;width:auto;height:34px;min-width:0}
 .login-brand .brand{margin:auto}
@@ -310,16 +450,21 @@ header.top>div{box-sizing:border-box;max-width:1180px;margin:auto;display:flex;a
 padding:0;min-height:44px;font:550 .925rem/1.2 var(--face);text-decoration:none}
 .top nav a[aria-current],.top nav a:hover,.top form button:hover{color:var(--fg);background:transparent;box-shadow:inset 0 -3px var(--accent)}
 .top .login-link{margin-left:auto;color:var(--fg);white-space:nowrap;display:flex;align-items:center;min-height:44px;font-weight:600;font-size:.925rem}
+.top .settings-link{margin-left:auto;display:flex;align-items:center;min-height:44px;font:550 .925rem var(--face);text-decoration:none;white-space:nowrap}
+.top .settings-link:hover,.top .settings-link[aria-current]{box-shadow:inset 0 -3px var(--accent)}
+.top .settings-link+form{margin-left:0}
 .top form{padding:0;margin:0 0 0 auto;border:0}
 .top form button{color:var(--fg);margin:0;white-space:nowrap}
 .top :focus-visible{outline-color:var(--focus)}
 html{scroll-padding-top:16px}
-@media(max-width:740px){
-header.top>div{display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:8px 16px 0}
+@media(max-width:870px){
+:root{--page-gutter:16px}
+header.top>div{display:grid;grid-template-columns:1fr auto auto;gap:4px 12px;padding:8px var(--page-gutter) 0}
 .top .brand svg{height:30px}
 .top nav{grid-column:1/-1;grid-row:2;display:grid;grid-template-columns:.8fr 1fr 1.35fr 1fr;gap:0}
 .top nav a{font-size:clamp(.78rem,3.5vw,.94rem);justify-content:center;font-weight:600}
-.top form,.top .login-link{grid-column:2;grid-row:1}
+.top .settings-link{grid-column:2;grid-row:1}
+.top form,.top .login-link{grid-column:3;grid-row:1}
 
 }
 select{appearance:none;-webkit-appearance:none;padding-right:40px!important;

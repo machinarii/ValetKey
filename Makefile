@@ -23,7 +23,7 @@ lint:
 	@for f in $(SHELL_SCRIPTS); do bash -n $$f || exit 1; done; echo "ok    bash -n"
 	@if command -v shellcheck >/dev/null; then shellcheck -S warning $(SHELL_SCRIPTS) && echo "ok    shellcheck"; \
 	 else echo "skip  shellcheck (not installed)"; fi
-	@python3 -m py_compile broker/bin/valetkey-broker-approval broker/*.py broker/brokerlib/*.py broker/tools/*.py agents/*.py bellhop/*.py bellhop/bellhop bellhop/fakes/fakemcp.py \
+	@python3 -m py_compile client/ssh broker/bin/valetkey-broker-approval broker/*.py broker/brokerlib/*.py broker/tools/*.py agents/*.py bellhop/*.py bellhop/bellhop bellhop/fakes/fakemcp.py \
 	  && echo "ok    py_compile"
 	@# This repository is public: examples use example/test names, never a real tailnet or home directory.
 	@if git grep -nIoE '[a-z0-9-]+\.ts\.net|/(home|Users)/[a-z0-9_-]+' -- . ':!Makefile' \

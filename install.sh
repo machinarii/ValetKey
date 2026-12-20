@@ -162,6 +162,12 @@ sys.exit(0 if good else 1)
   [ "$owner" = no ] || role=approver
   [ "$agent" = no ] || role=agent
   printf '%s\n' "$role" > "$prefix/../share/valetkey/role"
+  local ssh_helper="$prefix/../share/valetkey/ssh"
+  rm -f "${ssh_helper:?}"
+  if [ "$role" = trusted-server ]; then
+    install -m 755 "$repo/client/ssh" "$ssh_helper"
+    ok "Optional LAN SSH sessions: valetkey ssh --help"
+  fi
   if [ "$agent" = yes ]; then  # an update also refreshes ValetKey's rules where Claude Code and Codex have them
     python3 -I "$repo/agents/claude-setup.py" --repo "$repo" --refresh-rules || warn "the agent rules were not refreshed"
   fi
@@ -241,7 +247,7 @@ cmd_uninstall_client() {
   if [ -L "$prefix/claude-remote" ] && [ "$(readlink "$prefix/claude-remote")" = valetkey-broker ]; then
     rm -f "${prefix:?}/claude-remote"
   fi
-  rm -f "${prefix:?}/../share/valetkey/role"
+  rm -f "${prefix:?}/../share/valetkey/role" "${prefix:?}/../share/valetkey/ssh"
   for t in valetkey-broker valetkey-entry valetkey-fnox-to-broker vault; do
     # Only our Python scripts: never a real HashiCorp vault binary of the same name.
     if [ -f "$prefix/$t" ] && head -n 3 "$prefix/$t" | grep -q 'python3'; then rm -f "${prefix:?}/${t:?}"; ok "removed $prefix/$t"; fi

@@ -8,6 +8,14 @@ To add a tool step by step, use the [recipe](recipe-new-tool-with-credential.md)
 table of what works, see [What works with ValetKey](what-works.md). For a tool that
 wants the whole project folder, see [Tools that need the project folder](project-folder-tools.md).
 
+## SSH keys and passwords
+
+An owner can start an interactive [LAN SSH session](lan-ssh.md) from a trusted server
+with `valetkey ssh ALIAS`. Each alias selects a pinned host and one [SSH key](lan-ssh.md#ssh-key) or password route.
+An agent can [request one named command](lan-ssh.md#agent-requests) with
+`valetkey-broker access ssh ALIAS COMMAND`. The owner approves each run.
+Keep the trusted server separate from agent machines.
+
 ## A fixed key in the `Authorization` header
 
 The ordinary route. `--auth bearer` is the default and sends `Authorization: Bearer <key>`;

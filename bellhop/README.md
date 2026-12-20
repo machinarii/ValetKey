@@ -143,7 +143,7 @@ turned on, the bellhop can tell you when a newer release exists and install it o
    proposed to the broker. It shows on the entry page under "Waiting for your approval",
    since no agent is there to hand you a link. The proposal waits a week.
 3. The approval page shows the tool, the installed and the new version, the release date and a
-   link to the release. Approve during the five-minute owner session.
+   link to the release. Approve during the owner session.
 4. Within the hour the bellhop installs that release and reports it in its journal
    (`journalctl -u bellhop-update`).
 

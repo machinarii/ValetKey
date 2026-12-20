@@ -37,7 +37,7 @@ DEFAULT_COLLECTIONS = {"local": "local-broker-collection", "infra": "infra-broke
 
 if __package__:
     from .brokerlib import access_check, approval_rpc, console, inbox, minted, oauth, sigv4
-    from .brokerlib import connections, home, workload_page
+    from .brokerlib import connections, home, workload_page, settings_page
     from .brokerlib import routes as routes_mod
     from .brokerlib.bwclient import Bw, BwError, value_of
     from .brokerlib.httpbase import BrokerHandler, BrokerServer
@@ -47,7 +47,7 @@ if __package__:
 else:  # installed as a script next to brokerlib/
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from brokerlib import access_check, approval_rpc, console, inbox, minted, oauth, sigv4
-    from brokerlib import connections, home, workload_page
+    from brokerlib import connections, home, workload_page, settings_page
     from brokerlib import routes as routes_mod
     from brokerlib.bwclient import Bw, BwError, value_of
     from brokerlib.httpbase import BrokerHandler, BrokerServer
@@ -456,14 +456,30 @@ def public(r, owner=False, who=None):
 
 
 class Handler(BrokerHandler):
+    console_cookie = None
+
     def end_headers(self):
+        if self.console_cookie is not None:
+            self.send_header("Set-Cookie", self.console_cookie)
         self.send_header("Content-Security-Policy", self.server.ctx["csp"] + "; img-src data:")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
         super().end_headers()
 
     def handle_guarded(self):
-        self.guarded(self.handle_any, "?", "-")
+        zone = console.display_zone.set("UTC")
+        self.console_cookie = None
+        self.session_timer = ""
+        try:
+            self.guarded(self.handle_any, "?", "-")
+        finally:
+            console.display_zone.reset(zone)
+
+    def send_bytes(self, status, data, content_type):
+        if content_type.startswith("text/html") and self.session_timer:
+            timer = self.session_timer.encode()
+            data = data.replace(b"</body>", timer + b"</body>", 1) if b"</body>" in data else data + timer
+        super().send_bytes(status, data, content_type)
 
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = handle_guarded
 
@@ -479,6 +495,8 @@ class Handler(BrokerHandler):
                     f'<p><a class="back" href="{html.escape(ctx["prefix"])}/">Back to requests</a></p>')
             if path in ("/login","/connections","/sessions","/logout"):
                 link = f'<p><a class="back" href="{html.escape(ctx["prefix"])}/login">Return to sign-in</a></p>'
+            if path == "/settings":
+                link = f'<p><a class="back" href="{html.escape(ctx["prefix"])}/settings">Return to settings</a></p>'
             page = ctx["template"].replace("Credential entry", "Something went wrong").replace(
                 "{{result}}", "").replace("{{pending}}", result_note(f"Error {status}: {msg}") + link)
             self.send_bytes(status, page.encode(), "text/html; charset=utf-8")
@@ -541,12 +559,14 @@ class Handler(BrokerHandler):
         access = re.fullmatch(r"/access/(r_[a-z2-7]{10})", path)
         start = re.fullmatch(r"/oauth/start/(r_[a-z2-7]{10})", path)
         # Pairing bootstraps sign-in. OAuth returns verify the initiating session by state.
-        if (path in ("/", "/home", "/login", "/logout", "/sessions", "/connections", "/jobs", "/workloads")
+        if (path in ("/", "/home", "/settings", "/login", "/logout", "/sessions", "/connections", "/jobs", "/workloads")
                 or path in forms or access or start or (match and match[1] == "approve")):
             if not owner:
                 return self.deny(who, "console", 403, "Approver device required")
             if console.gate(self, who, path, parts.query):
                 return
+        if path == "/settings":
+            return settings_page.serve(self, who, parts.query)
         if path == "/home":
             return self.only("GET", who, "home") or home.serve(self, who)
         if path == "/workloads":
@@ -556,10 +576,13 @@ class Handler(BrokerHandler):
                 return self.deny(who,"jobs",405,"POST required")
             return inbox.decide(self,who)
         if path == "/v1/jobs":
-            if self.command != "POST" or who not in ctx["agent_nodes"]:
-                return self.deny(who,"jobs",403,"Agent request required")
+            worker = who in ctx["ssh_workers"]
+            if self.command != "POST" or (who not in ctx["agent_nodes"] and not worker):
+                return self.deny(who,"jobs",403,"Machine request required")
             body = self.body(who,"jobs","application/json",35000)
             if body is not None:
+                if not isinstance(body, dict) or worker != (body.get("action") in ("ssh-claim", "ssh-finish")):
+                    return self.deny(who,"jobs",403,"Wrong machine role")
                 answer = self.approval_call(who,op="agent-jobs",body=body)
                 if answer is not None:
                     self.send_json(200,answer)
@@ -1384,7 +1407,7 @@ class Handler(BrokerHandler):
         parts = {"pending": lists, "result": (
             result_note(result) if result and not placed else "")}
         template = self.owner_template(who, current)
-        template = template.replace("Credential entry", "Requests")
+        template = template.replace("Credential entry", "Requests").replace("<main>", '<main class="requests">')
         text = re.sub(r"\{\{(pending|result)\}\}", lambda m: parts[m.group(1)], template)
         self.send_bytes(200, text.encode(), "text/html; charset=utf-8")
         self.audit(who, "entry", 200)
@@ -1666,7 +1689,7 @@ def render_lists(ctx, result="", rid=""):
     if suspects:
         out.append("<h2>May be expired</h2><ul id='suspects'>")
         for name, org, since in suspects:
-            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(since))
+            when = console.timestamp(since, "%Y-%m-%d %H:%M %Z")
             out.append(
                 f'<li><div class="head"><span class="name">{e(name)}</span></div>'
                 f'<p class="meta">In the {e(org)} org. The service refused it on {e(when)}, '
@@ -1792,9 +1815,9 @@ def build_server(args, **overrides):
         return " ".join("'sha256-" + base64.b64encode(hashlib.sha256(s.encode()).digest()).decode() + "'"
                         for s in (*blocks, *extra))
 
-    styles = hashes("style", connections.STYLE, home.STYLE, workload_page.STYLE)
+    styles = hashes("style", connections.STYLE, home.STYLE, workload_page.STYLE, settings_page.STYLE)
     csp = ("default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; "
-           f"script-src {hashes('script')}; style-src {styles}")
+           f"script-src {hashes('script', settings_page.SCRIPT, console.TIMEOUT_SCRIPT)}; style-src {styles}")
     clock = overrides.pop("clock", time.time)
     store = RequestsStore(Path(args.state), clock=clock)
     ctx = {
@@ -1803,6 +1826,7 @@ def build_server(args, **overrides):
                        args.unlock_file, bw_env, clock),
         "owners": set(entry_conf.owner_nodes),
         "agent_nodes": set(routes.agent_nodes),
+        "ssh_workers": set(routes.trusted_value_nodes),
         "csp": csp,
         "approval_front": approval_rpc.front_key(),
         "qr_png": qr_png,

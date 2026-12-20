@@ -2,6 +2,8 @@
 
 An agent can ask another enrolled machine to perform a specific task. The owner reviews each request. The target must also run a worker that accepts that operation. Neither machine needs inbound access to the other.
 
+For a LAN host that accepts SSH keys or passwords, use [owner-approved SSH commands](lan-ssh.md#agent-requests). Only the requesting agent needs the enrollment below. The separate trusted server runs `valetkey ssh ALIAS --work COMMAND` and never runs the agent worker.
+
 ## Before enabling requests
 
 1. Update the broker and agent clients together. [Pair an approver and set the owner password](route-approval.md#pair-once).
@@ -14,7 +16,7 @@ An agent can ask another enrolled machine to perform a specific task. The owner 
 
 Without this file no machines are enrolled. Each process on a machine shares that machine's identity. Use separate machines when two agents require different permissions.
 
-Open **Connections** to see pending and active jobs grouped by source machine. Select a job to review it in **Requests**. Check both machines, scope and expiry before approving. The five-minute browser session and the lifetime of an approved job are independent.
+Open **Connections** to see pending and active jobs grouped by source machine. Select a job to review it in **Requests**. Check both machines, scope and expiry before approving. The browser session and the lifetime of an approved job are independent.
 
 For directional messages, task delegation and notifications, see [Communication permissions](communication-permissions.md).
 

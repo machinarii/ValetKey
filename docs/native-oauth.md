@@ -14,7 +14,7 @@ Use `claude-remote` only when the owner wants a separate native Claude.ai sessio
    ```
 
 4. If the owner chooses to sign in, use a private terminal under the account that will run Remote Control. Launch the selected native executable with `auth login` in a clean shell and select Claude.ai. Complete the browser flow personally. Do not send sign-in links or codes to an agent. Run `claude-remote --status` again.
-5. On the paired device open **Broker entry → Sessions** at `/entry/sessions`. If prompted, enter your ValetKey password and then your authenticator code. Verify the machine and recent native login report. During the five-minute owner session, select **Allow launches for up to 1 hour**. The launch grant can outlast the owner session. The grant ends earlier if the reported login expires first.
+5. On the paired device open **Broker entry → Sessions** at `/entry/sessions`. If prompted, enter your ValetKey password and then your authenticator code. Verify the machine and recent native login report. During the owner session, select **Allow launches for up to 1 hour**. The launch grant can outlast the owner session. The grant ends earlier if the reported login expires first.
 6. From the intended project directory run `claude-remote`. Claude Code handles project trust and the connection. Keep the pairing link private. A grant confirms launch permission only. Claude still checks subscription eligibility, settings and connectivity.
 
 Use `--binary /absolute/path/to/native/claude` instead of setting the path variable if preferred. No account passwords, OAuth tokens or session files belong in the broker configuration.

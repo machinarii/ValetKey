@@ -58,6 +58,149 @@ class ApprovalTests(unittest.TestCase):
             self.store.pair("laptop", rid)
         return seed
 
+    def settings_fixture(self):
+        seed = self.enroll()
+        self.now += 60
+        password = secrets.token_hex(16)
+        approval_worker.dispatch(self.store, None, dict(op="set-console-password", password=password), True)
+        identity = Mock()
+
+        def call(op, who="laptop", **fields):
+            identity.device.return_value = (who, False, "stable-" + who)
+            return approval_worker.dispatch(self.store, identity, dict(op=op, peer="100.64.0.1", **fields), False)
+
+        challenge = call("console-password", password=password)["challenge"]
+        token = call("console-login", challenge=challenge, code=totp(seed, self.now//30), browser="Firefox")["session"]
+
+        def settings(action, **fields):
+            return call("console-settings", session=token, form=dict(action=action, **fields))
+
+        return password, seed, call, token, settings
+
+    def test_only_authenticated_navigation_resets_idle_timeout(self):
+        _, _, call, token, _ = self.settings_fixture()
+        self.now += 599
+        self.assertFalse(call("console-check", session="invalid", navigate=True)["signed_in"])
+        self.assertEqual(call("console-check", session=token)["remaining"], 1)
+        self.assertEqual(call("console-check", session=token, navigate=True)["remaining"], 600)
+        self.now += 599
+        self.assertEqual(call("console-check", session=token)["remaining"], 1)
+        self.now += 1
+        self.assertFalse(call("console-check", session=token, navigate=True)["signed_in"])
+        self.now -= 1
+        self.assertFalse(call("console-check", session=token, navigate=True)["signed_in"])
+
+    def test_device_preferences_and_idle_timeout(self):
+        from broker.brokerlib import console
+        password, seed, call, token, settings = self.settings_fixture()
+        with self.assertRaises(Refused):
+            call("console-settings", session="", form=dict(action="view"))
+        initial = settings("view")
+        self.assertEqual((initial["minutes"], initial["zone"]), (10, "UTC"))
+        self.assertEqual(initial["devices"][0]["browser"], "Firefox")
+        for minutes, zone, mode in (("0", "UTC", "logout"), ("15", "../zone", "lock"), ("1", "UTC", "none")):
+            with self.assertRaises(Refused):
+                settings("preferences", minutes=minutes, zone=zone, mode=mode)
+        settings("preferences", minutes="15", zone="America/Los_Angeles", mode="lock")
+        self.now += 120
+        state = call("console-check", session=token)
+        self.assertEqual((state["remaining"], state["action"]), (480, "lock"))
+        zone = console.display_zone.set(state["zone"])
+        try:
+            self.assertEqual(console.timestamp(1704067200), "31 Dec 16:00 PST")
+            self.assertEqual(console.timestamp(1719792000), "30 Jun 17:00 PDT")
+        finally:
+            console.display_zone.reset(zone)
+        self.now += 480
+        with self.assertRaises(Refused):
+            settings("view")
+        self.store = self.open_store()
+        challenge = call("console-password", password=password)["challenge"]
+        result = call("console-login", challenge=challenge, code=totp(seed, self.now//30))
+        self.assertEqual(result["ttl"], 900)
+        self.assertFalse(call("console-check", session=token)["signed_in"])
+        view = call("console-settings", session=result["session"], form={"action": "view"})
+        self.assertEqual(view["devices"][0]["first"], initial["devices"][0]["first"])
+        call("console-settings", session=result["session"],
+             form=dict(action="preferences", minutes="1", zone="UTC", mode="logout"))
+        self.now += 59
+        self.assertEqual(call("console-check", session=result["session"], navigate=True)["remaining"], 60)
+        self.now += 60
+        self.assertFalse(call("console-check", session=result["session"], navigate=True)["signed_in"])
+
+    def test_single_use_recovery_and_device_revocation(self):
+        password, _, call, token, settings = self.settings_fixture()
+        ticket = self.store.open_pairing("tablet")
+        other = self.store.seed("tablet", ticket)
+        self.store.pair("tablet", ticket, totp(other, self.now//30))
+        self.now += 60
+        with self.assertRaises(Refused):
+            settings("recover", current="incorrect")
+        old = settings("recover", current=password)["code"]
+        backup = settings("recover", current=password)["code"]
+
+        def challenge(who="laptop"):
+            return call("console-password", who, password=password)["challenge"]
+
+        with self.assertRaises(Refused):
+            call("console-login", "tablet", recovery=backup, challenge=challenge("tablet"))
+        second = call("console-login", "tablet", code=totp(other, self.now//30), challenge=challenge("tablet"))
+        pending = challenge("tablet")
+        self.assertEqual(sum(d["active"] for d in settings("view")["devices"]), 2)
+        settings("signout-others")
+        self.assertFalse(call("console-check", "tablet", session=second["session"])["signed_in"])
+        with self.assertRaises(Refused):
+            call("console-login", "tablet", code=totp(other, self.now//30+1), challenge=pending)
+        with self.assertRaises(Refused):
+            call("console-login", recovery=old, challenge=challenge())
+        self.assertNotIn(backup, json.dumps(settings("view")))
+        self.assertIn("session", call("console-login", recovery=backup, challenge=challenge()))
+        with self.assertRaises(Refused):
+            call("console-login", recovery=backup, challenge=challenge())
+        self.assertFalse(call("console-check", session=token)["signed_in"])
+
+    def test_change_password_validation_and_revocation(self):
+        password, seed, call, token, settings = self.settings_fixture()
+        updated = secrets.token_hex(16)
+        with self.assertRaises(Refused):
+            settings("password", current="incorrect", new=updated, confirm=updated)
+        with self.assertRaises(Refused):
+            settings("password", current=password, new=password, confirm=password)
+        with self.assertRaises(Refused):
+            settings("password", current=password, new=updated, confirm=secrets.token_hex(16))
+        challenge = call("console-password", password=password)["challenge"]
+        settings("password", current=password, new=updated, confirm=updated)
+        self.assertFalse(call("console-check", session=token)["signed_in"])
+        with self.assertRaises(Refused):
+            call("console-password", password=password)
+        with self.assertRaises(Refused):
+            call("console-login", challenge=challenge, code=totp(seed, self.now//30+1))
+        self.assertIn("challenge", call("console-password", password=updated))
+
+    def test_passkey_requires_registration_and_current_pairing(self):
+        from broker.brokerlib import passkeys
+        password, seed, call, token, settings = self.settings_fixture()
+        with self.assertRaises(Refused):
+            settings("register", response="{}")
+        if passkeys.Fido2Server:
+            options = settings("enroll", current=password)["options"]
+            self.assertEqual(options["user"]["displayName"], "laptop")
+            self.assertEqual(options["authenticatorSelection"]["userVerification"], "required")
+            with self.assertRaises(Refused):
+                settings("register", response="{}")
+        else:
+            with self.assertRaises(Refused):
+                settings("enroll", current=password)
+        recovery = settings("recover", current=password)["code"]
+        rid = settings("pair", current=password)["ticket"]
+        self.assertTrue(call("console-check", session=token)["signed_in"])
+        self.now += 60
+        self.store.pair("laptop", rid, totp(self.store.seed("laptop", rid), self.now//30))
+        self.assertFalse(call("console-check", session=token)["signed_in"])
+        challenge = call("console-password", password=password)["challenge"]
+        with self.assertRaises(Refused):
+            call("console-login", challenge=challenge, recovery=recovery)
+
     def test_console_session_binding_replay_expiry_and_logout(self):
         seed = self.enroll()
         identity = Mock()
@@ -103,7 +246,7 @@ class ApprovalTests(unittest.TestCase):
         rid = self.store.propose("devbox", SPEC)
         with self.assertRaises(Refused):
             call("approve",id=rid,session="invalid",session_verified=True)
-        self.now += 299
+        self.now += 599
         self.assertTrue(call("console-check",session=token)["signed_in"])
         self.assertIn("Access approved",call("approve",id=rid,session=token))
         self.now += 1

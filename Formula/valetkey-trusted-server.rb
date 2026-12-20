@@ -5,7 +5,7 @@
 class ValetkeyTrustedServer < Formula
   desc "ValetKey client for a trusted server whose application needs the key itself"
   homepage "https://github.com/machinarii/valetkey"
-  url "https://github.com/machinarii/valetkey.git", tag: "v0.8.1"
+  url "https://github.com/machinarii/valetkey.git", tag: "v0.9.0"
   license "MIT"
   head "https://github.com/machinarii/valetkey.git", branch: "main"
 
@@ -18,6 +18,7 @@ class ValetkeyTrustedServer < Formula
     bin.install "client/vault"  # fnox calls it by this name
     bin.install "broker/tools/fnox-to-broker.py" => "valetkey-fnox-to-broker"
     (share/"valetkey").install "agents/credential-rules.md"
+    (share/"valetkey").install "client/ssh"
   end
 
   def caveats
@@ -32,6 +33,7 @@ class ValetkeyTrustedServer < Formula
 
   test do
     assert_equal version.to_s, shell_output("#{bin}/valetkey-broker version").strip unless build.head?
+    assert_match "usage: valetkey ssh", shell_output("#{bin}/valetkey ssh --help")
     assert_match "Machine boundaries", shell_output("#{bin}/valetkey-broker guide")
   end
 end

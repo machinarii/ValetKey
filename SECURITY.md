@@ -18,8 +18,9 @@ route lets every process on the named agent VM read its current Claude subscript
 See [Claude Code subscription sign-in](docs/secure-setup.md#claude-code-subscription-sign-in).
 
 The [owner web UI](docs/route-approval.md#owner-sign-in) requires an approved device, one shared
-owner password and the device’s paired code. Anyone controlling that browser during its
-fixed five-minute session can make further decisions. Resetting the password ends all sessions.
+owner password and a second factor for that device. By default, sessions expire after 10 minutes
+of inactivity. Anyone controlling the signed-in browser can make decisions and keep the session
+active by navigating. Sign out before leaving the device. Resetting the password ends all sessions.
 Initial pairing and the device-authorized terminal entry command use separate flows.
 
 [Machine jobs](docs/machine-requests.md) rely on pinned device identities. Each process on a

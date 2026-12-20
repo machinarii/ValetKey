@@ -33,7 +33,7 @@ Never use a recorded agent terminal or shared agent browser for entry.
 ## Owner web access
 
 [Pair each approver device](route-approval.md#pair-once) and set one owner password on the broker.
-Sign out before leaving the browser. A password reset ends all current web sessions.
+Manage the timeout and second factors in [Owner settings](owner-settings.md). Sign out before leaving the browser. A password reset ends all current web sessions.
 The separate terminal entry command still relies on device authorization.
 
 ## Model API accounts

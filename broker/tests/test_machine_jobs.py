@@ -173,6 +173,152 @@ class MachineJobs(unittest.TestCase):
         self.finish(job,"received")
         self.assertIsNone(self.claim("transfer"))
 
+    def ssh_setup(self):
+        self.pins["ops"] = "nOpsCNTRL"
+        self.routes.write_text(self.routes.read_text() + """
+trusted_value_nodes=["ops"]
+[value.ssh-lab]
+org="local"
+item="ssh-lab"
+nodes=["ops"]
+""")
+        self.ssh = runpy.run_path("client/ssh")["work"].__globals__
+        self.ssh["CONFIG"] = self.routes.parent / "ssh.conf"
+        self.ssh["CONFIG"].write_text("[lab]\naddress=192.168.2.9\nuser=operator\nroute=ssh-lab\norg=local\n")
+        self.ssh["HOST_KEYS"] = self.routes.parent / "ssh_known_hosts"
+        self.ssh["HOST_KEYS"].write_text("valetkey-lab ssh-ed25519 fixture\n")
+        digest, _ = self.ssh["binding"]("lab", self.ssh["profile"]("lab"))
+        self.fields = dict(target="lab", route="local/ssh-lab", scope="health", command="/usr/bin/uptime", fingerprint=digest)
+        self.policy = self.routes.parent / "ssh-jobs.toml"
+        self.policy.write_text(f"""[lab]
+worker="ops"
+stable="nOpsCNTRL"
+agents=["builder"]
+route="local/ssh-lab"
+commands=["health","task-snapshot"]
+fingerprint="{digest}"
+""")
+
+    def ssh_claim(self, **overrides):
+        return self.agent("ssh-claim", "ops", **{**self.fields, **overrides})["job"]
+
+    def test_ssh_owner_approval_and_trusted_worker(self):
+        self.ssh_setup()
+        import argparse
+        from contextlib import redirect_stdout
+        from io import StringIO
+        parser = argparse.ArgumentParser()
+        self.client["add_access"](parser.add_subparsers())
+        opts = parser.parse_args(["access","ssh","lab","health"])
+        out = StringIO()
+        with patch.dict(opts.fn.__globals__, role=lambda:"agent", BASE="https://example.invalid",
+                        job_call=lambda **body:self.agent(**body)), redirect_stdout(out):
+            opts.fn(opts)
+        rid = json.loads(out.getvalue().splitlines()[0])["id"]
+        self.assertIsNone(self.ssh_claim())
+        page = inbox.render({"prefix":"/entry","page_token":"fixture"}, self.token, self.owner("inbox"))
+        for label in ("LAN SSH command", "health via ops", "/usr/bin/uptime", "Approve once"):
+            self.assertIn(label, page)
+        self.owner("approve", id=rid)
+        self.assertIsNone(self.ssh_claim(scope="task-snapshot",command="/usr/local/libexec/valetkey/task-snapshot"))
+        connect = Mock(return_value=0)
+        with patch.dict(self.ssh, broker_origin=lambda:"https://example.invalid", connect=connect,
+                        job_call=lambda origin, **body:self.rpc("ops","agent-jobs",body=body)), patch("time.time",return_value=self.now):
+            self.assertIn("success", self.ssh["work"]("lab","health"))
+            self.assertIsNone(self.ssh["work"]("lab","health"))
+        connect.assert_called_once()
+        self.assertEqual(connect.call_args.kwargs["operation"], "health")
+        result = self.agent("status", id=rid)
+        self.assertEqual((result["state"],result["result"]), ("completed","success"))
+        self.assertFalse(set(result) & {"claim","fingerprint","route","data"})
+        self.assertEqual([r["actor"] for r in self.owner("inbox")["history"]][:2], ["ops","ops"])
+
+    def test_ssh_key_mode_requires_matching_profile_and_new_approval(self):
+        self.ssh_setup()
+        old = self.agent("request",kind="ssh",target="lab",scope="health")["id"]
+        self.owner("approve",id=old)
+        self.routes.write_text(self.routes.read_text().replace('item="ssh-lab"', 'item="ssh-lab-key/notes"'))
+        self.assertEqual(self.agent("status",id=old)["state"],"revoked")
+        conf = self.ssh["CONFIG"]
+        conf.write_text(conf.read_text() + "auth = key\n")
+        digest, _ = self.ssh["binding"]("lab",self.ssh["profile"]("lab"))
+        self.policy.write_text(self.policy.read_text().replace(self.fields["fingerprint"], digest))
+        rid = self.agent("request",kind="ssh",target="lab",scope="health")["id"]
+        self.assertIn("SSH key",self.owner("inbox")["jobs"][0]["scope"])
+        self.owner("approve",id=rid)
+        with self.assertRaises(Refused):
+            self.ssh_claim(fingerprint=digest)
+        with self.assertRaises(Refused):
+            self.ssh_claim(auth="key")
+        run = Mock(return_value=0)
+        with patch.dict(self.ssh, broker_origin=lambda:"https://example.invalid", connect=run,
+                        job_call=lambda origin, **body:self.rpc("ops","agent-jobs",body=body)), patch("time.time",return_value=self.now):
+            self.assertEqual(self.ssh["work"]("lab","health"), (rid,"success"))
+        self.assertEqual(run.call_args.args[-1],"key")
+        self.assertEqual(self.agent("status",id=rid)["state"],"completed")
+
+    def test_ssh_denies_other_roles_commands_and_replay(self):
+        self.ssh_setup()
+        for fields in (dict(scope="health;id"),dict(scope="task-unlisted"),dict(target="other"),
+                       dict(command="id"),dict(scope=["health"]),dict(interval=300)):
+            with self.assertRaises(Refused):
+                self.agent("request", **{"kind":"ssh","target":"lab","scope":"health",**fields})
+        with self.assertRaises(Refused):
+            self.agent("request","worker",kind="ssh",target="lab",scope="health")
+        rid = self.agent("request", kind="ssh",target="lab",scope="health")["id"]
+        self.owner("approve",id=rid)
+        with self.assertRaises(Refused):
+            self.agent("ssh-claim",**self.fields)
+        with self.assertRaises(Refused):
+            self.agent("claim","ops",accept=["ssh:health via ops"])
+        for change in (dict(fingerprint="0"*64),dict(route="infra/ssh-lab"),dict(scope="other"),dict(command="id")):
+            with self.assertRaises(Refused):
+                self.ssh_claim(**change)
+        self.pins["ops"]="nChangedCNTRL"
+        with self.assertRaises(Refused):
+            self.ssh_claim()
+        self.pins["ops"]="nOpsCNTRL"
+        job=self.ssh_claim()
+        self.assertIsNone(self.ssh_claim())
+        fields = dict(self.fields,id=rid,claim=job["claim"],result="failed")
+        for change in (dict(result="stdout"),dict(claim="wrong"),dict(scope="task-snapshot")):
+            with self.assertRaises(Refused):
+                self.agent("ssh-finish","ops",**{**fields,**change})
+        self.agent("ssh-finish","ops",**fields)
+        with self.assertRaises(Refused):
+            self.agent("ssh-finish","ops",**fields)
+        self.assertEqual(self.agent("status",id=rid)["state"],"failed")
+
+    def test_ssh_expiration_rejection_and_policy_change(self):
+        self.ssh_setup()
+        def ask():
+            return self.agent("request", kind="ssh",target="lab",scope="health")["id"]
+        rid = ask()
+        self.owner("reject",id=rid)
+        self.assertIsNone(self.ssh_claim())
+        with self.assertRaises(Refused):
+            ask()
+        self.now += 1801
+        # Test owner decisions directly after the synthetic browser session expires.
+        def decide(action,rid):
+            jobs.handle(self.store,"laptop",None,dict(action=action,id=rid),owner=True)
+        for change in ("revoke","expire","policy","remove"):
+            rid=ask()
+            decide("approve",rid)
+            if change=="revoke":
+                decide("revoke",rid)
+            elif change=="expire":
+                self.now += 3600
+            elif change=="policy":
+                self.policy.write_text(self.policy.read_text().replace(',"task-snapshot"', ''))
+            else:
+                self.policy.unlink()
+            self.assertEqual(self.agent("status",id=rid)["state"],"expired" if change=="expire" else "revoked")
+            if self.policy.exists():
+                self.assertIsNone(self.ssh_claim())
+        with self.assertRaises(Refused):
+            ask()
+
     def test_cli_round_trip_and_approval_boundary(self):
         import argparse
         from contextlib import redirect_stdout
@@ -333,5 +479,7 @@ destinations = ["dashboard"]
         self.assertEqual(self.agent("status",id=rid)["state"],"revoked")
         reverse = self.owner("connect",profile="reverse",hours=1)["id"]
         self.now += 301
-        with self.assertRaises(Refused):
+        self.assertIn(reverse, [job["id"] for job in self.owner("inbox")["jobs"]])
+        self.now += 299  # A worker read does not renew the owner's ten-minute idle timer.
+        with self.assertRaisesRegex(Refused, "Sign in again"):
             self.owner("approve",id=reverse)

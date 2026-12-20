@@ -2,7 +2,19 @@
 
 Both version commands use Python 3.9+ and its standard library. `valetkey-broker version` works offline. `valetkey-broker update` (available since 0.2.1) checks public GitHub tags anonymously and prints the newest stable version. It needs DNS, direct outbound HTTPS to `api.github.com` on TCP 443 and a working TLS trust store. It bypasses environment proxy settings. The check runs independently of Git, the broker and the vault. On the broker with `sudo`, `valetkey-broker update` goes further and installs the broker's own update; it shows what changes and asks first.
 
-## Moving to 0.8.1
+## Moving to 0.9.0
+
+Update the broker front, entry service and approval worker together before updating clients.
+Keep existing pairings and the current owner password. Sign in again after the restart.
+Home lists pending approvals first. The default timeout is 10 minutes of inactivity.
+Navigation renews the session. [Owner settings](owner-settings.md) covers recovery codes,
+devices, passkeys and time zones. Passkeys require the optional verifier on the broker.
+
+[LAN SSH](lan-ssh.md) is opt-in. Install the matching trusted-server client on a separate
+machine, verify the destination host key and allow only named commands. Each agent request
+requires a fresh owner decision. Existing password profiles keep their fingerprints.
+
+### If you are coming from a version before 0.8.1
 
 Update the broker before the clients. Existing authenticator pairings carry over. Set the
 shared owner password once at the trusted broker console with `sudo valetkey-broker approval password`.
@@ -199,7 +211,7 @@ waiting line moves with it; what you approved is what gets installed.
 
 `web-update run` does one pass now (on the vault: `valetkey-vault approval run`), and
 `web-update off` goes back to the console only. `update` and `rollback` at the console work as
-before. One [five-minute sign-in](route-approval.md#owner-sign-in) covers multiple decisions.
+before. One [owner sign-in](route-approval.md#owner-sign-in) covers multiple decisions.
 
 The vault has no installer of its own: its ValetKey code is the `valetkey-vault` command, the
 setup scripts and the version commands. It reads them from a public repository on GitHub, and

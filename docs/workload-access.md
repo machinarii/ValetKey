@@ -46,7 +46,7 @@ Environment=VALETKEY_WORKLOADS=1
 Run `sudo systemctl daemon-reload && sudo systemctl restart valetkey-broker-front`. Any nonempty value enables enforcement. A missing worker, invalid policy, failed identity lookup or missing pin blocks requests. The worker reads the policy for every decision. The extra local RPC and fresh Tailscale lookups add latency. Test load before expanding the rollout.
 
 1. From the isolated machine, call a harmless synthetic endpoint before starting a session. Expect 403.
-2. On the approver, open **Requests → Agent access and history**. Check the machine, route and method. Start a 15-minute or one-hour session. The five-minute owner login expires independently.
+2. On the approver, open **Requests → Agent access and history**. Check the machine, route and method. Start a 15-minute or one-hour session. The owner’s idle timeout is independent of the agent session.
 3. Repeat the permitted request and check the synthetic response. Confirm a different route, organization and method remain unavailable.
 4. Revoke the grant and confirm the next request fails. Revocation cannot recall data or stop an in-flight request. A changed policy binding ends a session when next evaluated. The read service rejects a mismatched route snapshot.
 5. Verify the other pinned machines separately. The front door controls only traffic that reaches it. Block other direct paths in the network policy.

@@ -4,7 +4,9 @@ from html import escape
 
 from .connections import ENROLLMENT_ERROR, timestamp
 
-LABELS = {"connection":"Communication", "github":"GitHub access", "health":"Machine health", "command":"Diagnostic command", "automation":"Scheduled check",
+from .ssh_jobs import executable
+
+LABELS = {"ssh":"LAN SSH command", "connection":"Communication", "github":"GitHub access", "health":"Machine health", "command":"Diagnostic command", "automation":"Scheduled check",
           "transfer":"File transfer", "service":"Service status", "resource":"Cooperative reservation"}
 
 
@@ -110,6 +112,10 @@ def render(ctx, session, data, *, approvals="", credentials=""):
             detail, once = github_details(row["scope"], pending)
         else:
             scope = escape(row["scope"])
+            if kind == "ssh":
+                command, _, worker = row["scope"].partition(" via ")
+                scope = (f'{escape(command)} via {escape(worker)}<br><code>{escape(executable(command))}</code>'
+                         '<br>Returns success or failure only.')
             if kind == "transfer":
                 scope = f'{row["size"]} bytes · SHA-256 <code>{scope}</code>'
             if row["interval"]:

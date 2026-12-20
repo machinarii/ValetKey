@@ -44,7 +44,7 @@ def front_key():
 
 
 def sensitive(path):
-    return path in ("/home", "/workloads", "/v1/workload-check", "/jobs", "/v1/jobs", "/login", "/logout", "/sessions", "/v1/native-session", "/connections", "/v1/route-requests", "/v1/bellhop-grants", "/v1/updates") or path.startswith(("/pair/", "/approve/"))
+    return path in ("/settings", "/home", "/workloads", "/v1/workload-check", "/jobs", "/v1/jobs", "/login", "/logout", "/sessions", "/v1/native-session", "/connections", "/v1/route-requests", "/v1/bellhop-grants", "/v1/updates") or path.startswith(("/pair/", "/approve/"))
 
 
 def proof(key, method, path, peer):

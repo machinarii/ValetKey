@@ -36,7 +36,7 @@ def _broker_url():
 
 # Keep the version in the executable so copied clients and Homebrew symlinks identify themselves.
 # The install test checks it against the repository VERSION.
-CLIENT_VERSION = "0.8.1"
+CLIENT_VERSION = "0.9.0"
 TAGS_URL = "https://api.github.com/repos/machinarii/valetkey/tags"
 STABLE_TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 BASE = ""
@@ -513,6 +513,8 @@ def top_help(server):
     """`--help`: what this machine is, then the commands that work on it, grouped, then examples."""
     here = role()
     groups = [(title, [(name, SUMMARY[name]) for name in names]) for title, names in GROUPS[:1 if server else None]]
+    if here == "trusted-server":
+        groups.insert(1, ("trusted server", [("ssh ALIAS", "open a configured LAN SSH session")]))
     if here in SERVER_WORDS:
         groups.insert(1, (f"the {here}, with sudo", SERVER_WORDS[here]))
     out = [f"ValetKey {CLIENT_VERSION}. Agents use your services through a broker and never hold the key.",
@@ -540,6 +542,9 @@ def add_access(sub):
     connect = actions.add_parser("connect", help="Request a named outbound communication profile")
     connect.add_argument("profile")
     connect.add_argument("--hours", type=int, choices=(1,8,24), default=1)
+    ssh = actions.add_parser("ssh", help="request one named LAN command through a trusted server")
+    ssh.add_argument("target", metavar="ALIAS")
+    ssh.add_argument("scope", metavar="COMMAND", help="health, ssh-service or an allowed task-NAME")
     for name, choices in (("health",None),("service",None),("command",("disk-check","clock-sync")),
                           ("automation",("health","disk-check","clock-sync")),("resource",("cpu","gpu")),
                           ("transfer",None)):
@@ -634,6 +639,9 @@ def cmd_access(a):
     if role()!="agent":
         sys.exit("Machine requests require an agent installation")
     action = a.action
+    if action == "ssh" and not (re.fullmatch(r"[a-z][a-z0-9-]{0,62}", a.target)
+                                and re.fullmatch(r"health|ssh-service|task-[a-z][a-z0-9-]{0,39}", a.scope)):
+        sys.exit("Choose a configured LAN alias and a command name (health, ssh-service or task-NAME).")
     try:
         if action=="work":
             while True:
@@ -1018,6 +1026,11 @@ def main():
         return github_command(argv)
     if argv[:1] == ["gh"] and Path(__file__).resolve().name != "valetkey-broker-version":
         return github_command(argv[1:])
+    if argv[:1] == ["ssh"]:
+        helper = Path(__file__).resolve().parents[1] / "share/valetkey/ssh"
+        if role() != "trusted-server" or not helper.is_file():
+            sys.exit("SSH requires the trusted-server client on a separate machine without agents.")
+        os.execv(sys.executable, [sys.executable, "-I", str(helper), *argv[1:]])
     broker_tool(argv)
     # Infrastructure installs point valetkey-broker at the valetkey-broker-version executable.
     server = Path(__file__).resolve().name == "valetkey-broker-version"

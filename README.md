@@ -15,7 +15,7 @@
   <img alt="Self-hosted with Proxmox, Tailscale and Vaultwarden" src="https://img.shields.io/badge/self--hosted-Proxmox%20%C2%B7%20Tailscale%20%C2%B7%20Vaultwarden-1d4e6e?style=flat-square">
   <img alt="Clients: Linux and macOS" src="https://img.shields.io/badge/clients-Linux%20%C2%B7%20macOS-2d81ff?style=flat-square">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3a3a3a?style=flat-square">
-  <img alt="Status: 0.8.1, for personal use" src="https://img.shields.io/badge/status-0.8.1%20%C2%B7%20for%20personal%20use-d69e2e?style=flat-square">
+  <img alt="Status: 0.9.0, for personal use" src="https://img.shields.io/badge/status-0.9.0%20%C2%B7%20for%20personal%20use-d69e2e?style=flat-square">
 </p>
 
 <p align="center">
@@ -131,7 +131,7 @@ Install in this order; each step needs the one before it:
    with the broker. At the broker's console, run `sudo valetkey-broker approval pair <approver machine>`
    and complete pairing. After pairing your first device, set the shared owner password
    once at the broker console with `sudo valetkey-broker approval password`. [Sign in](docs/route-approval.md#owner-sign-in)
-   with the password and that device’s code for a five-minute session.
+   with the password and that device’s code. The session expires after 10 minutes of inactivity by default.
 3. **The agent machines.** Setup asks for the broker's address,
    `https://valetkey-broker.<tailnet>.ts.net`.
 
@@ -283,9 +283,10 @@ Sizes and details for each role are in the
 
 ## Updating ValetKey
 
-**Upgrading to 0.8.1?** Update the broker first. Keep existing pairings and set the shared
-owner password once with `sudo valetkey-broker approval password` in a private broker terminal.
-The owner web UI stays locked until you do. [Sign-in and recovery](docs/route-approval.md#owner-sign-in)
+**Moving to 0.9.0?** [Update the broker first](docs/updating-valetkey.md#moving-to-090).
+Keep your current pairings and owner password. Home shows pending approvals and reported
+issues. [Settings](docs/owner-settings.md) lets you manage sign-in, devices and time zones.
+[LAN SSH commands](docs/lan-ssh.md#agent-requests) require a separate trusted server and owner approval.
 
 One line per machine, run on that machine:
 
@@ -316,6 +317,7 @@ installation keeps its names.
 
 | I want to… | Read |
 |---|---|
+| Set the time zone, timeout, password or second factor | [Owner settings](docs/owner-settings.md) |
 | Sign in or pair another device | [Owner sign-in](docs/route-approval.md#owner-sign-in) |
 | Request a health check, diagnostic, transfer or reservation | [Machine requests](docs/machine-requests.md) |
 | Approve messages, notifications or task delegation | [Communication permissions](docs/communication-permissions.md) |
@@ -326,6 +328,7 @@ installation keeps its names.
 | Add a credential, update a route or diagnose a failure | [Operations and command reference](docs/operations.md) · [Troubleshooting](docs/operations.md#troubleshooting) |
 | Approve an API route with an authenticator, limit it in time or to some tools | [Route approval](docs/route-approval.md) |
 | Approve updates of ValetKey, Vaultwarden or a bellhop tool from your phone | [ValetKey's own](docs/updating-valetkey.md#approving-valetkey-updates-on-the-brokers-page) · [Vaultwarden](docs/updating-valetkey.md#approving-a-vaultwarden-update-on-the-brokers-page) · [Bellhop tools](bellhop/README.md#tool-updates) |
+| Approve individual LAN SSH commands through a trusted server | [SSH keys, passwords and host verification](docs/lan-ssh.md) |
 | See which MCP servers, APIs and command-line tools work | [What works with ValetKey](docs/what-works.md) |
 | See how each kind of key or sign-in is set up | [Credential kinds](docs/credential-kinds.md) |
 | Use a tool that needs the whole project folder | [Tools that need the project folder](docs/project-folder-tools.md) |

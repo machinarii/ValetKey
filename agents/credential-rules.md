@@ -147,7 +147,8 @@ Pick the path by what the service or tool asks for, before asking the owner for 
 | A command-line tool with its own login | The bellhop. Files you name go along, and a folder written with a slash (`dist/`) |
 | A tool that lets you set its API address (git, AWS CLI, SDKs) | Run it here, pointed at the broker route, with a placeholder where the key would go |
 | A tool that needs the whole project folder and its login together | Build here and send the built folder to the bellhop, or push with git and let the service or CI build: `docs/project-folder-tools.md`. If neither works (a deploy tool that uploads the project and builds at the service), ask the owner for an exception: `valetkey-bellhop --propose --project TOOL "COMMAND" WHY`, and give them the link |
-| A local MCP server with a key in its environment, a WebSocket stream, a database, SSH or mail password, a signature of the service's own, a client certificate | Not supported from an agent machine. Say so and stop; the owner may run it on a trusted server |
+| An SSH key or password for a LAN machine | Request one configured command with `valetkey-broker access ssh ALIAS COMMAND`. Give the owner the approval link. Check `valetkey-broker access status REQUEST_ID`. Stop on rejection. Only a separate trusted server runs SSH. Never give agents a private key, password route, forwarded SSH agent or shell. See `docs/lan-ssh.md` |
+| A local MCP server with a key in its environment, a WebSocket stream, a database or mail password, a signature of the service's own, a client certificate | Not supported from an agent machine. Say so and stop; the owner may run it on a trusted server |
 
 A route to the owner's own network (another port, a certificate file) and a key inside the path
 are the owner's to write in `routes.toml`: ask for them, do not propose them. When no row fits,
