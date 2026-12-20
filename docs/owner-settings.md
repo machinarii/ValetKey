@@ -11,6 +11,18 @@ Choose **After inactivity**, **Timeout action** and **Time zone**, then select *
 - **Lock** asks you to sign in again and returns you to the previous page. **Log out** starts you at Home after sign-in. Both end authorization at the deadline and discard unsent form contents. The broker enforces expiry even if scripts are disabled. Automatic screen clearing and navigation require JavaScript. Close the page before leaving a shared screen.
 - Choose a region and city such as **America/Los Angeles**. The broker uses its system time-zone data, including daylight saving changes. This changes displayed timestamps only. Grant deadlines, authenticator clocks, audit storage and the host time zone stay unchanged. Install `tzdata` on the broker if regions are missing.
 
+## Opening an approval from another app
+
+Open the original approval link in your regular browser on the paired device.
+An in-app browser may keep a separate session. Use the same browser to sign in
+and review the request.
+
+After verification, ValetKey checks for the session cookie. If the first redirect
+omits it, ValetKey retries once without sending your code again. If you see
+**Session unavailable**, allow cookies for ValetKey and open the original link
+in your regular browser. A tab whose timer fired while your session was still
+active offers **Continue**. The timer check itself does not extend access.
+
 ## Change password
 
 Enter the current ValetKey password, a new password of 15–256 characters, and its confirmation. Select **Change password**. All paired devices use the new password immediately. The worker invalidates active sessions and pending sign-ins. An already rendered page on another device can remain visible until its timer expires. Forgotten password? Use [broker console recovery](route-approval.md#owner-sign-in).

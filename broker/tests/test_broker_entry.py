@@ -437,6 +437,46 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertEqual([i.title for i in data["issues"] if i.href.startswith("/sessions")],
                          ["runner","worker"])
 
+    def test_stale_sign_in_forms_and_timeout_respect_a_valid_session(self):
+        self.start()
+        ctx = self.srv.ctx
+        key = ctx["approval_front"] = b"test-front"
+        rpc = broker_entry.approval_rpc
+        worker = ctx["approval_rpc"] = mock.Mock(return_value=(200, {"signed_in": True}))
+        target = "approve/" + "a"*40
+        login = "/login?next=" + target
+
+        def visit(url, form=None, signed=True):
+            method = "POST" if form else "GET"
+            headers = {rpc.HEADER: rpc.proof(key, method, "/login", OWNER_IP)}
+            if signed:
+                headers["Cookie"] = "__Secure-vk-console=demo"
+            return self.req(url, method, peer=OWNER_IP, headers=headers, form=form, signed_in=False)
+
+        first = visit(login + "&resume=1", signed=False)[2]
+        csrf = re.search(rb'name="token" value="([0-9a-f]+)"', first)[1].decode()
+        # Another tab finished verification before this tab's timer fired or form was sent.
+        for form in (None, dict(token=csrf, password="stale"), dict(token=csrf, challenge="used", code="123456")):
+            with self.subTest(fields=list(form or {})):
+                worker.reset_mock()
+                status, headers, page = visit(login if form else login + "&locked=1&timeout=1", form)
+                worker.assert_called_once_with(dict(op="console-check", peer=OWNER_IP, session="demo"))
+                self.assertNotIn("Set-Cookie", headers)
+                self.assertNotIn(b'name="password"', page)
+                if form:
+                    self.assertEqual((status, headers["Location"]), (303, "/entry/" + target))
+                else:
+                    self.assertEqual(status, 200)
+                    self.assertIn(('/entry/' + target).encode(), page)
+                    self.assertNotIn(b'http-equiv="refresh"', page)
+        worker.reset_mock()
+        self.assertEqual(visit(login, dict(token="wrong", password="stale"))[0], 403)
+        worker.assert_not_called()
+        worker.return_value = (200, {"signed_in": False})
+        expired = visit(login + "&locked=1&timeout=1")[2]
+        self.assertIn(b'name="password"', expired)
+        self.assertIn(b'Session locked', expired)
+
     def test_home_login_returns_to_home(self):
         self.start()
         ctx = self.srv.ctx
@@ -978,7 +1018,10 @@ class BrokerEntryTest(unittest.TestCase):
         approval_worker.dispatch(state, None, dict(op="set-console-password", password=password), True)
         login = "/login?next=" + path[1:]
         self.assertEqual(call(path, OWNER_IP)[1]["Location"], "/entry" + login)
-        csrf = re.search(rb'name="token" value="([0-9a-f]+)"', call(login, OWNER_IP)[2])[1].decode()
+        # An embedded browser may omit Sec-Fetch-Site even on an external link.
+        self.assertIn(b'&amp;resume=1', call(login, OWNER_IP)[2])
+        password_page = call(login + "&resume=1", OWNER_IP)[2]
+        csrf = re.search(rb'name="token" value="([0-9a-f]+)"', password_page)[1].decode()
         status, headers, second = call(login, OWNER_IP, "POST", form=dict(token=csrf,password=password))
         self.assertEqual(status, 200)
         self.assertNotIn("Set-Cookie", headers)
@@ -986,8 +1029,30 @@ class BrokerEntryTest(unittest.TestCase):
         challenge = re.search(rb'name="challenge" value="([0-9a-f]+)"', second)[1].decode()
         status, headers, _ = call(login, OWNER_IP, "POST",
             form=dict(token=csrf, challenge=challenge, code=totp(seed, int(self.now)//30)))
-        self.assertEqual((status, headers["Location"]), (303, "/entry" + path))
+        finish = login + "&finish=1"
+        self.assertEqual((status, headers["Location"]), (303, "/entry" + finish))
+        # An embedded browser may omit the Strict cookie on the first redirect.
+        # The retry starts a new navigation and never resubmits the code.
+        status, retry_headers, retry = call(finish, OWNER_IP)
+        self.assertEqual(status, 200)
+        self.assert_styles_allowed(retry_headers, retry)
+        self.assertEqual(retry_headers["Cache-Control"], "no-store")
+        self.assertNotIn("Set-Cookie", retry_headers)
+        self.assertIn(b'http-equiv="refresh"', retry)
+        self.assertIn(("/entry" + login + "&amp;finish=1&amp;resume=1").encode(), retry)
+        self.assertNotIn(b'name="password"', retry)
+        resume = finish + "&resume=1"
+        status, _, blocked = call(resume, OWNER_IP)
+        self.assertEqual(status, 200)
+        self.assertNotIn(b'http-equiv="refresh"', blocked)
+        self.assertNotIn(b'name="password"', blocked)
+        self.assertIn(b'cookies', blocked)
+        self.assertIn(('/entry' + path).encode(), blocked)
         cookie["Cookie"] = headers["Set-Cookie"].split(";")[0]
+        for url in (finish, resume):
+            status, resumed, _ = call(url, OWNER_IP)
+            self.assertEqual((status, resumed["Location"]), (303, "/entry" + path))
+            self.assertNotIn("Set-Cookie", resumed)
         self.assertEqual(call("/", OWNER_IP)[0], 200)
         # A longer timeout applies on the next sign-in. Proposal deadlines are independent.
         settings = call("/settings", OWNER_IP)[2]

@@ -247,6 +247,20 @@ def logout_csrf(ctx, who):
     return hmac.digest(ctx["page_token"].encode(), ("console/"+who).encode(), "sha256").hex()
 
 
+def session_notice(handler, who, heading, message, destination, label, *, retry=False):
+    """A new document breaks an external redirect chain without replaying a POST."""
+    from .connections import STYLE
+    url = escape(handler.server.ctx["prefix"] + destination)
+    refresh = f'<meta http-equiv="refresh" content="0;url={url}">' if retry else ""
+    body = f"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{heading} · ValetKey</title>{refresh}<style>{STYLE}</style><body class="login">
+<main><div class="login-brand">{BRAND}</div><section class="signin">
+<h1>{heading}</h1><p>{message}</p><a class="button" href="{url}">{label}</a>
+</section></main></body></html>"""
+    handler.send_bytes(200, body.encode(), "text/html; charset=utf-8")
+    handler.audit(who, "console", 200)
+
+
 def gate(handler, who, path, query):
     """True when the response has been handled. Never replay an expired POST."""
     ctx = handler.server.ctx
@@ -258,7 +272,8 @@ def gate(handler, who, path, query):
     if re.fullmatch(r"approve/[0-9a-f]{40}|access/r_[a-z2-7]{10}", next_page):
         destination = "/" + next_page
     if path in ("/login","/logout"):
-        login_url = f'{prefix}/login?next={destination[1:] or "inbox"}'
+        login_path = f'/login?next={destination[1:] or "inbox"}'
+        login_url = prefix + login_path
         error = None
         challenge = ""
         if handler.command=="POST":
@@ -272,6 +287,13 @@ def gate(handler, who, path, query):
                 result = handler.approval_call(who,op="console-logout",session=cookie(handler))
                 if result is not None:
                     redirect(handler,who,"/login","")
+                return True
+            # A different tab may have finished signing in since this form opened.
+            current = checked_cookie(handler, who)
+            if current is None:
+                return True
+            if current:
+                redirect(handler, who, destination)
                 return True
             if "challenge" in form:
                 challenge = form["challenge"]
@@ -292,7 +314,9 @@ def gate(handler, who, path, query):
                 if error == CHALLENGE_EXPIRED or error.status == 429:
                     challenge = ""
             elif "challenge" in form:
-                redirect(handler,who,destination,result["session"],result.get("ttl", TTL))
+                # Confirm that this browser returns the session before leaving sign-in.
+                # Only the HttpOnly cookie carries the token. Both flags are UI hints.
+                redirect(handler, who, login_path + "&finish=1", result["session"], result.get("ttl", TTL))
                 return True
             else:
                 challenge = result["challenge"]
@@ -305,18 +329,27 @@ def gate(handler, who, path, query):
                 return True
             # A stale tab's automatic timeout must never start a navigation
             # that renews a still-active or newly signed-in session.
-            if current and "timeout" not in params:
-                redirect(handler, who, destination)
+            if current:
+                if "timeout" in params:
+                    session_notice(handler, who, "Continue in ValetKey", "Your session is still active.",
+                                   destination, "Continue")
+                else:
+                    redirect(handler, who, destination)
                 return True
-            # An external approval link or OAuth redirect can omit Strict cookies for the
-            # whole redirect chain. Start one same-origin GET before prompting again.
-            if handler.headers.get("Sec-Fetch-Site") == "cross-site" and "resume" not in params:
-                url = login_url + "&amp;resume=1"
-                body = (f'<!doctype html><html lang="en"><meta charset="utf-8"><title>ValetKey</title>'
-                        f'<meta http-equiv="refresh" content="0;url={url}">'
-                        f'<a href="{url}">Continue to ValetKey</a></html>')
-                handler.send_bytes(200, body.encode(), "text/html; charset=utf-8")
-                handler.audit(who, "console", 200)
+            # Embedded browsers can omit both the Strict cookie and Fetch Metadata.
+            finish = params.get("finish") == ["1"]
+            site = handler.headers.get("Sec-Fetch-Site")
+            external = site == "cross-site" or (not site and destination.startswith(("/approve/", "/access/")))
+            if (finish or (external and "timeout" not in params)) and "resume" not in params:
+                retry = login_path + ("&finish=1" if finish else "") + "&resume=1"
+                session_notice(handler, who, "Checking your session", "Continue if this page stays open.",
+                               retry, "Continue", retry=True)
+                return True
+            if finish:
+                session_notice(handler, who, "Session unavailable",
+                               "Open the original link in your regular browser on this paired device. "
+                               "Allow cookies for ValetKey and finish signing in there.",
+                               destination, "Open original link")
                 return True
         from .connections import STYLE
         from .settings_page import alternatives
@@ -435,6 +468,7 @@ small,.muted,.meta{color:var(--muted);font-size:.875rem}
 :focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 button,select,input:not([type=hidden]):not([type=checkbox]){min-height:44px}
 button,a.button{cursor:pointer;color:var(--on-accent);background:var(--accent);border-radius:8px;font-weight:650}
+.signin a.button{display:flex;align-items:center;justify-content:center;min-height:50px;padding:8px 14px;text-align:center;text-decoration:none}
 button.secondary,button.quiet{color:var(--fg);background:var(--soft)}
 button.danger{background:transparent;border:1px solid currentColor;color:var(--bad)}
 button:disabled{opacity:.65;cursor:default}
