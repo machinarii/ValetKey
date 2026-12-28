@@ -192,7 +192,8 @@ before 0.5 is moved over by its installer the first time it runs.
 
 | Symptom | Cause and fix |
 |---|---|
-| `valetkey-broker check` → `not-allowed` | Route denied, item unmatched, or raw consumer absent from `trusted_value_nodes`. Never fix this by trusting an agent machine. |
+| `valetkey-broker check` → `not-allowed` | Route denied, item unmatched, or raw consumer absent from `trusted_value_nodes`. Never fix this by trusting an agent machine. Storage is unknown: the answer is the same whether or not the item exists, so it is no reason to move, re-enter or rotate a key. On an agent, run `join-route` for a route you know or `request-route` for an item you know, then [have the owner approve it](route-approval.md#when-a-check-says-not-allowed). |
+| `valetkey-broker join-route` → `404` | No joinable API route has that name. A route name can differ from its item name. For a known item, see `valetkey-broker request-route --help`. |
 | `valetkey-broker check` → `missing` | No item with that name in the org's collections. Check the name, or `valetkey-broker request` it. |
 | `403` from the broker | The caller isn't a tailnet peer (a LAN address, or another tailnet). |
 | Connection timeout | The tailnet ACL doesn't grant `tag:broker:443`, or the broker is down (`./install.sh doctor`). |

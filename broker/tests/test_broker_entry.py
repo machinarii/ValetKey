@@ -83,6 +83,8 @@ class FakeReadBroker(BaseHTTPRequestHandler):
                                         "expires": getattr(self.server, "expires", {})}).encode())
 
     def do_POST(self):
+        if self.path == "/names" and self.ok_secret():
+            return self.reply(200, json.dumps({"names": self.server.names}).encode())
         if self.path == "/refresh" and self.ok_secret():
             self.server.refreshes += 1
             self.reply(204)
@@ -516,6 +518,66 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertIn("Show 1 more",html)
         self.assertIn("&lt;name&gt;",html)
         self.assertNotIn("<name>",html)
+
+    def test_conditional_entry_is_org_scoped_and_never_replaces(self):
+        self.start(local_names=["cert"])
+        path = "/v1/requests/if-missing"
+        body = dict(org="local", name="cert", field="notes", purpose="service certificate")
+        def send(**changes):
+            return self.req(path, "POST", body={**body, **changes})
+        self.assertEqual(json.loads(send()[2]), {"status": "exists"})
+        self.assertEqual(send(replace=True)[0], 400)
+        self.assertEqual(send(encode="basic")[0], 400)
+        self.assertFalse(self.srv.ctx["store"].pending())
+        status, _, raw = send(org="infra")
+        self.assertEqual(status, 201)
+        self.assertEqual(json.loads(raw)["field"], "notes")
+        self.assertEqual(send(org="infra")[2], raw)
+        self.assertEqual(send(org="infra", field="password")[0], 409)
+        self.infra.names = None
+        self.assertEqual(send(org="infra", name="unknown")[0], 503)
+        self.assertEqual(len(self.srv.ctx["store"].pending()), 1)
+        self.infra.names = []
+        self.srv.ctx["store"].set_status(json.loads(raw)["id"], "removed")
+        self.assertEqual(send(org="infra")[0], 409)
+        self.assertFalse(self.srv.ctx["store"].pending())
+
+    def test_ssh_credential_handoff_only_after_authorization_and_confirmed_absence(self):
+        self.start(local_names=["operator"])
+        ctx = self.srv.ctx
+        ctx["agent_nodes"].add("devbox")
+        key = ctx["approval_front"] = b"test-front"
+        rpc = broker_entry.approval_rpc
+        path = "/v1/jobs"
+        body = dict(action="request", target="lab", kind="ssh", scope="health")
+        headers = {rpc.HEADER: rpc.proof(key, "POST", path, AGENT_IP)}
+        def send():
+            return self.req(path, "POST", headers=headers, body=body)
+        worker = ctx["approval_rpc"] = mock.Mock(return_value=(403, "denied"))
+        with mock.patch.object(ctx["entry"], "_loopback", side_effect=AssertionError):
+            self.assertEqual(send()[0], 403)
+        spec = dict(org="local", item="operator", binding="bound", worker="ops")
+        job = dict(state="pending", id="a"*32)
+        worker.side_effect = [(200, spec), (200, job)]
+        self.assertEqual(json.loads(send()[2]), job)
+        self.assertEqual(worker.call_args.args[0]["ssh_binding"], "bound")
+        self.assertFalse(ctx["store"].pending())
+        worker.side_effect = None
+        worker.return_value = (200, spec)
+        with mock.patch.object(ctx["entry"], "_loopback", side_effect=OSError):
+            self.assertEqual(send()[0], 503)
+        self.assertFalse(ctx["store"].pending())
+        self.local.names = []
+        for item, method, field in (("operator", "password", "password"), ("identity/notes", "key", "notes")):
+            spec["item"] = item
+            answer = json.loads(send()[2])
+            self.assertEqual(answer, json.loads(send()[2]))
+            rid = answer["credential_id"]
+            self.assertEqual(answer, dict(state="needs-entry", method=method, credential_id=rid))
+            r = ctx["store"].get(rid)
+            self.assertEqual((r.name, r.field, r.replace), (item.split("/")[0], field, False))
+            self.assertEqual(worker.call_args.args[0]["op"], "ssh-prepare")
+        self.assertEqual(len(ctx["store"].pending()), 2)
 
     def test_unified_machine_inbox_and_decision(self):
         self.start()
@@ -1649,6 +1711,11 @@ class BrokerEntryTest(unittest.TestCase):
         self.assertNotIn("mail <b>", page)
         self.assertIn('type="password"', page)
         self.assertIn("<textarea", page)
+        # Both a single-line key and multiline notes support local file import.
+        self.assertEqual(page.count('class="quiet choose"'), 2)
+        self.assertEqual(page.count('class="quiet reset-field"'), 2)
+        self.assertIn("import one line of text", page)
+        self.assertNotIn('type="file"', page)  # no file picker participates in form submission
         self.assertIn("x-api-key-trader", page)
         self.assertIn("may be expired", page)
         # Asked for again: the request alone, not also "May be expired".

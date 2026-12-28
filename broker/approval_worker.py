@@ -80,14 +80,16 @@ def dispatch(store, identity, msg, admin):
         if not session_verified:
             who, tagged, stable = identity.device(peer)
         return handle(store, who, stable, msg["body"], owner=session_verified)
-    if op in ("agent-jobs", "owner-jobs", "github-authorize"):
+    if op in ("agent-jobs", "owner-jobs", "github-authorize", "ssh-prepare", "ssh-generator"):
         if __package__:
             from .brokerlib.jobs import handle
         else:
             from brokerlib.jobs import handle
         if op != "owner-jobs":
             who, tagged, stable = identity.device(peer)
-        return handle(store, who, stable, msg["body"], owner=session_verified, github=op=="github-authorize")
+        return handle(store, who, stable, msg["body"], owner=session_verified, github=op=="github-authorize",
+                      prepare_ssh=op=="ssh-prepare", ssh_binding=msg.get("ssh_binding"),
+                      generator=op=="ssh-generator")
     if op in ("native-report", "native-sessions"):
         if __package__:
             from .brokerlib.native_sessions import handle

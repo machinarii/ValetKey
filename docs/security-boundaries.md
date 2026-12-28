@@ -1,5 +1,7 @@
 # Security boundaries and limitations
 
+Applies to ValetKey 0.9.1. Review [automatic item renaming](item-name-cleanup.md) before updating the broker. External consumers that look up credentials by name are invisible to the broker.
+
 ## Security model
 
 **Protects against:**

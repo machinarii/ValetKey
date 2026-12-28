@@ -494,7 +494,8 @@ class Approvals:
     def paired(self, who):
         owner = self.db.execute("SELECT active FROM owner WHERE name=?", (who,)).fetchone()
         if not owner or not owner["active"]:
-            raise Refused(403, "pair this approver device from the broker console first")
+            raise Refused(403, f"{who} has no paired authenticator. On the broker, run: "
+                               f"sudo valetkey-broker approval pair {who} - then open the link it prints on this device")
         return owner["active"]
 
     def reject(self, who, rid):

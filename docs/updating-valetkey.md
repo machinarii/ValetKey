@@ -2,6 +2,19 @@
 
 Both version commands use Python 3.9+ and its standard library. `valetkey-broker version` works offline. `valetkey-broker update` (available since 0.2.1) checks public GitHub tags anonymously and prints the newest stable version. It needs DNS, direct outbound HTTPS to `api.github.com` on TCP 443 and a working TLS trust store. It bypasses environment proxy settings. The check runs independently of Git, the broker and the vault. On the broker with `sudo`, `valetkey-broker update` goes further and installs the broker's own update; it shows what changes and asks first.
 
+## Moving to 0.9.1
+
+Before installing the broker, review [vault item name cleanup](item-name-cleanup.md).
+The entry service can rename eligible login items in place. If an external tool depends
+on exact spellings, set `enabled = false` at the top of
+`/etc/valetkey-broker/name-cleanup.toml` before updating. Rolling back the software
+does not undo vault edits.
+
+Update the broker first, then the trusted server and clients. Direct approval links
+retain their destination through sign-in. Owners can upload multiline credentials
+and [approve SSH commands](lan-ssh.md). A denied `check` leaves storage unknown.
+Follow the [route approval guide](route-approval.md) before requesting a replacement.
+
 ## Moving to 0.9.0
 
 Update the broker front, entry service and approval worker together before updating clients.

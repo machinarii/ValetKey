@@ -57,7 +57,7 @@ class Fake(BaseHTTPRequestHandler):
         if p == "/infra/backups/boom":
             return self.reply(503, "bw-error SECRETBODY")
         if p.startswith("/infra/check"):
-            return self.reply(200, {"a": "ok", "b": "missing", "c": "not-allowed"})
+            return self.reply(200, {"a": "ok", "b": "missing", "c": "not-allowed", "d": "not-allowed"})
         if p == "/local/value/claude-code-oauth-laptop":
             return self.reply(200, b"local-value-1")
         if p == "/infra/shop/value/x":
@@ -90,7 +90,15 @@ class Fake(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(n) or b"{}")
         self.server.log.append(("POST", self.path, body, self.headers.get("Content-Type")))
         if self.path == "/entry/v1/route-requests":
+            if body.get("join") == "absent":
+                return self.reply(404, "no API route with that name")
             return self.reply(201, {"id": "a" * 40})
+        if self.path == "/entry/v1/requests/material":
+            return self.reply(201, {"id": "r_fixture", "status": "pending"})
+        if self.path == "/entry/v1/requests/if-missing":
+            if body["name"] == "new-cert":
+                return self.reply(200, {"status": "pending", "id": "r_pending"})
+            return self.reply(200, {"status": "exists"})
         if self.path == "/entry/v1/requests":
             if body.get("name") == "dup":
                 return self.reply(409, "exists")
@@ -438,12 +446,24 @@ class BrokerTests(ClientCase):
         self.assertEqual((p.returncode, self.out(p)), (0, (self.base + "/entry/approve/" + "a" * 40 + "\n", "")))
         self.assertEqual(self.srv.log[0][1:3], ("/entry/v1/route-requests", {"join": "reports"}))
 
-    def test_check_prints_per_name_and_exit_code(self):
-        p = self.run_tool("broker", "check", "infra", "a", "b", "c")
+    def test_join_route_404_explains_route_names_and_the_next_step(self):
+        p = self.run_tool("broker", "join-route", "absent")
         out, err = self.out(p)
-        self.assertEqual(out, "ok  a\nmissing  b\nnot-allowed  c\n")
+        self.assertEqual((p.returncode, out), (1, ""))
+        self.assertIn("(404): No joinable API route has that name. A route name can differ from its item name.", err)
+        self.assertIn("valetkey-broker request-route --help", err)
+
+    def test_check_prints_per_name_and_exit_code(self):
+        p = self.run_tool("broker", "check", "infra", "a", "b", "c", "d")
+        out, err = self.out(p)
+        self.assertEqual(out, "ok  a\nmissing  b\nnot-allowed  c\nnot-allowed  d\n")
         self.assertEqual(p.returncode, 1)
-        self.assertEqual(self.srv.log[0][1], "/infra/check?names=a,b,c")
+        self.assertEqual(self.srv.log[0][1], "/infra/check?names=a,b,c,d")
+        self.assertEqual(err.count("Storage status is unknown"), 1)  # one hint, however many were denied
+        self.assertIn("join-route", err)
+        self.assertIn("request-route", err)
+        p = self.run_tool("broker", "check", "infra", "b")
+        self.assertEqual((p.returncode, self.out(p)), (1, ("missing  b\n", "")))
 
     def test_an_update_that_waits_for_the_owner_is_shown_with_its_link(self):
         p = self.run_tool("broker", "updates")
@@ -484,6 +504,61 @@ class BrokerTests(ClientCase):
         self.assertEqual(ctype, "application/json")
         self.assertEqual(body, {"name": "n", "org": "infra", "project": "pg", "field": "password",
                                 "purpose": "for qa", "replace": True})
+
+    def test_ssh_entry_instructions_and_denial(self):
+        import argparse
+        client = runpy.run_path(os.path.join(CLIENT, "broker"))
+        parser = argparse.ArgumentParser()
+        client["add_access"](parser.add_subparsers())
+        opts = parser.parse_args(["access", "ssh", "lab", "health"])
+        api = mock.Mock()
+        out = io.StringIO()
+        with mock.patch.dict(opts.fn.__globals__, role=lambda: "agent", call=api, BASE=self.base), \
+                contextlib.redirect_stdout(out):
+            api.return_value = (403, "unavailable")
+            with self.assertRaisesRegex(SystemExit, "does not mean a credential is missing"):
+                opts.fn(opts)
+            self.assertEqual(api.call_count, 1)
+            self.assertEqual(out.getvalue(), "")
+            api.return_value = (503, "inventory unavailable")
+            with self.assertRaisesRegex(SystemExit, "Do not file"):
+                opts.fn(opts)
+            api.return_value = (409, "owner removed the entry request")
+            with self.assertRaisesRegex(SystemExit, "Owner removed"):
+                opts.fn(opts)
+            api.return_value = (403, "Owner rejected this request")
+            with self.assertRaisesRegex(SystemExit, "Owner rejected"):
+                opts.fn(opts)
+            api.return_value = (200, json.dumps(dict(state="needs-entry", method="key", credential_id="r_fixture")))
+            opts.fn(opts)
+        self.assertIn("valetkey-entry r_fixture", out.getvalue())
+        self.assertIn(self.base + "/entry", out.getvalue())
+        self.assertIn("OpenSSH private key", out.getvalue())
+        self.assertNotIn("Owner review", out.getvalue())
+
+    def test_conditional_certificate_request_has_no_fallback_or_replace(self):
+        args = ("broker", "request", "cert", "--org", "local", "--purpose", "lab", "--notes", "--if-missing")
+        p = self.run_tool(*args)
+        self.assertEqual(p.returncode, 0)
+        self.assertNotIn("valetkey-entry", self.out(p)[0])
+        self.assertIn("Already stored", self.out(p)[0])
+        self.assertEqual(self.srv.log[0][1], "/entry/v1/requests/if-missing")
+        self.assertEqual(self.srv.log[0][2]["field"], "notes")
+        self.assertNotEqual(self.run_tool(*args, "--replace").returncode, 0)
+        self.assertEqual(len(self.srv.log), 1)
+        p = self.run_tool("broker", "request", "new-cert", *args[3:])
+        self.assertIn("valetkey-entry r_pending", self.out(p)[0])
+        self.assertIn(self.base + "/entry", self.out(p)[0])
+
+    def test_typed_credentials_are_conditional_multiline_only(self):
+        for kind in ("ssh-key", "json", "certificate", "certificate-bundle"):
+            p = self.run_tool("broker", "request", "lab", "--org", "local",
+                              "--purpose", "fixture", "--kind", kind)
+            self.assertEqual(p.returncode, 0)
+            self.assertIn("valetkey-entry r_fixture", self.out(p)[0])
+            _, path, body, _ = self.srv.log[-1]
+            self.assertEqual(path, "/entry/v1/requests/material")
+            self.assertEqual((body["kind"], body["field"], body["replace"]), (kind, "notes", False))
 
     def test_request_notes_field_and_exists(self):
         self.run_tool("broker", "request", "n", "--org", "local", "--purpose", "x", "--notes")

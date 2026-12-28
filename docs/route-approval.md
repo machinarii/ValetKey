@@ -106,6 +106,21 @@ A newer release of a tool on the bellhop is approved here too. The bellhop propo
 itself, so it is listed on the entry page under "Waiting for your approval" for a week.
 See [Tool updates](../bellhop/README.md#tool-updates).
 
+## When a check says not-allowed
+
+`not-allowed` means the machine that ran `valetkey-broker check` has no active access to that item.
+The broker answers before it looks in the vault, so a stored item and an absent one get the same
+answer. It gives no reason to move, re-enter or rotate a key.
+
+1. If you know the name of an existing route for the item, run `valetkey-broker join-route <route>`.
+   A `404` means no joinable API route has that name. A route name can differ from its item name.
+2. If you know the item but no route, run `valetkey-broker request-route`. If you are unsure of the
+   item name, ask the owner, who can look it up in the vault.
+3. The owner opens the approval link and approves. Until then the check keeps saying `not-allowed`.
+4. Repeat the check. `ok` means the value is stored and this machine may use it; `missing` now
+   does mean it is not stored.
+5. Verify that the service accepts the key with a harmless call the route permits.
+
 ## Join a route another machine already uses
 
 When a route exists for one machine and another machine needs the same key on the same service,

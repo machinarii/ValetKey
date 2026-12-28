@@ -202,6 +202,36 @@ fingerprint="{digest}"
     def ssh_claim(self, **overrides):
         return self.agent("ssh-claim", "ops", **{**self.fields, **overrides})["job"]
 
+    def test_ssh_preparation_rechecks_scope_rejection_and_binding(self):
+        self.ssh_setup()
+        who = next(iter(self.pins))
+        body = dict(action="request", kind="ssh", target="lab", scope="health")
+        for bad in (dict(target="unknown"), dict(scope="task-unknown"), dict(item="arbitrary")):
+            with self.assertRaises(Refused):
+                self.rpc(who, "ssh-prepare", body={**body, **bad})
+        spec = self.rpc(who, "ssh-prepare", body=body)
+        self.assertEqual((spec["org"], spec["item"]), ("local", "ssh-lab"))
+        self.assertFalse(self.owner("inbox")["jobs"])
+        self.routes.write_text(self.routes.read_text().replace('item="ssh-lab"', 'item="identity/notes"'))
+        with self.assertRaises(Refused):
+            self.rpc(who, "agent-jobs", body=body, ssh_binding=spec["binding"])
+        spec = self.rpc(who, "ssh-prepare", body=body)
+        self.assertEqual(spec["item"], "identity/notes")
+        proof = dict(action="ssh-generate", target="lab", fingerprint=self.fields["fingerprint"],
+                     binding=spec["binding"], route="local/ssh-lab")
+        self.assertEqual(self.rpc("ops", "ssh-generator", body=proof), {"verified": True})
+        for change in (dict(route="local/other"), dict(fingerprint="changed"), dict(binding="changed")):
+            with self.assertRaises(Refused):
+                self.rpc("ops", "ssh-generator", body={**proof, **change})
+        with self.assertRaises(Refused):
+            self.rpc(who, "ssh-generator", body=proof)
+        with self.assertRaises(Refused):
+            self.rpc(who, "agent-jobs", body=proof)
+        job = self.rpc(who, "agent-jobs", body=body, ssh_binding=spec["binding"])
+        self.owner("reject", id=job["id"])
+        with self.assertRaises(Refused):
+            self.rpc(who, "ssh-prepare", body=body)
+
     def test_ssh_owner_approval_and_trusted_worker(self):
         self.ssh_setup()
         import argparse

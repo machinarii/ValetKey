@@ -26,13 +26,15 @@ Use a dedicated credential for each destination. Add only the trusted server's n
 
 Use a dedicated OpenSSH-format private key without a passphrase. Keep your personal keys separate. Have the destination administrator authorize the **public** key for the intended non-root account. The private key stays with the owner, Vaultwarden and the trusted authentication path. Key mode requires `/usr/bin/ssh-agent` and `/usr/bin/ssh-add` on the trusted server.
 
-From the trusted server, request a multiline item by name.
+For agent requests, you can skip the entry command and let the first authorized
+request check the item after you configure the route and profile. For manual
+setup on a trusted server, check for the multiline item and request it if absent.
 
 ```sh
-valetkey-broker request ssh-lab-key --org local --notes --purpose "SSH identity for the lab operator"
+valetkey-broker request ssh-lab-key --org local --kind ssh-key --purpose "SSH identity for the lab operator"
 ```
 
-On a separate approver device, enter the complete private key, including both boundary lines, through the broker's encrypted `/entry` page or the hidden `valetkey-entry <request-id>` prompt in an unrecorded terminal. For terminal entry, finish each copy with a period on its own line. Never paste a private key into chat, a command, an agent terminal or a configuration file.
+On a separate approver device, optionally supply the matching public key for verification. Enter the complete private key, including both boundary lines, through the broker's encrypted `/entry` page or the hidden `valetkey-entry <request-id>` prompt in an unrecorded terminal. For terminal entry, finish each copy with a period on its own line. Never paste a private key into chat, a command, an agent terminal or a configuration file.
 
 On the broker, add this route. The `/notes` suffix selects the multiline field. Use the plain route name everywhere else.
 
@@ -47,10 +49,11 @@ For each connection the trusted server starts an isolated [OpenSSH agent](https:
 
 ### Password
 
-From the trusted server, request a single-line item by name.
+For agent requests, you can defer entry to the first authorized request.
+For manual setup on a trusted server, check for the password and request it if absent.
 
 ```sh
-valetkey-broker request ssh-lab --org local --purpose "SSH login for the lab operator"
+valetkey-broker request ssh-lab --org local --if-missing --purpose "SSH login for the lab operator"
 ```
 
 On a separate approver device, use the broker's encrypted `/entry` page or the hidden `valetkey-entry <request-id>` prompt in an unrecorded terminal. Store the password alone as a single line of 1–512 bytes. The destination receives the password during login.
@@ -148,9 +151,67 @@ On the enrolled agent, submit the request and keep its ID.
 valetkey-broker access ssh lab health
 ```
 
+The broker validates the agent, alias and command before it checks the exact
+organization and item from the trusted server’s route. Update the broker services
+and client together before relying on this flow.
+
+- **Already stored** — the command goes to owner review. An existing item with a
+  wrong or empty field still requires owner investigation. No replacement is requested.
+- **Needs entry** — the broker confirms absence with a fresh sync and opens a
+  password or multiline private key request. It reuses a matching pending request
+  from the same machine. The agent sends the owner the printed entry link and
+  the private terminal option. On the approver device, verify the item and requester
+  before entering anything. The agent checks `valetkey-broker status CREDENTIAL_ID`
+  and repeats the original command request once storage succeeds. Entry alone
+  never schedules a command.
+- **Denied (403)** — stop. Check the actual requesting machine’s enrollment,
+  allowed alias and command. Respect an owner rejection. Never guess an item name
+  or use another machine to retry.
+- **Inventory unavailable** — no entry or job is created. Restore broker access
+  to the vault before retrying.
+
 On a paired approver device, open **Requests**. Verify the requesting agent, LAN alias, trusted server and exact executable. Choose **Approve once** or **Reject**. Pending requests expire after 30 minutes. An approval allows one claim within an hour. **Revoke access** stops future use. A command already started may finish.
 
 On the agent, check the result with `valetkey-broker access status REQUEST_ID`. The owner can review decisions and outcomes under **Recent machine activity**. The worker discards stdout and stderr and reports success for exit code zero. A failure can also mean an SSH sign-in or transport error. Check the worker console and target before requesting another run. If the worker disconnects after claiming a job, the broker never reissues that claim. A timeout stops the SSH client and does not guarantee that remote work stopped.
+
+### Generate an SSH key on the trusted server
+
+For a key profile, configure the alias, worker, host key, route and agent as above.
+Leave the credential absent. The enrolled agent requests a permitted command
+such as `valetkey-broker access ssh lab health`.
+
+1. On the paired approver device, open the entry link and verify the requester,
+   destination and trusted server. Choose **Allow key generation** to allow one
+   submission for five minutes. The import form is an alternative.
+2. In a private interactive terminal on the indicated Linux trusted server,
+   run the command shown in Requests, replacing the example ID below.
+
+   ```sh
+   valetkey ssh lab --generate-key REQUEST_ID
+   ```
+
+3. Authorize the printed **public** key for the non-root destination account.
+   The worker never edits the destination. Ask the agent to request the command
+   again and review that separate approval.
+
+Generation requires `/usr/bin/ssh-keygen` and a tmpfs mounted at `/dev/shm`.
+The helper checks the profile and authorization, generates an Ed25519 pair
+in a private temporary directory there, removes the files and submits the
+pair directly to the broker. Protect swap on the trusted server. The broker
+checks the match and stores the private key with a one-year renewal date.
+A failed submission can consume the authorization. Check status before
+authorizing another attempt. A stored key is never automatically replaced.
+
+### Separate certificate requests
+
+For a known certificate item, use the same conditional check with multiline entry.
+
+```sh
+valetkey-broker request lab-cert --org local --kind certificate --purpose "Service certificate"
+```
+
+See [multiline credentials and pairs](credential-kinds.md#multiline-credentials-and-pairs) for chains and matching keys. The SSH worker supports passwords and dedicated
+private keys only. Keep the verified host key pinned for either method.
 
 ### Choose a command
 

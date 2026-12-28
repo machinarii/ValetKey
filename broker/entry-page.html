@@ -69,7 +69,7 @@
   label { display: block; margin: 10px 0 4px; }
   /* Fields are light with dark text in both themes (white on the light page, light gray on the dark one): a field the colour of the page reads as switched off.
      color-scheme keeps the browser's own parts (the date picker's icon) dark on them. */
-  input[type=password], .reveal input, input.text, input.date, textarea, select { box-sizing: border-box; width: 100%; font: inherit;
+  input[type=password], .material input, .reveal input, input.text, input.date, textarea, select { box-sizing: border-box; width: 100%; font: inherit;
          padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;
          background: var(--field); color: #1d1d1f; color-scheme: light; }
   textarea { min-height: 8rem; font-family: ui-monospace, Menlo, monospace; }
@@ -278,6 +278,26 @@
   .empty-state p { max-width:40ch; }
   .seal .mark { color:var(--ok); }
   button.eye { min-height:0; }
+  .material { margin-block: 18px; }
+  .material textarea { min-height: 6rem; resize: vertical; caret-color: var(--fg); }
+  .material textarea:not(.visible) { -webkit-text-security: disc; }
+  @supports not (-webkit-text-security: disc) {
+    .material textarea:not(.visible), .material textarea:not(.visible)::selection { color: transparent; }
+  }
+  .material.dragging :is(textarea, input) { outline: 3px solid var(--fg); }
+  .file-tools:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .file-tools button.quiet { flex: 1 0 auto; margin: 0; padding: 0 10px; width:auto; font-size: .9rem; }
+  .material label { font-weight:600; }
+  .bundle-items { overflow-wrap:anywhere; }
+  @media (min-width:600px) {
+    .file-tools button.quiet { flex:0 0 auto; padding-inline:18px; }
+    .file-tools button.reset-field { margin-left:auto; }
+  }
+  .file-status:empty { display:none; }
+  .file-status.failed { color: var(--bad); }
+  .generate code { display:block; overflow-wrap:anywhere; padding:12px; background:var(--bg); border-radius:8px; }
+  .generate h3 { margin-bottom:6px; }
+  .generate p { margin: 0 0 12px; }
   {{theme}}
 </style>
 </head>
@@ -300,6 +320,7 @@
     + 'stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/>'
     + '<circle cx="12" cy="12" r="3"/>';
   Array.prototype.forEach.call(document.querySelectorAll('input[type=password]:not(.code):not(.code-digit)'), function (f) {
+    if (f.closest('.material')) return;  // These fields have their own Show button.
     var wrap = document.createElement('div'), b = document.createElement('button');
     wrap.className = 'reveal';
     f.parentNode.insertBefore(wrap, f);
@@ -322,6 +343,82 @@
       b.innerHTML = EYE + '</svg>';
     });
   });
+  document.querySelectorAll('.material').forEach(function (box) {
+    const area = box.querySelector('textarea, input'), show = box.querySelector('.unmask');
+    const single = area.tagName === 'INPUT';
+    const feedback = box.querySelector('.file-status');
+    const choose = box.querySelector('.choose');
+    let revision = 0;
+    box.querySelector('.file-tools').hidden = false;
+    box.querySelectorAll('button').forEach(function (button) {
+      button.setAttribute('aria-label', button.textContent + ' · ' + area.labels[0].textContent);
+    });
+    area.placeholder = 'Paste text or drop a file';
+    function reveal(on) {
+      if (single) area.type = on ? 'text' : 'password';
+      area.classList.toggle('visible', on);
+      show.textContent = on ? 'Hide' : 'Show';
+      show.setAttribute('aria-label', show.textContent + ' · ' + area.labels[0].textContent);
+      show.setAttribute('aria-pressed', String(on));
+    }
+    function report(message, failed) {
+      feedback.textContent = message;
+      feedback.classList.toggle('failed', !!failed);
+      area.setCustomValidity(failed ? message : '');
+    }
+    function update() {
+      revision++;
+      const size = new TextEncoder().encode(area.value).length;
+      if (size > 32768) return report('Use 32 KiB or less.', true);
+      report(size ? (single ? 'Value entered' : size + ' bytes entered') : '');
+    }
+    async function load(files) {
+      const current = ++revision;
+      reveal(false);
+      if (files.length !== 1 || !files[0].size || files[0].size > 32768)
+        return report('Choose one nonempty text file up to 32 KiB.', true);
+      report('Reading file…', true);
+      try {
+        let contents = new TextDecoder('utf-8', {fatal: true}).decode(await files[0].arrayBuffer());
+        if (current !== revision) return;
+        if (contents.includes('\0') || !contents.trim()) throw new Error();
+        if (single) {
+          // A password input silently strips embedded line breaks on assignment.
+          contents = contents.replace(/\r?\n$/, '');
+          if (/[\r\n]/.test(contents))
+            return report('Choose a single-line file. Keys and certificates need a multiline request.', true);
+        }
+        area.value = contents;
+        update();
+      } catch (_) {
+        if (current === revision) report('Choose a UTF-8 text file or paste the text.', true);
+      }
+    }
+    choose.onclick = function () {
+      const file = document.createElement('input');
+      file.type = 'file';
+      file.onchange = function () { load(file.files); };
+      file.click();
+    };
+    box.ondragover = function (ev) { ev.preventDefault(); box.classList.add('dragging'); };
+    box.ondragleave = function () { box.classList.remove('dragging'); };
+    box.ondrop = function (ev) {
+      ev.preventDefault();
+      box.classList.remove('dragging');
+      load(ev.dataTransfer.files);
+    };
+    area.oninput = update;
+    show.onclick = function () { reveal(!area.classList.contains('visible')); };
+    box.querySelector('.reset-field').onclick = function () {
+      area.value = '';
+      reveal(false);
+      update();
+      area.focus();
+    };
+    area.form.addEventListener('submit', function () { reveal(false); });
+    window.addEventListener('pagehide', function () { area.value = ''; reveal(false); update(); });
+  });
+  document.addEventListener('drop', function (ev) { if (ev.dataTransfer.files.length) ev.preventDefault(); });
   // "No expiration" turns the date off; a disabled field is not sent.
   document.addEventListener('change', function (e) {
     if (e.target.name !== 'never') return;

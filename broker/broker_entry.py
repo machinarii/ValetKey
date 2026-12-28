@@ -6,6 +6,7 @@ X-Broker-Peer. Endpoints:
 
   POST /v1/requests, GET /v1/requests/<id>        any machine known to whois (no other
                                                   item's name: near_duplicate is only true)
+  POST /v1/requests/if-missing                   require a successful inventory sync
   GET  /v1/requests?status=pending                approver devices (entry.toml owner_nodes)
   POST /v1/requests/<id>/value, POST /v1/replace  approver devices
   GET  /, POST /submit, POST /replace             approver devices, the web page
@@ -21,6 +22,7 @@ import datetime
 import hashlib
 import hmac
 import html
+import http.client
 import json
 import os
 import re
@@ -36,23 +38,23 @@ from pathlib import Path
 DEFAULT_COLLECTIONS = {"local": "local-broker-collection", "infra": "infra-broker-collection"}
 
 if __package__:
-    from .brokerlib import access_check, approval_rpc, console, inbox, minted, oauth, sigv4
+    from .brokerlib import name_cleanup, material, access_check, approval_rpc, console, inbox, minted, oauth, sigv4
     from .brokerlib import connections, home, workload_page, settings_page
     from .brokerlib import routes as routes_mod
     from .brokerlib.bwclient import Bw, BwError, value_of
     from .brokerlib.httpbase import BrokerHandler, BrokerServer
     from .brokerlib.identity import Whois, peer_ip
-    from .brokerlib.requests_store import RequestsStore, EXPIRE_AFTER, expired_items
+    from .brokerlib.requests_store import RequestsStore, EXPIRE_AFTER, expired_items, renewals
     from .broker_read import read_env_file
 else:  # installed as a script next to brokerlib/
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from brokerlib import access_check, approval_rpc, console, inbox, minted, oauth, sigv4
+    from brokerlib import name_cleanup, material, access_check, approval_rpc, console, inbox, minted, oauth, sigv4
     from brokerlib import connections, home, workload_page, settings_page
     from brokerlib import routes as routes_mod
     from brokerlib.bwclient import Bw, BwError, value_of
     from brokerlib.httpbase import BrokerHandler, BrokerServer
     from brokerlib.identity import Whois, peer_ip
-    from brokerlib.requests_store import RequestsStore, EXPIRE_AFTER, expired_items
+    from brokerlib.requests_store import RequestsStore, EXPIRE_AFTER, expired_items, renewals
     from broker_read import read_env_file
 
 MAX_JSON = 64 * 1024
@@ -108,18 +110,6 @@ def near_duplicate(name, names):
     return next((n for n in sorted(names) if n != name and one_segment_apart(name, n)), None)
 
 
-def routes_using(routes, name, org):
-    """Names of the routes in org that read item `name`, whatever kind of route they are."""
-    used = []
-    for table in vars(routes).values():
-        for r in (table.values() if isinstance(table, dict) else ()):
-            if getattr(r, "org", None) == org and (
-                    getattr(r, "item", None) == name
-                    or routes_mod.match_item(name, getattr(r, "items", None) or ())):
-                used.append(r.name)
-    return sorted(used)
-
-
 def default_expiry(now):
     """One year after the day of `now`, YYYY-MM-DD; 29 February becomes 28 February."""
     d = datetime.date.fromtimestamp(now)
@@ -166,12 +156,15 @@ class Entry:
         self.store, self.org_ids, self.urls, self.secret = store, org_ids, urls, secret
         self.unlock_file, self.bw_env, self.clock = unlock_file, bw_env, clock
         self.write_lock = threading.Lock()
+        self.inventory_checks = []
+        self.generation = {}
+        self.generation_lock = threading.Lock()
         self.oauth = oauth.Client()
 
     def _loopback(self, org, path, method):
         req = urllib.request.Request(self.urls[org].rstrip("/") + path, method=method,
                                      headers={"X-Broker-Loopback": self.secret})
-        with NO_PROXY.open(req, timeout=2) as r:
+        with NO_PROXY.open(req, timeout=10 if path == "/names" and method == "POST" else 2) as r:
             return r.read()
 
     def vault(self, org):
@@ -181,7 +174,13 @@ class Entry:
             reply = json.loads(self._loopback(org, "/names", "GET"))
             names = [n for n in reply["names"] if isinstance(n, str)]
             dates = reply.get("expires") if isinstance(reply.get("expires"), dict) else {}
-            return names, {n: d for n, d in dates.items() if isinstance(d, str)}
+            # A pre-existing leaf may lack vault expiry metadata. Use the date
+            # verified when its matching key was added, without editing the leaf.
+            dates = {n: d for n, d in dates.items() if isinstance(d, str)}
+            for name, expiry in self.store.certificate_dates(org).items():
+                if name in names:
+                    dates.setdefault(name, expiry)
+            return names, dates
         except Exception:
             return None
 
@@ -196,7 +195,50 @@ class Entry:
         except Exception:
             pass
 
-    def create(self, name, org, project, field, purpose, replace, requester="", encode="", sign_in=""):
+    def if_missing(self, name, org, project, field, purpose, requester, kind="", profile=None):
+        """Never infer absence from failed authorization, stale data or unavailable names."""
+        err = validate(name, org, project, field)
+        if err:
+            return 400, err
+        if kind and (kind not in material.KINDS or field != "notes" or project):
+            return 400, "typed credentials require multiline entry without a project"
+        parts = material.components(name, kind)
+        # Serialize the inventory check with owner writes and other conditional requests.
+        if not self.write_lock.acquire(blocking=False):
+            return 503, "inventory busy"
+        try:
+            # Bound forced syncs even when the caller keeps asking for existing items.
+            now = time.monotonic()
+            self.inventory_checks = [(at, who) for at, who in self.inventory_checks if now - at < 60]
+            if sum(who == requester for _, who in self.inventory_checks) >= MAX_PENDING_PER_NODE:
+                return 429, "too many inventory checks from this machine"
+            self.inventory_checks.append((now, requester))
+            try:
+                names = json.loads(self._loopback(org, "/names", "POST"))["names"]
+                if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+                    return 503, "inventory unavailable"
+            except (KeyError, TypeError, ValueError, OSError, http.client.HTTPException):
+                return 503, "inventory unavailable"
+            missing = [role for role, item in parts.items() if item not in names]
+            if not missing:
+                return 200, None
+            extra = {"kind": kind, "missing": missing} if kind else {}
+            if profile:
+                extra["ssh_profile"] = profile
+            for r in self.store.entry_conflicts(org, parts.values()):
+                if r.status == "removed":
+                    return 409, "owner removed the entry request"
+                if (r.name == name and r.requester == requester and r.field == field and r.project == project
+                        and r.flags.get("kind", "") == kind and r.flags.get("ssh_profile") == profile
+                        and (not kind or r.flags.get("missing") == missing)
+                        and not (r.replace or r.encode or r.oauth)):
+                    return 200, r
+                return 409, "another entry request is pending"
+            return self.create(name, org, project, field, purpose, False, requester, names=names, extra=extra)
+        finally:
+            self.write_lock.release()
+
+    def create(self, name, org, project, field, purpose, replace, requester="", encode="", sign_in="", *, names=None, extra=None):
         """(http status, request dict | reason)."""
         err = validate(name, org, project, field)
         if err:
@@ -208,14 +250,16 @@ class Entry:
                 self.oauth.resource_problem(sign_in)
             if err:
                 return 400, err
-        flags = {}
-        names = self.names(org)
+        flags = dict(extra or {})
+        if names is None:
+            names = self.names(org)
         if names is None:
             flags["names_unavailable"] = True
         else:
-            if name in names and not replace:
+            if name in names and not replace and not flags.get("missing"):
                 return 409, "exists"
-            other = near_duplicate(name, names)
+            other = near_duplicate(name, [n for n in names if n not in material.components(
+                name, flags.get("kind")).values()])
             if other:
                 flags["near_duplicate"] = other
         r = self.store.create(name, org, project, field, purpose, replace, flags=flags,
@@ -241,7 +285,7 @@ class Entry:
         if validate(name, org, None, "password"):
             return "nothing removed: not an item name"
         try:
-            used = routes_using(routes_mod.load_routes(routes_path), name, org)
+            used = name_cleanup.routes_using(routes_mod.load_routes(routes_path), name, org)
         except (OSError, ValueError, routes_mod.RoutesError):
             return "nothing removed: the routes could not be read"
         if used:  # a route without its key fails every call
@@ -341,7 +385,7 @@ class Entry:
             self.store.mark_suspect(name, org, True)
         return result
 
-    def store_value(self, req, value, expires=None, notes=None):
+    def store_value(self, req, value, expires=None, notes=None, *, fields=None, info=None):
         """Write value for req and return the result text. Locks the vault on every path."""
         value = normalise(value)
         with self.write_lock:
@@ -369,7 +413,14 @@ class Entry:
             try:
                 session = Bw(env=self.bw_env).unlock(self.unlock_file)
                 bw = Bw(env={**self.bw_env, "BW_SESSION": session})
-                result, status = self._write(bw, req, value, col, backup, expires, notes)
+                if req.flags.get("kind") in material.CERTS:
+                    org = self.org_ids[req.org]["org_id"]
+                    bw.sync()
+                    result, status = material.store_certificate(bw, req, org, col, bw.list_items(org), fields, info)
+                else:
+                    result, status = self._write(bw, req, value, col, backup, expires, notes)
+            except material.Invalid as exc:
+                result, status = str(exc), "pending"
             except Exception:  # BwError or anything unexpected: _write has undone what it could
                 result, status = "bw-error", "pending"
             finally:
@@ -439,6 +490,7 @@ def public(r, owner=False, who=None):
     check for the routes that name it: route facts, the result and tool counts, never text the
     upstream server wrote."""
     flags = dict(r.flags)
+    flags.pop("ssh_profile", None)
     if not owner and flags.get("near_duplicate"):
         flags["near_duplicate"] = True
     out = {"id": r.id, "name": r.name, "org": r.org, "project": r.project, "field": r.field,
@@ -551,7 +603,7 @@ class Handler(BrokerHandler):
                      and ctx["whois"].owner_machine(peer_ip(self)) in ctx["owners"])
         if not who:
             return self.deny(who, "entry", 403, "unknown caller")
-        forms = {"/submit": self.submit_form, "/replace": self.replace_form, "/ignore": self.ignore_form,
+        forms = {"/generate": self.allow_generation, "/submit": self.submit_form, "/replace": self.replace_form, "/ignore": self.ignore_form,
                  "/remove": self.remove_request_form, "/remove-key": self.remove_key_form,
                  "/oauth-app": self.oauth_app_form,
                  "/ignore-similar": self.ignore_similar_form, "/ignore-expired": self.ignore_expired_form}
@@ -581,8 +633,12 @@ class Handler(BrokerHandler):
                 return self.deny(who,"jobs",403,"Machine request required")
             body = self.body(who,"jobs","application/json",35000)
             if body is not None:
-                if not isinstance(body, dict) or worker != (body.get("action") in ("ssh-claim", "ssh-finish")):
+                if not isinstance(body, dict) or worker != (body.get("action") in ("ssh-claim", "ssh-finish", "ssh-generate")):
                     return self.deny(who,"jobs",403,"Wrong machine role")
+                if body.get("action") == "ssh-generate":
+                    return self.generated_key(who, body)
+                if body.get("action") == "request" and body.get("kind") == "ssh":
+                    return self.ssh_request(who, body)
                 answer = self.approval_call(who,op="agent-jobs",body=body)
                 if answer is not None:
                     self.send_json(200,answer)
@@ -648,8 +704,8 @@ class Handler(BrokerHandler):
             return self.only("GET", who, "oauth") or (
                 self.oauth_start(who, start.group(1), parts.query) if start else self.oauth_callback(who, parts.query))
         m = REQ_PATH.match(path)
-        if path == "/v1/requests" and self.command == "POST":
-            return self.create(who)
+        if path in ("/v1/requests", "/v1/requests/if-missing", "/v1/requests/material") and self.command == "POST":
+            return self.create(who, conditional=path != "/v1/requests")
         if m and not m.group(2):
             return self.only("GET", who, f"request/{m.group(1)}") or self.show(who, m.group(1))
         known = path in ("/v1/requests", "/v1/replace", "/") or path in forms or m
@@ -1023,7 +1079,8 @@ class Handler(BrokerHandler):
         return self.body(who, route, "application/json", MAX_JSON)
 
     def form_body(self, who, route):
-        form = self.body(who, route, "application/x-www-form-urlencoded", MAX_FORM)
+        limit = 2 * MAX_FORM if route == "entry" else MAX_FORM
+        form = self.body(who, route, "application/x-www-form-urlencoded", limit)
         if form is not None and not hmac.compare_digest(
                 form.get("token", "").encode(), self.server.ctx["page_token"].encode()):
             return self.deny(who, route, 403, "reload the page and try again", "bad-token")
@@ -1147,7 +1204,75 @@ class Handler(BrokerHandler):
 
     # --- agent side ---
 
-    def create(self, who):
+    def allow_generation(self, who):
+        form = self.form_body(who, "generate")
+        if form is None:
+            return
+        entry = self.server.ctx["entry"]
+        r = entry.store.get(form.get("id", ""))
+        if not r or r.status != "pending" or not r.flags.get("ssh_profile"):
+            return self.deny(who, "generate", 409, "A pending SSH profile request is required")
+        now = time.monotonic()
+        with entry.generation_lock:
+            entry.generation = {k: v for k, v in entry.generation.items() if v > now}
+            entry.generation[r.id] = now + 300
+        self.redirect(who, "generate", "Generation allowed for five minutes. Run the command on the trusted server.",
+                      "allowed", r.id)
+
+    def generated_key(self, who, body):
+        entry = self.server.ctx["entry"]
+        rid = body.get("id")
+        r = entry.store.get(rid) if isinstance(rid, str) else None
+        profile = r.flags.get("ssh_profile") if r and r.status == "pending" else None
+        if not profile or profile["worker"] != who or profile["alias"] != body.get("target"):
+            return self.deny(who, "generate", 403, "Generation unavailable")
+        # Only profile metadata goes to the approval process. No key in the RPC.
+        proof = self.approval_call(who, op="ssh-generator", body=dict(
+            action="ssh-generate", target=profile["alias"], binding=profile["binding"],
+            route=body.get("route"), fingerprint=body.get("fingerprint")))
+        if proof is None:
+            return
+        with entry.generation_lock:
+            if proof != {"verified": True} or entry.generation.get(rid, 0) <= time.monotonic():
+                return self.deny(who, "generate", 403, "Owner authorization required")
+            if "value" not in body:
+                status, current = entry.if_missing(r.name, r.org, None, r.field, r.purpose,
+                                                   r.requester, "ssh-key", profile)
+                if status != 200 or current is None or current.id != rid:
+                    return self.deny(who, "generate", 409, "Check the pending item and inventory")
+                return self.send_json(200, {"ready": True})
+            del entry.generation[rid]
+        status, result = self.submit(rid, body.get("value"), default_expiry(entry.clock()),
+                                     fields={"public": body.get("public")})
+        if status != 200:
+            return self.deny(who, "generate", status, "Key was not stored")
+        self.send_json(200, {"stored": True})
+        self.audit(who, "generate", 200, "stored")
+
+    def ssh_request(self, who, body):
+        # Only the worker can resolve an allowed alias to its credential. Never send
+        # the internal profile, route or item name back to the requesting agent.
+        spec = self.approval_call(who, op="ssh-prepare", body=body)
+        if spec is None:
+            return
+        key = spec["item"].endswith("/notes")
+        method = "SSH private key" if key else "SSH password"
+        status, request = self.server.ctx["entry"].if_missing(
+            spec["item"].removesuffix("/notes"), spec["org"], None, "notes" if key else "password",
+            f"{method} for trusted-server access to {body['target']}", who, "ssh-key" if key else "",
+            dict(alias=body["target"], binding=spec["binding"], worker=spec["worker"]) if key else None)
+        if status not in (200, 201):
+            return self.deny(who, "jobs", status, request)
+        if request is not None:
+            self.send_json(200, dict(state="needs-entry", credential_id=request.id,
+                                     method="key" if key else "password"))
+            return self.audit(who, f"request/{request.id}", 200)
+        answer = self.approval_call(who, op="agent-jobs", body=body, ssh_binding=spec["binding"])
+        if answer is not None:
+            self.send_json(200, answer)
+            self.audit(who, "jobs", 200)
+
+    def create(self, who, conditional=False):
         b = self.json_body(who, "request")
         if b is None:
             return
@@ -1159,13 +1284,24 @@ class Handler(BrokerHandler):
             return self.deny(who, "request", 400, f"purpose must be text up to {MAX_PURPOSE} characters")
         if not isinstance(replace, bool):
             return self.deny(who, "request", 400, "replace must be true or false")
-        status, r = self.server.ctx["entry"].create(
-            b.get("name"), b.get("org"), b.get("project"), b.get("field", "password"), purpose, replace,
-            who, encode, sign_in)
-        if status != 201:
+        entry = self.server.ctx["entry"]
+        args = (b.get("name"), b.get("org"), b.get("project"), b.get("field", "password"), purpose)
+        if conditional:
+            if replace or encode or sign_in:
+                return self.deny(who, "request", 400, "only new password or notes entries are supported")
+            kind = b.get("kind", "")
+            if not isinstance(kind, str):
+                return self.deny(who, "request", 400, "invalid credential kind")
+            status, r = entry.if_missing(*args, who, kind)
+        else:
+            status, r = entry.create(*args, replace, who, encode, sign_in)
+        if status == 200 and r is None:
+            self.send_json(200, {"status": "exists"})
+            return self.audit(who, "request", 200)
+        if status not in (200, 201):
             return self.deny(who, "request", status, r)
-        self.send_json(201, public(r))
-        self.audit(who, f"request/{r.id}", 201, r.name)
+        self.send_json(status, public(r))
+        self.audit(who, f"request/{r.id}", status, r.name)
 
     def show(self, who, rid):
         r = self.server.ctx["store"].get(rid)
@@ -1186,14 +1322,26 @@ class Handler(BrokerHandler):
                                           for n, o, s in store.suspects_since()]})
         self.audit(who, "entry", 200)
 
-    def submit(self, rid, value, expires=None, notes=None):
+    def submit(self, rid, value, expires=None, notes=None, *, fields=None):
         """(http status, result text) for a value submission."""
         r = self.server.ctx["store"].get(rid)
         if not r:
             return 404, "unknown request"
         if r.status != "pending":
             return 409, f"request is {r.status}"
-        if not isinstance(value, str) or not normalise(value):
+        kind = r.flags.get("kind")
+        info = {}
+        if kind:
+            fields = fields or {}
+            try:
+                if kind in material.CERTS:
+                    value = ""  # store_certificate reads only the required component fields
+                    expires = None
+                else:
+                    info = material.validate_single(kind, value, fields)
+            except material.Invalid as exc:
+                return 400, str(exc)
+        if kind not in material.CERTS and (not isinstance(value, str) or not normalise(value)):
             return 400, "value must be a non-empty string"
         expires, err = check_expiry(expires, self.server.ctx["clock"]())
         if err:
@@ -1201,7 +1349,11 @@ class Handler(BrokerHandler):
         ctx = self.server.ctx
         if bool(r.oauth) != bool(notes):
             return 409, "this request is filled by signing in to the service, not by a pasted value"
-        result = ctx["entry"].store_value(r, value, expires, notes)
+        result = ctx["entry"].store_value(r, value, expires, notes, fields=fields, info=info)
+        if kind and outcome(result) == "stored":
+            info.setdefault("expires", expires or "")
+            ctx["store"].set_access(rid, info)
+            return 200, result
         if outcome(result) in ("stored", "replaced"):
             # Which routes this key opens, and for an MCP server its tools; the value goes only
             # to those routes' own upstreams. Never fatal: the key is already stored.
@@ -1214,10 +1366,10 @@ class Handler(BrokerHandler):
         return OUTCOME_STATUS.get(outcome(result), 409), result
 
     def submit_json(self, who, rid):
-        b = self.json_body(who, f"request/{rid}")
+        b = self.body(who, f"request/{rid}", "application/json", 2 * MAX_JSON)
         if b is None:
             return
-        status, result = self.submit(rid, b.get("value"), b.get("expires"))
+        status, result = self.submit(rid, b.get("value"), b.get("expires"), fields=b)
         b = None
         self.send_text(status, result)
         self.audit(who, f"request/{rid}", status, outcome(result))
@@ -1272,7 +1424,7 @@ class Handler(BrokerHandler):
         known = bool(REQ_PATH.match(f"/v1/requests/{rid}"))
         route = f"request/{rid}" if known else "entry"
         expires = "" if form.get("never") else form.get("expires", "")  # the box wins over a date
-        status, result = self.submit(rid, form.get("value"), expires)
+        status, result = self.submit(rid, form.get("value"), expires, fields=form)
         form = None
         if outcome(result) in ("stored", "replaced"):
             return self.see_other(who, route, f"{self.server.ctx['prefix']}/access/{rid}", outcome(result))
@@ -1481,6 +1633,16 @@ def render_access_page(ctx, r, template):
 def render_access(ctx, r):
     """The confirmation page: where the key is, which routes use it, and what each one opens."""
     e, a = html.escape, r.access or {}
+    if r.flags.get("kind"):
+        message = f'<b class="id">{e(r.name)}</b> was verified and stored.'
+        if a.get("expires"):
+            message += f' Expires on {e(a["expires"])}.'
+        result = '<section class="seal"><h1>Credential stored</h1>' + confirmation_content(ctx, message) + '</section>'
+        if a.get("public"):
+            result += ('<h2>Install the public key</h2><p>Give this line to the destination administrator '
+                       'for the intended account. Command approval remains separate.</p>'
+                       f'<textarea readonly aria-label="SSH public key" spellcheck="false">{e(a["public"])}</textarea>')
+        return result
     routes = a.get("routes") or []
     expires = e(a["expires"]) if a.get("expires") else "Never"
     # With routes the expiry is the first row of each card; without, it stays in the sentence.
@@ -1571,6 +1733,39 @@ def empty_state(title, hint):
             f'<p>{html.escape(hint)}</p></section>')
 
 
+def credential_fields(r, fid):
+    kind = r.flags.get("kind")
+    missing = r.flags.get("missing", ["value"])
+
+    def area(name, title, hint, optional=False, *, single=False):
+        if name in ("value", "private") and name not in missing:
+            return f'<p class="check">{title} already stored. It will stay unchanged.</p>'
+        ident = fid if name == "value" else fid + "-" + name
+        attrs = (f'id="{ident}" name="{name}" {"" if optional else "required "}autocomplete="off" '
+                 f'spellcheck="false" autocapitalize="off" aria-describedby="{ident}-hint"')
+        field = (f'<input type="password" {attrs}>' if single else f'<textarea {attrs}></textarea>')
+        return (f'<div class="material"><label for="{ident}">{title}{" (optional)" if optional else ""}</label>'
+                f'{field}'
+                f'<div class="file-tools" hidden><button type="button" class="quiet choose">Choose file</button>'
+                f'<button type="button" class="quiet unmask" aria-controls="{ident}" aria-pressed="false">Show</button>'
+                '<button type="button" class="quiet reset-field">Clear</button></div>'
+                f'<p id="{ident}-hint" class="hint">{hint}</p><p role="status" class="meta file-status"></p></div>')
+
+    if kind == "ssh-key":
+        return (area("value", "SSH private key", "Use an unencrypted OpenSSH key, including the boundary lines.")
+                + area("public", "SSH public key", "Leave blank to derive it, or supply a .pub file to check the pair.", True))
+    if kind in material.CERTS:
+        fields = area("value", "Certificate", "Paste or import the PEM leaf certificate.")
+        if "value" in missing:
+            fields += area("chain", "Intermediate certificates", "Use one PEM file, nearest issuer first.", True)
+        if kind == "certificate-bundle":
+            fields += area("private", "Private key", "Use an unencrypted PEM key matching the certificate.")
+        return fields
+    if r.field == "notes":
+        return area("value", "JSON credential" if kind == "json" else "Value", "Paste the full text or drop one file here.")
+    return area("value", "Value", "Type a value or import one line of text.", single=True)
+
+
 def render_lists(ctx, result="", rid=""):
     """(html, placed): the lists, and whether `result` was shown under request `rid`."""
     e, prefix, token = html.escape, html.escape(ctx["prefix"]), html.escape(ctx["page_token"])
@@ -1601,7 +1796,7 @@ def render_lists(ctx, result="", rid=""):
         where = " · ".join(f'{k} <b>{e(v)}</b>' for k, v in (("Requested by", r.requester), ("Org", r.org),
                                                                ("Project", r.project)) if v)
         # How to enter the value belongs under the field, not with who asked.
-        how = ("A value of several lines." if r.field == "notes" else
+        how = ("" if r.field == "notes" else
                "Paste the key as it is; it is stored for Basic auth." if r.encode == "basic" else
                "Enter the user name, a colon and the password (name:password); it is stored for Basic auth. "
                "Where the service wants no user name, start with the colon."
@@ -1657,9 +1852,25 @@ def render_lists(ctx, result="", rid=""):
             placed = placed or r.id == rid
             continue
         fid = f"v-{e(r.id)}"
-        field = (f'<textarea id="{fid}" name="value" required autocomplete="off" spellcheck="false">'
-                 '</textarea>' if r.field == "notes" else
-                 f'<input id="{fid}" type="password" name="value" required autocomplete="off">')
+        field = credential_fields(r, fid)
+        profile = r.flags.get("ssh_profile")
+        if profile:
+            worker, alias = e(profile["worker"]), e(profile["alias"])
+            flags += (f'<form class="generate" method="post" action="{prefix}/generate">{hidden}'
+                      f'<input type="hidden" name="id" value="{e(r.id)}">'
+                      f'<h3>Generate a key on {worker}</h3><p>Allow one new Ed25519 key for {alias}. '
+                      'Then run this on the trusted server within five minutes. A renewal reminder is set for next year.</p>'
+                      f'<code>valetkey ssh {alias} --generate-key {e(r.id)}</code>'
+                      '<button type="submit" class="submit">Allow key generation</button></form>'
+                      '<h3>Or import an existing pair</h3>')
+        if r.flags.get("kind") == "certificate-bundle":
+            flags += f'<p class="bundle-items">Certificate in <b>{e(r.name)}</b> · Private key in <b>{e(r.name)}-key</b></p>'
+        expiration = ('<p class="hint">Expiry is read from the certificates. Home shows a reminder 30 days ahead.</p>'
+                      if r.flags.get("kind") in material.CERTS else
+                      f'<label for="x-{e(r.id)}">Expires</label>'
+                      f'<div class="expiry"><input id="x-{e(r.id)}" class="date" type="date" name="expires" '
+                      f'value="{expiry}" min="{e(tomorrow)}">'
+                      '<label class="never"><input type="checkbox" name="never" value="1"> No expiration</label></div>')
         out.append(
             f'<li id="credential-{e(r.id)}"><div class="head"><span class="name">{e(r.name)}</span></div>'
             f'<p class="meta who">{where}</p>'
@@ -1667,11 +1878,7 @@ def render_lists(ctx, result="", rid=""):
             f'<p class="purpose">{e(r.purpose)}</p>{flags}'
             f'<form method="post" action="{prefix}/submit">'
             f'<input type="hidden" name="id" value="{e(r.id)}">{hidden}'
-            f'<label for="{fid}">Value</label>{field}' + (f'<p class="hint">{e(how)}</p>' if how else "") +
-            f'<label for="x-{e(r.id)}">Expires</label>'
-            f'<div class="expiry"><input id="x-{e(r.id)}" class="date" type="date" name="expires" '
-            f'value="{expiry}" min="{e(tomorrow)}">'
-            '<label class="never"><input type="checkbox" name="never" value="1"> No expiration</label></div>'
+            f'{field}' + (f'<p class="hint">{e(how)}</p>' if how else "") + expiration +
             '<p class="working" role="status" hidden>This can take up to 30 seconds. Do not close this page.</p>'
             f'<div class="actions main">{drop}<button type="submit" class="submit" aria-live="polite">'
             f'<span class="spin" aria-hidden="true"></span>'
@@ -1685,6 +1892,13 @@ def render_lists(ctx, result="", rid=""):
     # A key already asked for again shows once, as the request: not also as expired.
     asked = {(r.name, r.org) for r in pending}
     out.extend(render_expired(ctx, prefix, hidden, vault, now, asked))
+    soon = list(renewals(vault, datetime.date.fromtimestamp(now), asked))
+    if soon:
+        out.append('<h2>Expiring soon</h2><ul id="renewals">')
+        for name, org, day in soon:
+            out.append(f'<li><b class="name">{e(name)}</b><p class="meta">{e(org)} · Expires {day}</p>'
+                       '<p>Arrange renewal before this date. Existing credentials stay unchanged.</p></li>')
+        out.append('</ul>')
     suspects = [x for x in ctx["store"].suspects_since() if (x[0], x[1]) not in asked]
     if suspects:
         out.append("<h2>May be expired</h2><ul id='suspects'>")
@@ -1737,11 +1951,14 @@ def render_similar(ctx, prefix, hidden, vault):
                 f'<input type="hidden" name="org" value="{e(org)}">{hidden}'
                 f'<button type="submit" class="{cls}">{label}</button></form>')
 
+    bundles = ctx["store"].certificate_bundles()
     for org in routes_mod.ORGS:
         names = sorted(n for n in (vault[org] or ((), {}))[0]
                        if "backup" not in n.split("-") and f"{org}/{n}" not in accepted)
         for i, first in enumerate(names):
             for second in names[i + 1:]:
+                if (org, first) in bundles and second == first + "-key":
+                    continue
                 if not one_segment_apart(first, second):
                     continue
                 if routes is None:
@@ -1750,14 +1967,14 @@ def render_similar(ctx, prefix, hidden, vault):
                     except (OSError, ValueError, routes_mod.RoutesError):
                         return []
                 old, new = sorted((first, second), key=len)  # the shorter name first: usually the original
-                free = [n for n in (old, new) if not routes_using(routes, n, org)]
+                free = [n for n in (old, new) if not name_cleanup.routes_using(routes, n, org)]
                 if not free:
                     continue  # both in use: neither is a leftover, and neither could be removed
                 # One row per key: its name with the word that differs marked, what uses it, and its
                 # own action at its right. Keep both, the safe choice, closes the card.
                 rows = "".join(
                     f'<div><div><span class="name">{marked(n, other)}</span><p class="meta">'
-                    + (f'Route <b>{e(", ".join(routes_using(routes, n, org)))}</b> uses it.' if n not in free
+                    + (f'Route <b>{e(", ".join(name_cleanup.routes_using(routes, n, org)))}</b> uses it.' if n not in free
                        else "No route uses it.") + '</p></div>'
                     + (form("remove-key", n, org, "danger", "Move to trash") if n in free else "") + "</div>"
                     for n, other in ((old, new), (new, old)))
@@ -1850,6 +2067,10 @@ def build_server(args, **overrides):
 def main(argv=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)
     srv = build_server(args)
+    # The install marker is consumed once, after configuration passed validation.
+    # The entry service already owns the vault writer lock and relocks the CLI.
+    threading.Thread(target=name_cleanup.run_pending, args=(srv.ctx, args.state),
+                     name="name-cleanup", daemon=True).start()
     host, port = srv.server_address[:2]
     print(f"valetkey-broker-entry listening on {host}:{port}", flush=True)
     try:

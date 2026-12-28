@@ -11,12 +11,15 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from pathlib import Path
 from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from broker import broker_read
 from broker.brokerlib import sigv4
+from broker.brokerlib.approvals import Approvals
 from broker.brokerlib.identity import Whois
+from broker.brokerlib.routes import load_routes
 from broker.tests import fake_sts, support
 
 SECRET = "loop-secret-xyz"
@@ -342,6 +345,48 @@ infisical_report=true
         self.assertEqual(self.get(f"/value/{name}")[0], 403)
         self.assertEqual(self.get(f"/backups/{name}")[0], 403)
 
+    def test_check_denial_is_the_same_for_stored_and_absent_items_and_never_reads_the_cache(self):
+        self.start(org="local")
+        name, ctx = "stripe-api-key-shop-live", self.srv.ctx
+        route = ctx["routes"].api["stripe-shop"]
+        ctx["now"] = lambda: 5000
+        denied = set()
+        for grant, stored, expected, reads in (
+                ("none", True, "not-allowed", 0), ("none", False, "not-allowed", 0),
+                ("active", True, "ok", 1), ("active", False, "missing", 1),
+                ("expired", True, "not-allowed", 0), ("expired", False, "not-allowed", 0)):
+            with self.subTest(grant=grant, stored=stored):
+                route.nodes = [] if grant == "none" else ["devbox"]
+                route.until = {"devbox": 5000 if grant == "expired" else 5001}
+                with mock.patch.object(ctx["cache"], "get", return_value="synthetic" if stored else None) as get:
+                    status, _, body = self.get("/check?names=" + name)
+                self.assertEqual((status, json.loads(body), get.call_count), (200, {name: expected}, reads))
+                if expected == "not-allowed":
+                    denied.add(body)
+        self.assertEqual(len(denied), 1)
+
+    def test_check_succeeds_once_the_owner_approves_the_requested_route(self):
+        self.state(items=[item("99", "reports-api-key", "org-local", ["c-local"], pw="synthetic")])
+        self.start(org="local")
+        root = Path(self.tmp.name) / "approvals"
+        (root / "approved-routes.d").mkdir(parents=True)
+        (root / "routes.toml").write_text('[security]\nagent_nodes=["devbox"]\n')
+        (root / "entry.toml").write_text('owner_nodes=["laptop"]\ntailnet_name="broker.test.ts.net"\n')
+        store = Approvals(root / "db.sqlite", bytes(32), root / "routes.toml", root / "entry.toml",
+                          lambda org, name: True, clock=lambda: 1710000000)
+        self.addCleanup(store.db.close)
+
+        def check():
+            self.srv.ctx["routes"] = load_routes(root / "routes.toml")
+            return json.loads(self.get("/check?names=reports-api-key")[2])["reports-api-key"]
+
+        self.assertEqual(check(), "not-allowed")
+        rid = store.propose("devbox", dict(name="reports", org="local", upstream="https://reports.example.com",
+                                           item="reports-api-key", methods=["GET"], paths=["/v1/reports"]))
+        self.assertEqual(check(), "not-allowed")  # asking grants nothing
+        store.approve("laptop", rid, None, session_verified=True)
+        self.assertEqual(check(), "ok")
+
     def test_check_empty_and_too_many(self):
         self.start()
         status, _, body = self.get("/check?names=")
@@ -511,6 +556,11 @@ infisical_report=true
              "x-api-key-trader", "dated-key-shop-qa"]), "expires": {"dated-key-shop-qa": "2027-01-31"}})
         self.assertNotIn(b"synthetic", body)
         self.assertNotIn(b"kept out", body)
+        self.assertEqual(self.get("/names", method="POST")[0], 403)
+        status, _, fresh = self.get("/names", method="POST", headers={"X-Broker-Loopback": SECRET})
+        self.assertEqual(status, 200)
+        self.assertEqual(list(json.loads(fresh)), ["names"])
+        self.assertEqual(sorted(json.loads(fresh)["names"]), json.loads(body)["names"])
 
     # --- request smuggling ---
 

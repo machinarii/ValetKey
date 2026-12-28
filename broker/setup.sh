@@ -193,6 +193,14 @@ step "valetkey-broker-cert.timer (weekly)" systemctl enable --now valetkey-broke
 # --- start what has credentials ---
 rc=0
 "$libexec/bin/valetkey-broker-routes" install || rc=1   # valetkey-broker-local, valetkey-broker-infra: api.toml + restart
+# Queue only on a broker, never on client installs or update previews. An
+# unenrolled entry service picks this up at its first successful login.
+if [ "$rc" = 0 ] && [ "$cert_ok" = yes ]; then
+  step "queued vault name cleanup for entry startup" runuser -u valetkey-broker-entry -- \
+    touch /var/lib/valetkey-broker-entry/name-cleanup.pending
+else
+  skip "vault name cleanup: fix route or certificate setup first"
+fi
 if [ -f "$credstore/bw-unlock-entry" ] && [ -f /var/lib/valetkey-broker-entry/org.json ]; then
   systemctl restart valetkey-broker-entry.service
   sleep 3

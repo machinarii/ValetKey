@@ -36,7 +36,7 @@ def _broker_url():
 
 # Keep the version in the executable so copied clients and Homebrew symlinks identify themselves.
 # The install test checks it against the repository VERSION.
-CLIENT_VERSION = "0.9.0"
+CLIENT_VERSION = "0.9.1"
 TAGS_URL = "https://api.github.com/repos/machinarii/valetkey/tags"
 STABLE_TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 BASE = ""
@@ -295,6 +295,10 @@ def cmd_check(a):
         st = res.get(n, "missing")
         print(f"{st}  {n}")
         bad = bad or st != "ok"
+    if any(res.get(n) == "not-allowed" for n in a.names):  # the broker answers this before it looks: it says nothing about storage
+        print("valetkey-broker: not-allowed: this machine cannot check the item. Storage status is unknown. "
+              "If you know an existing route name, use join-route. To request a new route for a known item, "
+              "use request-route.", file=sys.stderr)
     for line in waiting_updates():  # the owner hears of an update from whoever is at work: give them the link
         print(f"valetkey-broker: an update waits for the owner's approval: {line}", file=sys.stderr)
     return 1 if bad else 0
@@ -316,14 +320,27 @@ def cmd_backups(a):
 
 
 def cmd_request(a):
-    status, text = call("POST", "/entry/v1/requests", {
+    if a.kind:
+        a.if_missing = a.notes = True
+    if a.if_missing and (a.replace or a.encode or a.oauth):
+        sys.exit("--if-missing accepts only a password or multiline item, without replacement")
+    # A separate path keeps older brokers from silently ignoring the condition.
+    path = "/entry/v1/requests" + ("/material" if a.kind else "/if-missing" if a.if_missing else "")
+    status, text = call("POST", path, {
         "name": a.name, "org": a.org, "project": a.project,
         "field": "notes" if a.notes else "password", "purpose": a.purpose, "replace": a.replace,
+        **({"kind": a.kind} if a.kind else {}),
         **({"encode": a.encode} if a.encode else {}), **({"oauth": a.oauth} if a.oauth else {})})
-    if status != 201:
+    if status != 201 and not (a.if_missing and status == 200):
         print(one_line(text) if status in (400, 409, 429) else f"valetkey-broker: request failed ({status})")
         return 1
     r = json.loads(text)
+    if a.if_missing:
+        if r.get("status") == "exists":
+            print("Already stored. No entry request needed. Access and authentication are separate.")
+            return 0
+        if r.get("status") != "pending" or not r.get("id") or r.get("replace"):
+            sys.exit("Unexpected entry status. Stop and check the broker.")
     print(f"request {r['id']} ({r['status']})")
     if a.oauth:  # a sign-in needs the owner's browser; there is nothing to type in a terminal
         print(f"The owner signs in to the service at: {BASE}/entry")
@@ -375,7 +392,9 @@ def cmd_request_route(a):
 def cmd_join_route(a):
     status, text = call("POST", "/entry/v1/route-requests", {"join": a.name})
     if status != 201:
-        errors = {400: "invalid request", 403: "device not authorized", 404: "no API route with that name",
+        errors = {400: "invalid request", 403: "device not authorized",
+                  404: "No joinable API route has that name. A route name can differ from its item name. "
+                       "To request a new route for a known item, see: valetkey-broker request-route --help",
                   409: "this machine already uses that route", 429: "too many requests",
                   503: "check broker approval service and enrollment"}
         sys.exit(f"valetkey-broker: join request failed ({status}): {errors.get(status, 'broker unavailable')}")
@@ -489,7 +508,8 @@ EXAMPLES = {
               "There is no --yes: nothing fetched runs before you answer y at this machine's own console.",
     "check": "  {p} check local github-token\n  {p} check infra deploy-key-app-prod sentry-token\n\n"
              "Prints ok, missing, external or not-allowed per name. Exit status 1 unless every name is ok.\n"
-             "ok means a value is stored and this machine may use it, not that the service accepts it.",
+             "ok means a value is stored and this machine may use it, not that the service accepts it.\n"
+             "not-allowed means this machine cannot check the item: it may or may not be stored.",
     "request": '  {p} request github-token --org local --purpose "GitHub API, build agent"\n'
                '  {p} request notes-oauth --org local --purpose "Notes MCP" --oauth https://mcp.example.com/mcp\n\n'
                "Prints the request id and where the owner enters the value. Never put a key in --purpose.",
@@ -570,6 +590,16 @@ def add_access(sub):
 def job_call(**body):
     status, text = call("POST","/entry/v1/jobs",body)
     if status != 200:
+        if body.get("kind") == "ssh" and status == 403:
+            if text.strip() == "Owner rejected this request":
+                sys.exit("Owner rejected this SSH request (403). Stop here.")
+            sys.exit("SSH request denied (403). Check agent enrollment, destination profile and allowed command. "
+                     "This does not mean a credential is missing. Do not request a replacement.")
+        if body.get("kind") == "ssh" and status == 503:
+            sys.exit("SSH request unavailable (503). Check the broker and credential inventory. "
+                     "Do not file a separate entry request.")
+        if body.get("kind") == "ssh" and status == 409 and text.strip() == "owner removed the entry request":
+            sys.exit("Owner removed the entry request (409). Stop here.")
         sys.exit(f"Machine request failed ({status}). Check enrollment, approval and task scope.")
     return json.loads(text)
 
@@ -679,7 +709,13 @@ def cmd_access(a):
     except (ValueError,OSError,KeyError):
         sys.exit("Check the local artifact, request and broker version")
     print(json.dumps(response,sort_keys=True))
-    if response.get("state")=="pending":
+    if response.get("state") == "needs-entry":
+        rid = response["credential_id"]
+        method = "dedicated OpenSSH private key" if response["method"] == "key" else "SSH password"
+        print(f"Owner entry needed for the {method}. On the approver device use {BASE}/entry "
+              f"or run valetkey-entry {rid} in a private terminal.")
+        print(f"No command queued. Check valetkey-broker status {rid} and request the command after storage.")
+    elif response.get("state")=="pending":
         print("Owner review:",BASE+"/entry/")
 
 
@@ -714,6 +750,10 @@ def add_client_commands(sub):
     r.add_argument("--project", help="the project the key belongs to, for a project's key")
     r.add_argument("--purpose", required=True, help="which service uses it and for what; never the key itself")
     r.add_argument("--notes", action="store_true", help="the value has several lines (a certificate, a JSON key file)")
+    r.add_argument("--kind", choices=["ssh-key", "certificate", "certificate-bundle", "json"],
+                   help="validated owner entry, implies --notes --if-missing")
+    r.add_argument("--if-missing", action="store_true",
+                   help="request only after a fresh inventory confirms absence, reusing a matching request")
     r.add_argument("--replace", action="store_true", help="replace a value that is already stored, when the owner agreed to")
     r.add_argument("--encode", choices=["basic", "basic-pair"], help="the service uses HTTP Basic. basic: the "
                    "owner pastes the key and the vault stores base64 of the key and a colon. basic-pair: the "

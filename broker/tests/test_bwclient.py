@@ -96,6 +96,16 @@ class BwClientTest(unittest.TestCase):
         self.assertEqual((c.get("a"), c.get("b")), ("p2", "q"))
         self.assertEqual(c.sync_failures, 0)
 
+    def test_synced_names_never_relies_on_a_stale_copy(self):
+        self.state([])
+        c = self.cache()
+        self.assertEqual(c.names(), [])
+        self.state([item("a", "a", ["c1"], pw="fixture")], fail=["sync"])
+        with self.assertRaises(bwclient.BwError):
+            c.synced_names()
+        self.state([item("a", "a", ["c1"], pw="fixture")])
+        self.assertEqual(c.synced_names(), ["a"])
+
     def test_failed_sync_serves_last_local_copy(self):
         self.state([item("a", "a", ["c1"], pw="p")])
         c = self.cache()

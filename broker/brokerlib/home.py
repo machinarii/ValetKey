@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 from . import console, inbox, native_sessions, routes
 from .identity import peer_ip
-from .requests_store import EXPIRE_AFTER, expired_items
+from .requests_store import EXPIRE_AFTER, expired_items, renewals
 
 
 @dataclass(frozen=True)
@@ -57,6 +57,8 @@ def credentials(ctx, now, errors):
     for name, org, day in expired_items(store, vault, date.fromtimestamp(now), asked):
         expired.add((name, org))
         yield Task(name, f"Credential expired {day} · {org}", "/#expired", problem=True)
+    for name, org, day in renewals(vault, date.fromtimestamp(now), asked):
+        yield Task(name, f"Expires {day} · {org}", "/#renewals", problem=True)
     covered = asked | expired
     for name, org, _ in store.suspects_since():
         if (name, org) not in covered:

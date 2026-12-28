@@ -61,7 +61,7 @@ def public(row):
     return {key:row[key] for key in ("id","source","target","kind","scope","size","interval","state","result","expires")}
 
 
-def create(store, who, pins, body, now, *, github=False, profiles=None):
+def create(store, who, pins, body, now, *, github=False, profiles=None, prepare_ssh=False):
     target, kind, scope = body["target"], body["kind"], body.get("scope","")
     check(isinstance(target,str))
     if kind == "ssh":
@@ -102,6 +102,9 @@ def create(store, who, pins, body, now, *, github=False, profiles=None):
     check(len(live)<40 and sum(r["source"]==who for r in live)<8, "Request limit reached",429)
     check(not any((r["source"],r["target"],r["kind"],r["scope"]) == (who,target,kind,scope)
                   for r in live), "Already requested",409)
+    if prepare_ssh:
+        # Internal RPC only. Check denials and quotas before consulting inventory.
+        return dict(org=profile.route.split("/")[0], item=profile.item, binding=profile.binding, worker=profile.worker)
     rid = secrets.token_hex(16)
     db.execute("INSERT INTO machine_job VALUES(?,?,?,?,?,?,?,?,?,'pending','',?,0,NULL)",
                (rid, who, pins[who], target, destination_pin, kind, scope, size, interval, now+1800))
@@ -151,7 +154,7 @@ def github_decision(store, routes, who, pins, body, now):
     return {"state": "authorized"}
 
 
-def handle(store, who, stable, body, *, owner=False, github=False):
+def handle(store, who, stable, body, *, owner=False, github=False, prepare_ssh=False, ssh_binding=None, generator=False):
     routes, config = store.policy()
     now = int(store.clock())
     check(isinstance(body,dict))
@@ -164,6 +167,18 @@ def handle(store, who, stable, body, *, owner=False, github=False):
             return dict(jobs=[], history=[], now=now, enrollment_error=True)
         raise
     profiles = ssh_jobs.profiles(store, routes, config.owner_nodes, pins)
+    if generator:
+        profile = profiles.get(body["target"])
+        check(action == "ssh-generate" and profile and profile.auth == "key"
+              and profile.worker == who and profile.stable == stable
+              and profile.binding == body["binding"] and profile.route == body["route"]
+              and profile.fingerprint == body["fingerprint"], "SSH generator not approved", 403)
+        return {"verified": True}
+    if prepare_ssh or ssh_binding is not None:
+        check(action == "request" and body.get("kind") == "ssh")
+        if ssh_binding is not None:
+            profile = profiles.get(body["target"])
+            check(profile and profile.binding == ssh_binding, "SSH profile changed", 409)
     worker = None
     if owner:
         check(who in config.owner_nodes and action in ("inbox","approve","reject","revoke","connect"),"Owner required",403)
@@ -212,8 +227,12 @@ def handle(store, who, stable, body, *, owner=False, github=False):
         raise
     db.execute("SAVEPOINT decision")
     try:
-        answer = (github_decision(store, routes, who, pins, body, now) if github
-                  else decide(store, who, pins, body, now, profiles, worker))
+        if prepare_ssh:
+            answer = create(store, who, pins, body, now, profiles=profiles, prepare_ssh=True)
+        elif github:
+            answer = github_decision(store, routes, who, pins, body, now)
+        else:
+            answer = decide(store, who, pins, body, now, profiles, worker)
         if action == "inbox":
             try:
                 result = communication.handle(store, who, pins, body, owner)

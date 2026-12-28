@@ -19,6 +19,26 @@ Use `claude-remote` only when the owner wants a separate native Claude.ai sessio
 
 Use `--binary /absolute/path/to/native/claude` instead of setting the path variable if preferred. No account passwords, OAuth tokens or session files belong in the broker configuration.
 
+## When Remote Control still reports an inference-only token
+
+Check `type -a claude`. A launcher earlier on your PATH can set
+`CLAUDE_CODE_OAUTH_TOKEN` again after `env -u` clears it. Keep the T3 launcher in place.
+For example, on Apple silicon with a verified Homebrew binary, run this as the user
+who will start Remote Control.
+
+    claude-remote --binary /opt/homebrew/bin/claude --status
+
+If the native login is unavailable or expired, sign in privately and check again.
+
+    env -u CLAUDE_CODE_OAUTH_TOKEN -u CLAUDE_CONFIG_DIR -u ANTHROPIC_API_KEY \
+        -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_BASE_URL /opt/homebrew/bin/claude auth login
+    claude-remote --binary /opt/homebrew/bin/claude --status
+
+If the login is available but launch is blocked, follow step 5. Once allowed,
+run this in the project directory. The launcher supplies the Remote Control subcommand.
+
+    claude-remote --binary /opt/homebrew/bin/claude
+
 ## Notifications and recovery
 
 `claude-remote --watch` runs in the foreground and checks every five minutes. It prints a notice when status changes, including an expected expiry within 24 hours, an expired login, sign-out or a broker outage. Stop with Ctrl+C. No background job or external messaging service is installed. Refresh the web page to see new reports. A report older than 15 minutes cannot be used to grant access.

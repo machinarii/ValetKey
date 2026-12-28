@@ -209,12 +209,32 @@ def enter(rid, req=None, expires=None):
     req = owner_view(req)
     print(describe(req))
     expires = one_year() if expires is None else ("" if expires == "never" else expires)
-    print(f"Expires: {expires or 'never'} (change with --expires YYYY-MM-DD or --expires never)")
-    value = read_value(req.get("field", "password"))
-    if not value.strip():
-        sys.exit("empty value")
-    status, text = call("POST", f"/requests/{urllib.parse.quote(req['id'], safe='')}/value", {"value": value, "expires": expires})
-    value = None
+    flags = req.get("flags", {})
+    kind = flags.get("kind")
+    fields = {}
+    if kind in ("certificate", "certificate-bundle"):
+        print("Expiry is read from the certificate. Use PEM text.")
+        if "value" in flags["missing"]:
+            print("Certificate")
+            fields["value"] = read_value("notes")
+            print("Intermediate chain (optional, enter a single period twice to skip)")
+            fields["chain"] = read_value("notes")
+        if "private" in flags["missing"]:
+            print("Unencrypted PEM private key")
+            fields["private"] = read_value("notes")
+    else:
+        print(f"Expires: {expires or 'never'} (change with --expires YYYY-MM-DD or --expires never)")
+        if kind == "ssh-key":
+            print("Dedicated OpenSSH private key, without a passphrase")
+        fields["value"] = read_value(req.get("field", "password"))
+        if not fields["value"].strip():
+            sys.exit("empty value")
+        fields["expires"] = expires
+        if kind == "ssh-key":
+            print("Public key to compare (optional, enter a single period twice to skip)")
+            fields["public"] = read_value("notes")
+    status, text = call("POST", f"/requests/{urllib.parse.quote(req['id'], safe='')}/value", fields)
+    fields.clear()
     print("stored" if status == 200 else f"valetkey-entry: submission failed ({status})")
     if status == 200:
         print(f"What it opens: {BASE.rstrip('/')}/entry/access/{req['id']}")

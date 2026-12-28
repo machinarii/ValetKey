@@ -245,6 +245,13 @@ class Handler(BrokerHandler):
         given = self.headers.get("X-Broker-Loopback", "")
         if not hmac.compare_digest(given.encode(), ctx["loopback_secret"].encode()):
             return self.deny("loopback", what, 403, "not allowed")
+        if what == "names" and self.command == "POST":
+            try:
+                names = ctx["cache"].synced_names()
+            except (BwError, KeyError, TypeError, ValueError):
+                return self.deny("loopback", what, 503, "inventory unavailable")
+            self.send_json(200, {"names": names})
+            return self.audit("loopback", what, 200)
         want = "POST" if what == "refresh" else "GET"
         if self.command != want:
             return self.deny("loopback", what, 405, "method not allowed")

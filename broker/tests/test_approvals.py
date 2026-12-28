@@ -285,7 +285,7 @@ class ApprovalTests(unittest.TestCase):
 
         password = secrets.token_hex(16)
         approval_worker.dispatch(self.store, None, dict(op="set-console-password", password=password), True)
-        with self.assertRaisesRegex(Refused, "pair this"):
+        with self.assertRaisesRegex(Refused, "approval pair tablet"):
             call("tablet", "console-password", password=password)
         with self.assertRaisesRegex(Refused, "Registered approver"):
             call("devbox", "console-password", password=password)

@@ -15,7 +15,7 @@
   <img alt="Self-hosted with Proxmox, Tailscale and Vaultwarden" src="https://img.shields.io/badge/self--hosted-Proxmox%20%C2%B7%20Tailscale%20%C2%B7%20Vaultwarden-1d4e6e?style=flat-square">
   <img alt="Clients: Linux and macOS" src="https://img.shields.io/badge/clients-Linux%20%C2%B7%20macOS-2d81ff?style=flat-square">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3a3a3a?style=flat-square">
-  <img alt="Status: 0.9.0, for personal use" src="https://img.shields.io/badge/status-0.9.0%20%C2%B7%20for%20personal%20use-d69e2e?style=flat-square">
+  <img alt="Status: 0.9.1, for personal use" src="https://img.shields.io/badge/status-0.9.1%20%C2%B7%20for%20personal%20use-d69e2e?style=flat-square">
 </p>
 
 <p align="center">
@@ -282,6 +282,8 @@ Sizes and details for each role are in the
 <a id="upgrading"></a>
 
 ## Updating ValetKey
+
+**ValetKey 0.9.1** queues [vault item name cleanup](docs/item-name-cleanup.md) once per broker installation. Review the exclusions and opt-out before installing if other tools depend on exact spellings.
 
 **Moving to 0.9.0?** [Update the broker first](docs/updating-valetkey.md#moving-to-090).
 Keep your current pairings and owner password. Home shows pending approvals and reported

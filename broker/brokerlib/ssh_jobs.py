@@ -28,6 +28,7 @@ class Profile:
     route: str
     binding: str
     auth: str
+    item: str
 
     def allows(self, source, scope):
         return source in self.agents and scope in self.commands
@@ -66,7 +67,7 @@ def profiles(store, routes, owners, pins):
             binding = hashlib.sha256(json.dumps(bound, sort_keys=True).encode()).hexdigest()
             auth = "key" if grant.item.endswith("/notes") else "password"
             result[alias] = Profile(worker, stable, agents, commands, spec["fingerprint"],
-                                    spec["route"], binding, auth)
+                                    spec["route"], binding, auth, grant.item)
         except (KeyError, TypeError, ValueError, AttributeError):
             continue
     return result

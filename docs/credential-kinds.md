@@ -1,5 +1,7 @@
 # Credential kinds
 
+[Multiline keys, certificates and pairs](#multiline-credentials-and-pairs)
+
 Services ask for their key in different ways. This page lists the ways ValetKey handles, how to
 set each one up, and what stays out of reach. In every case the agent machine holds no key: the
 broker adds it, or the bellhop runs the tool.
@@ -246,3 +248,48 @@ For everything else on this page except a header of its own (two keys, a key in 
 another port, a certificate file, a token the broker fetches, a request the broker signs), the read service reads the value
 from the vault, adds it or exchanges it, and connects straight to the service. The entry page's check of a new key does not test routes with
 two keys or on your own network.
+
+## Multiline credentials and pairs
+
+Update the broker services, agent and approver clients together. The Linux broker
+uses OpenSSH and OpenSSL from its dependencies. Choose one request on the
+requesting machine, substituting the approved item name.
+
+```sh
+valetkey-broker request lab-cert --org local --kind certificate --purpose "TLS certificate"
+valetkey-broker request lab-tls --org local --kind certificate-bundle --purpose "TLS for the lab service"
+valetkey-broker request lab-identity --org local --kind ssh-key --purpose "Dedicated SSH identity"
+valetkey-broker request lab-service --org infra --kind json --purpose "Service account"
+```
+
+For [agent SSH jobs](lan-ssh.md#agent-requests), request the configured command
+instead. The broker selects its item. Each kind requires a fresh inventory check.
+The broker reuses a matching pending request or returns already stored. Typed
+requests cannot replace existing items or use project subcollections.
+
+Open the printed link on the separate approver device. Verify the requester,
+organization and names. Select **Choose file**, drop a file on its field or paste text.
+For passwords and single-line API keys, import one line per file. The page removes
+one final LF or CRLF and refuses multiline files in those fields. Request a multiline
+field for a private key, certificate or JSON document.
+Use UTF-8 up to 32 KiB per field, with a combined 32 KiB limit for the leaf
+and chain. Files stay in the page until submission. Use **Show** in private.
+**Clear** empties one field. Alternatively run `valetkey-entry REQUEST_ID`
+in an unrecorded approver terminal. Enter each block twice with a single
+period on its own line after each copy. Enter just the period twice to skip
+an optional block.
+
+| Kind | What ValetKey stores |
+| --- | --- |
+| `certificate` | PEM certificate and optional intermediates, nearest issuer first, in `NAME/notes`. |
+| `certificate-bundle` | Same certificate plus a matching unencrypted PEM private key in `NAME-key/notes`. Supply only missing items. The broker checks the pair against any existing component before writing. |
+| `ssh-key` | One unencrypted OpenSSH private key in `NAME/notes`. Supply its public key to check the pair or leave it blank. The confirmation page shows the derived public key. |
+| `json` | A JSON object in `NAME/notes`. Verify service-specific fields separately. |
+
+The broker checks certificate dates and supplied issuer links. Verify the hostname
+and trust anchor separately. Newly stored certificates use the earliest expiry
+in the supplied chain. Home and Requests remind you during the last 30 days for
+dated items. Dates do not revoke keys. Renew under a separate name and verify
+the new consumer before retiring the old one. Storage grants no access.
+Keep private keys and client certificates on the trusted side. Storing a pair
+does not enable mutual TLS or SSH certificate login.

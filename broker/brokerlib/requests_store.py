@@ -112,6 +112,32 @@ class RequestsStore:
             rs = [r for r in self._requests.values() if r.status == "pending"]
             return [dataclasses.replace(r, flags=dict(r.flags)) for r in sorted(rs, key=lambda r: r.created)]
 
+    def certificate_dates(self, org):
+        with self._lock:
+            dates = {}
+            for r in self._requests.values():
+                if r.org == org and r.status in ("stored", "replaced"):
+                    dates.pop(r.name, None)
+                    if r.flags.get("kind") == "certificate-bundle" and r.access.get("expires"):
+                        dates[r.name] = r.access["expires"]
+            return dates
+
+    def certificate_bundles(self):
+        with self._lock:
+            return {(r.org, r.name) for r in self._requests.values()
+                    if r.status == "stored" and r.flags.get("kind") == "certificate-bundle"}
+
+    def entry_conflicts(self, org, names):
+        """Respect owner dismissals for the remainder of the 24-hour request window."""
+        with self._lock:
+            self._expire()
+            now = self._clock()
+            return [dataclasses.replace(r) for r in reversed(self._requests.values())
+                    if r.org == org and (r.name in names or
+                        (r.flags.get("kind") == "certificate-bundle" and r.name + "-key" in names))
+                    and r.status in ("pending", "removed")
+                    and now - r.created <= EXPIRE_AFTER]
+
     def set_status(self, rid, status, result=""):
         with self._lock:
             r = self._requests[rid]
@@ -154,6 +180,19 @@ class RequestsStore:
 
     def suspects(self) -> list:
         return [(name, org) for name, org, _ in self.suspects_since()]
+
+
+def renewals(vault, today, asked):
+    import datetime
+    for org, data in vault.items():
+        names, dates = data or ((), {})
+        for name in sorted(names):
+            try:
+                day = datetime.date.fromisoformat(dates.get(name, ""))
+            except (ValueError, TypeError):
+                continue
+            if 0 < (day - today).days <= 30 and "backup" not in name.split("-") and (name, org) not in asked:
+                yield name, org, day
 
 
 def expired_items(store, vault, today, asked):

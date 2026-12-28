@@ -74,8 +74,11 @@ class Bw:
         # Encoded item (value inside) goes on stdin, never into argv (/proc/<pid>/cmdline).
         return self._object(["create", "item"], self._encode(item))["id"]
 
-    def rename_item(self, item_id, new_name):
+    def rename_item(self, item_id, new_name, *, expected=None):
         item = self.get_item(item_id)
+        if expected is not None and (item["id"] != item_id or any(
+                item.get(k) != v for k, v in expected.items() if k != "object")):
+            raise BwError("item changed before rename")
         item["name"] = new_name
         self._run(["edit", "item", item_id], self._encode(item))
 
@@ -146,14 +149,21 @@ class ItemCache:
         with self._lock:
             self._refresh()
 
-    def _refresh(self):
+    def _refresh(self, *, strict=False):
         try:
             self._bw.sync()
         except BwError:
             self.sync_failures += 1
+            if strict:
+                raise
         merged = {}
         for cid in self._cols:
-            for it in self._bw.list_items(self._org, cid):
+            items = self._bw.list_items(self._org, cid)
+            if strict and (not isinstance(items, list) or not all(
+                    isinstance(it, dict) and it.get("id") and isinstance(it.get("name"), str)
+                    for it in items)):
+                raise BwError("incomplete inventory")
+            for it in items:
                 merged[it["id"]] = it
         self._items = {it["name"]: it for it in merged.values()}
         self._loaded = self._clock()
@@ -168,6 +178,14 @@ class ItemCache:
             if self._loaded is None or self._clock() - self._loaded >= self._ttl:
                 self._refresh()
             return self._items
+
+    def synced_names(self):
+        """A stale or unavailable inventory cannot establish absence."""
+        with self._lock:
+            if not self._cols:
+                raise BwError("no collections")
+            self._refresh(strict=True)
+            return list(self._items)
 
     def names(self):
         return list(self._fresh())

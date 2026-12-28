@@ -97,10 +97,25 @@ For a broker-managed credential, follow these steps.
 1. Ask which service consumes the credential; choose the existing Vaultwarden item reference.
 2. Run `valetkey-broker check <local|infra> <item-name>` for storage/access status only. `ok` means a value
    is present and this route is allowed; it does **not** establish upstream authentication.
+   `not-allowed` means this machine cannot check the item. Storage is unknown, so never ask the
+   owner to move, re-enter or rotate a key because of it. If you know the name of an existing route
+   for the item, run `valetkey-broker join-route <route>`; a route name can differ from its item name.
+   If you know the item but no route, run `valetkey-broker request-route`. If you are unsure of the
+   item name, ask the owner. Give them the approval link, and after approval repeat the check.
 3. Call only the approved broker API route. Test authentication with a harmless authorized
    operation; report storage and authentication status separately, without response secrets.
-4. For a missing item, use `valetkey-broker request <name> --org local|infra --purpose "service and use"`
-   (add `--project P` or `--notes` when needed). Purpose is non-secret technical context only.
+4. For a plain password, unencoded key or certificate with a known item name, use
+   `valetkey-broker request <name> --org local|infra --if-missing --purpose "service and use"`.
+   For unstructured multiline text add `--notes`. For a named credential outside a
+   project, prefer `--kind ssh-key`, `--kind json`, `--kind certificate` or
+   `--kind certificate-bundle` (certificate plus matching private key). These
+   imply `--notes --if-missing`. Tell the owner the bundle uses NAME and NAME-key.
+   For project entries use `--project P` without `--kind`.
+   Send entry options only for a pending request. Stop on an existing item, denied
+   access or an unavailable inventory. Never fall back to an unconditional request,
+   guess another name or request replacement. Keep the purpose free of secrets.
+   For SSH, follow the [SSH request flow](#ssh-requests) instead. OAuth and
+   encoded credentials have separate commands and cannot use `--if-missing`.
 5. Always offer the owner both private entry methods and let them choose: `valetkey-entry <id>`
    in their own unrecorded terminal on a separate approver device, or the encrypted Tailscale web
    entry field at `https://valetkey-broker.<tailnet>.ts.net/entry`. File the request (step 4) before
@@ -147,12 +162,26 @@ Pick the path by what the service or tool asks for, before asking the owner for 
 | A command-line tool with its own login | The bellhop. Files you name go along, and a folder written with a slash (`dist/`) |
 | A tool that lets you set its API address (git, AWS CLI, SDKs) | Run it here, pointed at the broker route, with a placeholder where the key would go |
 | A tool that needs the whole project folder and its login together | Build here and send the built folder to the bellhop, or push with git and let the service or CI build: `docs/project-folder-tools.md`. If neither works (a deploy tool that uploads the project and builds at the service), ask the owner for an exception: `valetkey-bellhop --propose --project TOOL "COMMAND" WHY`, and give them the link |
-| An SSH key or password for a LAN machine | Request one configured command with `valetkey-broker access ssh ALIAS COMMAND`. Give the owner the approval link. Check `valetkey-broker access status REQUEST_ID`. Stop on rejection. Only a separate trusted server runs SSH. Never give agents a private key, password route, forwarded SSH agent or shell. See `docs/lan-ssh.md` |
+| An SSH key or password for a LAN machine | Use `valetkey-broker access ssh ALIAS COMMAND` for one configured command. Follow the SSH steps below. Only a separate trusted server runs SSH. Never give agents a private key, password route, forwarded SSH agent or shell. See `docs/lan-ssh.md` |
 | A local MCP server with a key in its environment, a WebSocket stream, a database or mail password, a signature of the service's own, a client certificate | Not supported from an agent machine. Say so and stop; the owner may run it on a trusted server |
 
 A route to the owner's own network (another port, a certificate file) and a key inside the path
 are the owner's to write in `routes.toml`: ask for them, do not propose them. When no row fits,
 say which one came closest and stop. Never sign in on this machine to make a tool work.
+
+## SSH requests
+
+- For `needs-entry`, the broker confirmed the configured credential is absent.
+  Give the owner both printed options on the approver device, the encrypted entry
+  link and `valetkey-entry CREDENTIAL_ID` in a private terminal. For a key, the
+  owner can authorize generation on the separate Linux trusted server or
+  import a dedicated OpenSSH key. Only the owner runs the displayed generation
+  command. Only the public key goes on the destination. Check `valetkey-broker status CREDENTIAL_ID`. Once
+  stored, request the original command again for separate approval.
+- For `pending`, give the owner the command approval link and check
+  `valetkey-broker access status REQUEST_ID`.
+- On 403, rejection, unavailable inventory or unknown profile, stop. Do not
+  request a credential manually. A denial does not establish absence.
 
 ## Never read a value
 
